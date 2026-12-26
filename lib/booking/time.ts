@@ -29,6 +29,51 @@ export function isoWeekday(date: string): number {
 }
 
 /**
+ * Get today's date at the farm.
+ *
+ * Args :
+ * now (Date): current instant.
+ *
+ * Return :
+ * The local date as "YYYY-MM-DD" (string)
+ */
+export function farmToday(now: Date): string {
+  // The Swedish locale writes dates as YYYY-MM-DD
+  return new Intl.DateTimeFormat("sv-SE", { timeZone: FARM_TIME_ZONE }).format(now);
+}
+
+/**
+ * List every date of a month.
+ *
+ * Args :
+ * month (string): month as "YYYY-MM".
+ *
+ * Return :
+ * The dates as "YYYY-MM-DD" (string[])
+ */
+export function datesOfMonth(month: string): string[] {
+  const [year, monthNumber] = month.split("-").map(Number);
+  // Day 0 of the next month is the last day of this one
+  const count: number = new Date(Date.UTC(year, monthNumber, 0)).getUTCDate();
+  return Array.from({ length: count }, (_, index) => `${month}-${String(index + 1).padStart(2, "0")}`);
+}
+
+/**
+ * Move a month forward or backward.
+ *
+ * Args :
+ * month (string): month as "YYYY-MM".
+ * offset (number): months to add, negative to go back.
+ *
+ * Return :
+ * The resulting month as "YYYY-MM" (string)
+ */
+export function addMonths(month: string, offset: number): string {
+  const [year, monthNumber] = month.split("-").map(Number);
+  return new Date(Date.UTC(year, monthNumber - 1 + offset, 1)).toISOString().slice(0, 7);
+}
+
+/**
  * Convert farm local time to an exact instant, daylight saving time included.
  *
  * Args :

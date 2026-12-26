@@ -14,6 +14,7 @@ export type HoldRequest = {
   startMinute: number;
   durationMinutes: number;
   party: Party;
+  optionIds: number[];
   holderToken: string;
 };
 
@@ -21,6 +22,16 @@ export type Hold = {
   publicId: string;
   priceCents: number;
   expiresAt: Date;
+};
+
+export type ActiveHold = Hold & {
+  slug: string;
+  title: string;
+  date: string;
+  startMinute: number;
+  endMinute: number;
+  party: Party;
+  options: string[];
 };
 
 /**
@@ -93,6 +104,16 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     const quote: Quote | undefined = quotes.find((item) => item.durationMinutes === request.durationMinutes);
     if (!quote) throw new BookingError("invalid_request");
 
+    const [options] = await connection.query<RowDataPacket[]>(
+      "SELECT id FROM activity_options WHERE activity_id = ? AND is_active",
+      [activityId],
+    );
+    const offeredIds: number[] = options.map((option) => option.id);
+    const optionIds: number[] = [...new Set(request.optionIds)];
+    // An activity with programme choices needs at least one of them
+    const hasProgramme: boolean = offeredIds.length === 0 || optionIds.length > 0;
+    if (!hasProgramme || !optionIds.every((id) => offeredIds.includes(id))) throw new BookingError("invalid_request");
+
     await lockDate(connection, request.date);
     const holderHash: string = hashToken(request.holderToken);
     await connection.query("UPDATE reservations SET status = 'released' WHERE holder_hash = ? AND status = 'hold'", [
@@ -111,7 +132,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     const publicId: string = randomUUID();
     const expiresAt: Date = new Date(now.getTime() + settings.holdMinutes * 60_000);
     const { babies, children, teens, adults, seniors } = request.party;
-    await connection.query(
+    const [inserted] = await connection.query<ResultSetHeader>(
       `INSERT INTO reservations
          (public_id, activity_id, status, date, start_minute, end_minute, holder_hash, hold_expires_at,
           babies, children, teens, adults, seniors, price_cents)
@@ -121,8 +142,75 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
         holderHash, expiresAt, babies, children, teens, adults, seniors, quote.priceCents,
       ],
     );
+    if (optionIds.length > 0) {
+      await connection.query("INSERT INTO reservation_options (reservation_id, option_id) VALUES ?", [
+        optionIds.map((id) => [inserted.insertId, id]),
+      ]);
+    }
     return { publicId, priceCents: quote.priceCents, expiresAt };
   });
+}
+
+/**
+ * Read the slot currently held by a browser.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * holderToken (string): secret token of the browser.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The hold, or null when there is none or it has expired (Promise<ActiveHold | null>)
+ */
+export async function getActiveHold(
+  db: Queryable,
+  holderToken: string,
+  now: Date = new Date(),
+): Promise<ActiveHold | null> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT r.*, a.slug, a.title FROM reservations r JOIN activities a ON a.id = r.activity_id
+     WHERE r.holder_hash = ? AND r.status = 'hold' AND r.hold_expires_at > ?
+     ORDER BY r.id DESC LIMIT 1`,
+    [hashToken(holderToken), now],
+  );
+  const row: RowDataPacket | undefined = rows[0];
+  if (!row) return null;
+  const [options] = await db.query<RowDataPacket[]>(
+    `SELECT o.label FROM reservation_options ro JOIN activity_options o ON o.id = ro.option_id
+     WHERE ro.reservation_id = ? ORDER BY o.position, o.id`,
+    [row.id],
+  );
+  return {
+    publicId: row.public_id,
+    priceCents: row.price_cents,
+    // The driver returns UTC text because dateStrings is enabled
+    expiresAt: new Date(`${row.hold_expires_at.replace(" ", "T")}Z`),
+    slug: row.slug,
+    title: row.title,
+    date: row.date,
+    startMinute: row.start_minute,
+    endMinute: row.end_minute,
+    party: {
+      babies: row.babies, children: row.children, teens: row.teens, adults: row.adults, seniors: row.seniors,
+    },
+    options: options.map((option) => option.label),
+  };
+}
+
+/**
+ * Give up the slot held by a browser.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * holderToken (string): secret token of the browser.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function releaseHold(pool: Pool, holderToken: string): Promise<void> {
+  await pool.query("UPDATE reservations SET status = 'released' WHERE holder_hash = ? AND status = 'hold'", [
+    hashToken(holderToken),
+  ]);
 }
 
 /**

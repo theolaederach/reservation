@@ -8,6 +8,9 @@
 - [ ] Validate [`legal.md`](legal.md) with the farm
 - [ ] Confirm the supplement for extra adults on the riding tour (CHF 20 by default) and its limit of 8 people
 - [ ] Confirm that the farm holds the rights to the logo and photos
+- [ ] Keep the photos used here on the main site: deleting or renaming one there removes it from this site too
+- [ ] Enter the closures (Christmas) and holiday hours: without them, those days can be booked
+- [ ] Limit how many slots one visitor can hold in a short time
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité" on the main site
