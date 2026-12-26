@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
 import { Inter, Mulish } from "next/font/google";
+import { Suspense } from "react";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
+import { TestBanner } from "@/components/test-banner";
 import "./globals.css";
 
 const inter = Inter({ variable: "--font-inter", subsets: ["latin"] });
@@ -26,6 +28,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="fr-CH" className={`${inter.variable} ${mulish.variable} antialiased`}>
       <body className="flex min-h-screen flex-col font-sans">
+        <Suspense fallback={null}>
+          <TestBanner />
+        </Suspense>
         <SiteHeader />
         <main className="flex-1">{children}</main>
         <SiteFooter />

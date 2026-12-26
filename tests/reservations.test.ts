@@ -9,13 +9,16 @@ import { getAvailability, getAvailableStarts } from "../lib/booking/calendar.ts"
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party } from "../lib/booking/pricing.ts";
 import {
-  attachCustomer, createHold, getActiveHold, getRates, lockForPayment, moveByCustomer, releaseHold, saveContact,
+  attachCustomer, createHold, getActiveHold, getRates, getReservation, lockForPayment, moveByCustomer, releaseHold, saveContact,
   settlePayment,
 } from "../lib/booking/reservations.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
+import type { Mail } from "../lib/mail/mailer.ts";
+import type { PaymentProvider } from "../lib/payments/mollie.ts";
+import { processPendingPayments, startPayment, syncPayment } from "../lib/payments/payments.ts";
 
 const url: string = process.env.TEST_DATABASE_URL ?? "";
 const databaseName: string = url ? new URL(url).pathname.slice(1) : "";
@@ -73,13 +76,13 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 4);
+  assert.equal((await migrate(url, directory)).length, 5);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["reservations", "users", "login_codes", "blocks", "closures", "special_hours"]) {
+  for (const table of ["payments", "reservations", "users", "login_codes", "blocks", "closures", "special_hours"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -211,7 +214,7 @@ test("a birthday needs a programme that belongs to it", async () => {
   await createHold(pool, birthday([3, 1, 3]), NOW);
   const hold = await getActiveHold(pool, TOKEN, NOW);
   assert.deepEqual(hold?.options, ["Programme standard : poneys et animaux", "Balade avec les alpagas"]);
-  assert.equal(hold?.expiresAt.getTime(), minutesLater(15).getTime());
+  assert.equal(hold?.expiresAt?.getTime(), minutesLater(15).getTime());
 });
 
 test("a hold is visible to its browser until it is released or expires", async () => {
@@ -278,10 +281,10 @@ test("a reservation needs a verified email before payment", async () => {
   await assert.rejects(attachCustomer(pool, publicId, TOKEN, "other@example.com", NOW), { code: "hold_expired" });
   await assert.rejects(attachCustomer(pool, publicId, "b".repeat(64), EMAIL, NOW), { code: "hold_expired" });
   await attachCustomer(pool, publicId, TOKEN, EMAIL, NOW);
-  assert.equal((await getActiveHold(pool, TOKEN, NOW))?.isVerified, true);
+  assert.equal(typeof (await getActiveHold(pool, TOKEN, NOW))?.userId, "number");
   // New details must be verified again
   await saveContact(pool, publicId, TOKEN, { ...CONTACT, email: "new@example.com" }, false, NOW);
-  assert.equal((await getActiveHold(pool, TOKEN, NOW))?.isVerified, false);
+  assert.equal((await getActiveHold(pool, TOKEN, NOW))?.userId, null);
   await assert.rejects(saveContact(pool, publicId, TOKEN, CONTACT, false, minutesLater(15)), { code: "hold_expired" });
 });
 
@@ -306,4 +309,101 @@ test("a session belongs to one customer until it is closed or expires", async ()
   assert.equal(await getSessionCustomer(pool, token, minutesLater(30 * 24 * 60)), null);
   await deleteSession(pool, token);
   assert.equal(await getSessionCustomer(pool, token, NOW), null);
+});
+
+const PAYMENT_ID = "tr_test";
+
+/**
+ * Create a payment service that answers with a chosen status.
+ *
+ * Args :
+ * status (string): status of every payment read.
+ *
+ * Return :
+ * The payment service (PaymentProvider)
+ */
+function providerWith(status: string): PaymentProvider {
+  const payment = { id: PAYMENT_ID, isTest: true, refundedCents: 0, checkoutUrl: "https://pay.example.com" };
+  return { create: async () => ({ ...payment, status: "open" }), get: async () => ({ ...payment, status }) };
+}
+
+/**
+ * Start a payment for a verified customer.
+ *
+ * Return :
+ * The public identifier of the reservation (Promise<string>)
+ */
+async function paying(): Promise<string> {
+  const { publicId } = await verified();
+  await startPayment(pool, providerWith("open"), publicId, TOKEN, NOW);
+  return publicId;
+}
+
+test("a paid payment confirms once and sends each email once, even in parallel", async () => {
+  process.env.MAIL_NOTIFY = "farm@example.com";
+  const publicId: string = await paying();
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  await Promise.all(Array.from({ length: 5 }, () => syncPayment(pool, providerWith("paid"), PAYMENT_ID, send)));
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+  assert.deepEqual(mails.map((mail) => mail.to).sort(), [`${publicId}@example.com`, "farm@example.com"].sort());
+  assert.match(mails.find((mail) => mail.attachments)?.attachments?.[0].content ?? "", /DTSTART:20270115T090000Z/);
+});
+
+test("open and pending payments keep the slot, final failures free it", async () => {
+  const publicId: string = await paying();
+  const send = async (): Promise<void> => assert.fail("no email expected");
+  for (const status of ["open", "pending"]) {
+    await syncPayment(pool, providerWith(status), PAYMENT_ID, send);
+    assert.equal((await getReservation(pool, publicId))?.status, "awaiting_payment");
+  }
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, send);
+  assert.equal((await getReservation(pool, publicId))?.status, "released");
+  await syncPayment(pool, providerWith("paid"), "tr_unknown", send);
+});
+
+test("a failed email is sent by the next attempt, without repeating the other", async () => {
+  process.env.MAIL_NOTIFY = "farm@example.com";
+  const publicId: string = await paying();
+  const sent: string[] = [];
+  const send = (isDown: boolean) => async (mail: Mail): Promise<void> => {
+    if (isDown && mail.to !== "farm@example.com") throw new Error("SMTP down");
+    sent.push(mail.to);
+  };
+  await assert.rejects(syncPayment(pool, providerWith("paid"), PAYMENT_ID, send(true)), /SMTP down/);
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+  assert.deepEqual(await processPendingPayments(pool, providerWith("paid"), send(false), NOW), { checked: 1, failed: 0, freed: 0 });
+  assert.deepEqual(sent, ["farm@example.com", `${publicId}@example.com`]);
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), send(false), NOW)).checked, 0);
+});
+
+test("a payment that cannot be created gives the hold back without extra time", async () => {
+  const { publicId } = await verified();
+  const broken: PaymentProvider = { ...providerWith("open"), create: async () => { throw new Error("Mollie down"); } };
+  await assert.rejects(startPayment(pool, broken, publicId, TOKEN, NOW), /Mollie down/);
+  assert.equal((await getActiveHold(pool, TOKEN, minutesLater(14)))?.publicId, publicId);
+  assert.equal(await getActiveHold(pool, TOKEN, minutesLater(15)), null);
+});
+
+test("the recurring task recovers lost webhooks and interrupted payments", async () => {
+  delete process.env.MAIL_NOTIFY;
+  const lost: string = await paying();
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), async () => {}, NOW)).checked, 1);
+  assert.equal((await getReservation(pool, lost))?.status, "confirmed");
+  const { publicId } = await verified({ startMinute: 810, holderToken: "b".repeat(64) });
+  await lockForPayment(pool, publicId, "b".repeat(64), NOW);
+  assert.equal((await processPendingPayments(pool, providerWith("open"), async () => {}, minutesLater(14))).freed, 0);
+  assert.equal((await processPendingPayments(pool, providerWith("open"), async () => {}, minutesLater(15))).freed, 1);
+});
+
+test("money received for a freed slot is reported to the farm once", async () => {
+  process.env.MAIL_NOTIFY = "farm@example.com";
+  const publicId: string = await paying();
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
+  const subjects: string[] = [];
+  const send = async (mail: Mail): Promise<void> => { subjects.push(mail.subject); };
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, send);
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, send);
+  assert.deepEqual(subjects, ["À traiter : paiement reçu sans réservation"]);
+  assert.equal((await getReservation(pool, publicId))?.status, "released");
 });

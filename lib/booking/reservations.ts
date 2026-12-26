@@ -26,7 +26,21 @@ export type Hold = {
   expiresAt: Date;
 };
 
-export type ActiveHold = Hold & {
+export type ReservationStatus =
+  | "hold"
+  | "awaiting_payment"
+  | "confirmed"
+  | "to_reschedule"
+  | "cancelled"
+  | "released";
+
+export type Reservation = {
+  id: number;
+  publicId: string;
+  status: ReservationStatus;
+  userId: number | null;
+  priceCents: number;
+  expiresAt: Date | null;
   slug: string;
   title: string;
   date: string;
@@ -35,7 +49,7 @@ export type ActiveHold = Hold & {
   party: Party;
   options: string[];
   contact: ContactFields | null;
-  isVerified: boolean;
+  customerMoves: number;
 };
 
 /**
@@ -143,26 +157,21 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
 }
 
 /**
- * Read the slot currently held by a browser.
+ * Read one reservation with its activity and programme.
  *
  * Args :
  * db (Queryable): pool or transaction connection.
- * holderToken (string): secret token of the browser.
- * now (Date): current instant.
+ * condition (string): SQL condition written in this file, never by a visitor.
+ * values (unknown[]): values of the condition.
  *
  * Return :
- * The hold, or null when there is none or it has expired (Promise<ActiveHold | null>)
+ * The latest matching reservation, or null (Promise<Reservation | null>)
  */
-export async function getActiveHold(
-  db: Queryable,
-  holderToken: string,
-  now: Date = new Date(),
-): Promise<ActiveHold | null> {
+async function findReservation(db: Queryable, condition: string, values: unknown[]): Promise<Reservation | null> {
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT r.*, a.slug, a.title FROM reservations r JOIN activities a ON a.id = r.activity_id
-     WHERE r.holder_hash = ? AND r.status = 'hold' AND r.hold_expires_at > ?
-     ORDER BY r.id DESC LIMIT 1`,
-    [hashToken(holderToken), now],
+     WHERE ${condition} ORDER BY r.id DESC LIMIT 1`,
+    values,
   );
   const row: RowDataPacket | undefined = rows[0];
   if (!row) return null;
@@ -172,10 +181,13 @@ export async function getActiveHold(
     [row.id],
   );
   return {
+    id: row.id,
     publicId: row.public_id,
+    status: row.status,
+    userId: row.user_id,
     priceCents: row.price_cents,
     // The driver returns UTC text because dateStrings is enabled
-    expiresAt: new Date(`${row.hold_expires_at.replace(" ", "T")}Z`),
+    expiresAt: row.hold_expires_at === null ? null : new Date(`${row.hold_expires_at.replace(" ", "T")}Z`),
     slug: row.slug,
     title: row.title,
     date: row.date,
@@ -189,8 +201,57 @@ export async function getActiveHold(
       row.contact_email === null
         ? null
         : { name: row.contact_name, email: row.contact_email, phone: row.contact_phone, comment: row.comment ?? "" },
-    isVerified: row.user_id !== null,
+    customerMoves: row.customer_moves,
   };
+}
+
+/**
+ * Read a reservation by its public identifier.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The reservation, or null when it does not exist (Promise<Reservation | null>)
+ */
+export async function getReservation(db: Queryable, publicId: string): Promise<Reservation | null> {
+  return findReservation(db, "r.public_id = ?", [publicId]);
+}
+
+/**
+ * Read the slot currently held by a browser.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * holderToken (string): secret token of the browser.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The hold, or null when there is none or it has expired (Promise<Reservation | null>)
+ */
+export async function getActiveHold(
+  db: Queryable,
+  holderToken: string,
+  now: Date = new Date(),
+): Promise<Reservation | null> {
+  return findReservation(db, "r.holder_hash = ? AND r.status = 'hold' AND r.hold_expires_at > ?", [
+    hashToken(holderToken), now,
+  ]);
+}
+
+/**
+ * Find the reservation that this browser is paying.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * holderToken (string): secret token of the browser.
+ *
+ * Return :
+ * The reservation, or null when no payment is in progress (Promise<Reservation | null>)
+ */
+export async function getReservationBeingPaid(db: Queryable, holderToken: string): Promise<Reservation | null> {
+  return findReservation(db, "r.holder_hash = ? AND r.status = 'awaiting_payment'", [hashToken(holderToken)]);
 }
 
 /**
@@ -314,11 +375,29 @@ export async function lockForPayment(
 ): Promise<void> {
   // One atomic update: an expired hold can never be revived
   const [result] = await pool.query<ResultSetHeader>(
-    `UPDATE reservations SET status = 'awaiting_payment', hold_expires_at = NULL
+    `UPDATE reservations SET status = 'awaiting_payment'
      WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ? AND user_id IS NOT NULL`,
     [publicId, hashToken(holderToken), now],
   );
   if (result.affectedRows === 0) throw new BookingError("hold_expired");
+}
+
+/**
+ * Turn a locked slot back into a hold when the payment could not be created.
+ *
+ * The hold keeps its first expiry, so this never gives extra time.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function unlockPayment(pool: Pool, publicId: string): Promise<void> {
+  await pool.query("UPDATE reservations SET status = 'hold' WHERE public_id = ? AND status = 'awaiting_payment'", [
+    publicId,
+  ]);
 }
 
 /**

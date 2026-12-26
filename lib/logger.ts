@@ -1,6 +1,22 @@
 type LogLevel = "info" | "warn" | "error";
 
 /**
+ * Copy the fields of an error, because error objects serialise to {}.
+ *
+ * Args :
+ * error (Error): error to describe.
+ *
+ * Return :
+ * The fields, with the original error when there is one (Record<string, unknown>)
+ */
+function describeError(error: Error): Record<string, unknown> {
+  const details: Record<string, unknown> = { name: error.name, message: error.message, stack: error.stack };
+  // A failed fetch only gives its real reason here, such as a refused connection
+  if (error.cause instanceof Error) details.cause = describeError(error.cause);
+  return details;
+}
+
+/**
  * Write one structured log line.
  *
  * Args :
@@ -13,10 +29,7 @@ type LogLevel = "info" | "warn" | "error";
  */
 function write(level: LogLevel, message: string, context: Record<string, unknown>): void {
   const details: Record<string, unknown> = { ...context };
-  // Error objects serialise to {} unless their fields are copied
-  if (details.error instanceof Error) {
-    details.error = { name: details.error.name, message: details.error.message, stack: details.error.stack };
-  }
+  if (details.error instanceof Error) details.error = describeError(details.error);
   console[level](JSON.stringify({ time: new Date().toISOString(), level, message, ...details }));
 }
 

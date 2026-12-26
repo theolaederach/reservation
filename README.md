@@ -2,7 +2,7 @@
 
 Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
 
-> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. Payments, confirmation emails and the admin panel do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
+> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. Moves by customers, reminders and the admin panel do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
 Related documents:
 
@@ -15,7 +15,7 @@ Related documents:
 | --- | --- |
 | Application | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | Database | MariaDB |
-| Payments | Mollie: cards, then TWINT _(planned)_ |
+| Payments | Mollie: cards and TWINT |
 | Email | SMTP: Infomaniak in production, Mailpit locally |
 | Hosting | Infomaniak Node.js hosting |
 
@@ -38,6 +38,7 @@ The site runs on <http://localhost:3000>. It needs the local database described 
 | `npm start` | Serve the production build |
 | `npm run typecheck` | Check the types |
 | `npm test` | Run the tests, with the local database started |
+| `npm run fake:mollie` | Start the local fake payment server |
 | `npm run db:migrate` | Apply database migrations |
 | `npm run admin:set-password` | Set the admin panel password _(planned)_ |
 
@@ -63,6 +64,7 @@ The tests erase `reservation_test`, never the development database. `docker comp
 | `app/`, `components/` | Pages, booking form and availability API |
 | `db/migrations/` | SQL files, applied once in name order. Never edit one that has been deployed |
 | `lib/auth/` | Login codes and sessions |
+| `lib/payments/` | Mollie calls and payment results |
 | `lib/mail/` | Email content and sending |
 | `lib/booking/` | Prices, available slots, holds, payment states and moves |
 | `lib/db/` | Database connection and migrations |
@@ -70,13 +72,14 @@ The tests erase `reservation_test`, never the development database. `docker comp
 
 ## Configuration
 
-Use `.env.local` for development and `.env.production` on the server. Git ignores both. Never commit a real key. `MOLLIE_API_KEY`, `MAIL_NOTIFY` and `CRON_SECRET` are _(planned)_.
+Use `.env.local` for development and `.env.production` on the server. Git ignores both. Never commit a real key. 
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
 | `APP_URL` | `https://reservation.fermelesbiolles.ch` | Public URL, used in emails and Mollie callbacks |
 | `DATABASE_URL` | `mysql://user:password@host:3306/reservation` | MariaDB connection. URL-encode special characters in the password |
 | `MOLLIE_API_KEY` | `test_...` or `live_...` | The prefix selects test or live mode |
+| `MOLLIE_API_URL` | Leave unset | Local fake server only, refused with a live key |
 | `SMTP_HOST`, `SMTP_PORT` | From the Infomaniak Manager | Mail server |
 | `SMTP_USER`, `SMTP_PASSWORD` | `reservation@fermelesbiolles.ch` | Mailbox credentials |
 | `MAIL_FROM` | `reservation@fermelesbiolles.ch` | Sender address |
@@ -86,9 +89,18 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 
 The admin password is not an environment variable: only its hash is stored, in the database.
 
-### Test mode _(planned)_
+### Test on a phone
 
-With a `test_` key, no money moves and a banner on every page says that the site is in test mode. Mollie calls the webhook in test mode too, so the site needs a public URL. Use a staging deployment or a tunnel to receive webhooks during development.
+Connect the phone to the same network and open the `Network` address shown by `npm run dev`, such as `http://192.168.1.20:3000`. Restart `npm run dev` after changing network. Payment does not work this way: `APP_URL` and the fake Mollie server use this computer's local address.
+
+### Test mode
+
+With a `test_` key, no money moves. A banner on every page and `[TEST]` in emails say so.
+
+Two ways to test payments locally:
+
+- **Fake server (default):** run `npm run fake:mollie` next to `npm run dev`. Its payment page lets you pay, refuse, cancel or expire. It accepts any key that starts with `test_`.
+- **Mollie's real test mode:** put your own `test_` key in `.env.local` and remove `MOLLIE_API_URL`. Mollie cannot call `localhost`, so the webhook is left out and the result is read when the customer comes back to the site.
 
 ## Deploying to Infomaniak
 
@@ -140,7 +152,7 @@ npm run db:migrate
 npm run admin:set-password
 ```
 
-### 6. Schedule the recurring task _(planned)_
+### 6. Schedule the recurring task
 
 In the Manager, open **Outils avancés** > **Planificateur de tâches** and call this URL every 15 minutes, the minimum on shared hosting:
 
@@ -148,7 +160,7 @@ In the Manager, open **Outils avancés** > **Planificateur de tâches** and call
 https://reservation.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
-It sends the 48-hour reminders and cleans up expired data. Slot availability does not depend on it: expired holds are ignored on each request.
+It checks payments whose webhook was lost and sends missing confirmations. The 48-hour reminders are _(planned)_. Slot availability does not depend on it: expired holds are ignored on each request.
 
 ### 7. Check, then go live _(planned)_
 
@@ -182,7 +194,8 @@ Backups contain customer data. Store them outside the web folder, restrict acces
 | --- | --- |
 | The site does not start | Runtime console, Node.js version, and that the app uses the assigned port |
 | The build cannot find Tailwind CSS | `--include=dev` is present in the build command |
-| Payments stay pending _(planned)_ | `APP_URL` is public and uses HTTPS, and the webhook appears in the logs |
+| `Payment could not start` with `ECONNREFUSED 127.0.0.1:4010` in development | Start the fake server with `npm run fake:mollie` |
+| Payments stay pending | `APP_URL` is public and uses HTTPS, the logs show no webhook error, and the recurring task runs |
 | Emails do not arrive _(planned)_ | SMTP credentials, SPF, DKIM and the spam folder |
 
 ## References

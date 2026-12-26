@@ -1,25 +1,26 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { giveUpSlot } from "@/app/reservation/actions";
 import { signOut } from "@/app/reservation/verification-actions";
 import { Countdown } from "@/components/countdown";
+import { ReservationSummary } from "@/components/reservation-summary";
 import { VerificationSteps } from "@/components/verification-steps";
 import type { Customer } from "@/lib/auth/sessions";
-import { getActiveHold } from "@/lib/booking/reservations";
-import type { ActiveHold } from "@/lib/booking/reservations";
+import { getActiveHold, getReservationBeingPaid } from "@/lib/booking/reservations";
+import type { Reservation } from "@/lib/booking/reservations";
 import { listAgeBands } from "@/lib/content/activities";
-import type { AgeBand } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
-import { formatDate, formatPrice, formatTime } from "@/lib/format";
 import { readHolderToken } from "@/lib/holder-cookie";
+import { isPaymentConfigured } from "@/lib/payments/mollie";
 import { getCurrentCustomer } from "@/lib/session-cookie";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Votre réservation", robots: { index: false } };
 
 /**
- * Summary of the slot held by this browser.
+ * Slot held by this browser, with the steps left before payment.
  *
  * Return :
  * The page (Promise<JSX.Element>)
@@ -29,9 +30,11 @@ export default async function ReservationPage() {
   await connection();
   const token: string | null = await readHolderToken();
   const now = new Date();
-  const hold: ActiveHold | null = token ? await getActiveHold(getPool(), token, now) : null;
+  const hold: Reservation | null = token ? await getActiveHold(getPool(), token, now) : null;
 
   if (!hold) {
+    const beingPaid: Reservation | null = token ? await getReservationBeingPaid(getPool(), token) : null;
+    if (beingPaid) redirect(`/reservation/${beingPaid.publicId}`);
     return (
       <div className="mx-auto max-w-2xl px-4 py-24 text-center">
         <h1 className="text-4xl font-semibold text-bark-dark">Aucun créneau réservé</h1>
@@ -44,36 +47,16 @@ export default async function ReservationPage() {
   }
 
   const customer: Customer | null = await getCurrentCustomer();
-  const bands: AgeBand[] = await listAgeBands(getPool());
-  const group: string = bands
-    .filter((band) => hold.party[band.code] > 0)
-    .map((band) => `${band.label} : ${hold.party[band.code]}`)
-    .join(", ");
-  const rows: [string, string][] = [
-    ["Activité", hold.title],
-    ["Date", formatDate(hold.date)],
-    ["Heure", `${formatTime(hold.startMinute)} à ${formatTime(hold.endMinute)}`],
-    ["Groupe", group],
-  ];
-  if (hold.options.length > 0) rows.push(["Programme", hold.options.join(", ")]);
-  rows.push(["Total", formatPrice(hold.priceCents)]);
+  const secondsLeft: number = Math.max(1, Math.ceil(((hold.expiresAt?.getTime() ?? 0) - now.getTime()) / 1000));
 
   return (
     <div className="mx-auto max-w-2xl px-4 pt-10">
       <h1 className="text-4xl font-semibold text-bark-dark">Votre réservation</h1>
       <section className="mt-6 rounded-lg bg-white p-6 shadow-xl sm:p-8">
-        <p className="rounded-md bg-meadow-light p-4">
-          Ce créneau est bloqué pour vous pendant encore{" "}
-          <Countdown key={hold.publicId} seconds={Math.max(1, Math.ceil((hold.expiresAt.getTime() - now.getTime()) / 1000))} />.
+        <p className="mb-6 rounded-md bg-meadow-light p-4">
+          Ce créneau est bloqué pour vous pendant encore <Countdown key={hold.publicId} seconds={secondsLeft} />.
         </p>
-        <dl className="mt-6 divide-y divide-bark/20">
-          {rows.map(([label, value]) => (
-            <div key={label} className="grid gap-1 py-3 sm:grid-cols-[8rem_1fr]">
-              <dt className="font-bold">{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
+        <ReservationSummary reservation={hold} ageBands={await listAgeBands(getPool())} />
         <form action={giveUpSlot.bind(null, hold.slug)} className="mt-6">
           <button type="submit" className="rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
             Libérer ce créneau
@@ -92,7 +75,9 @@ export default async function ReservationPage() {
           key={`${hold.publicId}-${customer?.id ?? 0}`}
           initial={hold.contact ?? { name: customer?.name ?? "", email: customer?.email ?? "", phone: customer?.phone ?? "", comment: "" }}
           savedEmail={hold.contact?.email ?? null}
-          isVerified={hold.isVerified}
+          isVerified={hold.userId !== null}
+          priceCents={hold.priceCents}
+          isPaymentAvailable={isPaymentConfigured()}
         />
       </section>
     </div>
