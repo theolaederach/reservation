@@ -50,6 +50,8 @@ export type Reservation = {
   options: string[];
   contact: ContactFields | null;
   customerMoves: number;
+  calendarSequence: number;
+  rescheduleUntil: string | null;
 };
 
 /**
@@ -198,10 +200,12 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     },
     options: options.map((option) => option.label),
     contact:
-      row.contact_email === null
+      row.contact_name === null
         ? null
-        : { name: row.contact_name, email: row.contact_email, phone: row.contact_phone, comment: row.comment ?? "" },
+        : { name: row.contact_name, email: row.contact_email ?? "", phone: row.contact_phone, comment: row.comment ?? "" },
     customerMoves: row.customer_moves,
+    calendarSequence: row.calendar_sequence,
+    rescheduleUntil: row.reschedule_until,
   };
 }
 
@@ -481,7 +485,8 @@ export async function moveByCustomer(
     await connection.query(
       `UPDATE reservations
        SET date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
-           customer_moves = customer_moves + ?, reschedule_until = NULL, reminder_sent_at = NULL
+           customer_moves = customer_moves + ?, calendar_sequence = calendar_sequence + 1,
+           reschedule_until = NULL, reminder_sent_at = NULL
        WHERE id = ?`,
       [date, startMinute, startMinute + duration, isFarmCancellation ? 0 : 1, reservation.id],
     );

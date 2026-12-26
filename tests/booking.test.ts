@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildIcs } from "../lib/booking/ics.ts";
-import { buildFarmMail } from "../lib/mail/reservation.ts";
+import { buildChangeMail, buildFarmMail } from "../lib/mail/reservation.ts";
 import type { Reservation } from "../lib/booking/reservations.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party, Rate } from "../lib/booking/pricing.ts";
@@ -85,7 +85,7 @@ test("durations have a single address", () => {
 const RESERVATION: Reservation = {
   id: 1, publicId: "abc", status: "confirmed", userId: 1, priceCents: 8000, expiresAt: null, slug: "atelier-etable",
   title: "Atelier étable, pierre de lait; découverte des animaux de la ferme", date: "2027-07-16", startMinute: 600,
-  endMinute: 660, party: { ...NOBODY, adults: 2 }, options: [], customerMoves: 1,
+  endMinute: 660, party: { ...NOBODY, adults: 2 }, options: [], customerMoves: 1, calendarSequence: 1, rescheduleUntil: null,
   contact: { name: "Marie <b>", email: "marie@example.com", phone: "0791234567", comment: "<script>\nBonjour" },
 };
 
@@ -101,4 +101,10 @@ test("customer text is escaped in emails", () => {
   const mail = buildFarmMail(RESERVATION, "farm@example.com", true);
   assert.ok(!mail.html.includes("<script>") && !mail.html.includes("<b>"));
   assert.match(mail.subject, /^\[TEST\] /);
+});
+
+test("the refund email says when the reservation is cancelled", () => {
+  const refund = { kind: "refunded", amountCents: 3050, isOnline: true } as const;
+  assert.match(buildChangeMail(RESERVATION, { ...refund, isCancelled: true }).text, /30\.50 CHF[^]*Votre réservation est annulée/);
+  assert.doesNotMatch(buildChangeMail(RESERVATION, { ...refund, isCancelled: false }).text, /est annulée/);
 });

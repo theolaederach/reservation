@@ -34,7 +34,7 @@ export async function getSettings(db: Queryable): Promise<Settings> {
   };
 }
 
-type DatedInterval = Interval & { date: string };
+export type DatedInterval = Interval & { date: string };
 
 /**
  * Keep the periods of one date.
@@ -48,6 +48,36 @@ type DatedInterval = Interval & { date: string };
  */
 function periodsOn(rows: DatedInterval[], date: string): Interval[] {
   return rows.filter((row) => row.date === date).map((row) => ({ start: row.start, end: row.end }));
+}
+
+/**
+ * List the reserved and blocked periods of a range of dates.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * range ([string, string]): first and last local dates.
+ * now (Date): current instant.
+ * ignoredReservationId (number): reservation being replaced, 0 for none.
+ *
+ * Return :
+ * The periods, without the preparation margin (Promise<DatedInterval[]>)
+ */
+export async function getBusyPeriods(
+  db: Queryable,
+  range: [string, string],
+  now: Date,
+  ignoredReservationId: number = 0,
+): Promise<DatedInterval[]> {
+  // Reservations of every activity count, except expired holds
+  const [busy] = await db.query<(RowDataPacket & DatedInterval)[]>(
+    `SELECT date, start_minute AS start, end_minute AS end FROM reservations
+     WHERE date BETWEEN ? AND ? AND id <> ?
+       AND (status IN ('awaiting_payment', 'confirmed') OR (status = 'hold' AND hold_expires_at > ?))
+     UNION ALL
+     SELECT date, start_minute, end_minute FROM blocks WHERE date BETWEEN ? AND ?`,
+    [...range, ignoredReservationId, now, ...range],
+  );
+  return busy;
 }
 
 /**
@@ -90,15 +120,7 @@ export async function getAvailability(
      WHERE activity_id <=> (SELECT MAX(activity_id) FROM opening_hours WHERE activity_id = ?)`,
     [activityId],
   );
-  // Reservations of every activity count, except expired holds
-  const [busy] = await db.query<(RowDataPacket & DatedInterval)[]>(
-    `SELECT date, start_minute AS start, end_minute AS end FROM reservations
-     WHERE date BETWEEN ? AND ? AND id <> ?
-       AND (status IN ('awaiting_payment', 'confirmed') OR (status = 'hold' AND hold_expires_at > ?))
-     UNION ALL
-     SELECT date, start_minute, end_minute FROM blocks WHERE date BETWEEN ? AND ?`,
-    [...range, ignoredReservationId, now, ...range],
-  );
+  const busy: DatedInterval[] = await getBusyPeriods(db, range, now, ignoredReservationId);
   // The shortest activity of the whole farm decides which gaps are still useful
   const [shortest] = await db.query<RowDataPacket[]>(
     `SELECT MIN(r.duration_minutes) AS minutes FROM rates r

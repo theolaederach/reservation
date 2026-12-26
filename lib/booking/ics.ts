@@ -61,7 +61,7 @@ export function buildIcs(reservation: Reservation, now: Date = new Date()): stri
     `UID:${reservation.publicId}@fermelesbiolles.ch`,
     `DTSTAMP:${formatInstant(now)}`,
     // A higher number lets calendars replace the event after a move
-    `SEQUENCE:${reservation.customerMoves}`,
+    `SEQUENCE:${reservation.calendarSequence}`,
     `DTSTART:${formatInstant(toInstant(reservation.date, reservation.startMinute))}`,
     `DTEND:${formatInstant(toInstant(reservation.date, reservation.endMinute))}`,
     `SUMMARY:${escape(`${reservation.title} - ${FARM.name}`)}`,

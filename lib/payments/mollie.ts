@@ -17,6 +17,7 @@ export type PaymentRequest = {
 export type PaymentProvider = {
   create: (request: PaymentRequest) => Promise<ProviderPayment>;
   get: (id: string) => Promise<ProviderPayment>;
+  refund: (id: string, amountCents: number) => Promise<void>;
 };
 
 type MolliePayment = {
@@ -26,6 +27,9 @@ type MolliePayment = {
   amountRefunded?: { value: string };
   _links: { checkout?: { href: string } };
 };
+
+/** Mollie answered and refused, so nothing happened. */
+export class PaymentRefusedError extends Error {}
 
 /**
  * Tell whether payments can be made.
@@ -55,9 +59,9 @@ export function isTestMode(): boolean {
  * body (object | undefined): data to send, which makes a POST request.
  *
  * Return :
- * The payment described by the answer (Promise<ProviderPayment>)
+ * The JSON answer (Promise<unknown>)
  */
-async function callMollie(path: string, body?: object): Promise<ProviderPayment> {
+async function callMollie(path: string, body?: object): Promise<unknown> {
   if (!isPaymentConfigured()) throw new Error("MOLLIE_API_KEY is not set");
   const base: string = process.env.MOLLIE_API_URL ?? "https://api.mollie.com";
   // A live key must never leave for another server
@@ -72,9 +76,24 @@ async function callMollie(path: string, body?: object): Promise<ProviderPayment>
   });
   if (!response.ok) {
     const problem: { detail?: string } = await response.json().catch(() => ({}));
-    throw new Error(`Mollie answered ${response.status}: ${problem.detail ?? "no detail"}`);
+    const message: string = `Mollie answered ${response.status}: ${problem.detail ?? "no detail"}`;
+    // After another server error, Mollie may still have done the work
+    throw response.status < 500 || response.status === 503 ? new PaymentRefusedError(message) : new Error(message);
   }
-  const payment: MolliePayment = await response.json();
+  return response.json();
+}
+
+/**
+ * Keep the useful fields of a Mollie payment.
+ *
+ * Args :
+ * answer (unknown): answer of the payments API.
+ *
+ * Return :
+ * The payment (ProviderPayment)
+ */
+function toProviderPayment(answer: unknown): ProviderPayment {
+  const payment = answer as MolliePayment;
   return {
     id: payment.id,
     status: payment.status,
@@ -98,14 +117,20 @@ function webhookUrl(): string | undefined {
 }
 
 export const mollie: PaymentProvider = {
-  create: ({ publicId, amountCents, description }) =>
-    callMollie("/payments", {
+  create: async ({ publicId, amountCents, description }) =>
+    toProviderPayment(await callMollie("/payments", {
       amount: { currency: "CHF", value: (amountCents / 100).toFixed(2) },
       description,
       redirectUrl: appUrl(`/reservation/${publicId}`),
       webhookUrl: webhookUrl(),
       locale: "fr_FR",
       metadata: { reservation: publicId },
-    }),
-  get: (id) => callMollie(`/payments/${encodeURIComponent(id)}`),
+    })),
+  get: async (id) => toProviderPayment(await callMollie(`/payments/${encodeURIComponent(id)}`)),
+  refund: async (id, amountCents) => {
+    await callMollie(`/payments/${encodeURIComponent(id)}/refunds`, {
+      amount: { currency: "CHF", value: (amountCents / 100).toFixed(2) },
+      description: "Remboursement Ferme Les Biolles",
+    });
+  },
 };

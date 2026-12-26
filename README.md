@@ -2,7 +2,7 @@
 
 Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
 
-> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. Moves by customers, reminders and the admin panel do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
+> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds and the calendar. Moves by customers, reminders and the editing of activities do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
 Related documents:
 
@@ -40,7 +40,7 @@ The site runs on <http://localhost:3000>. It needs the local database described 
 | `npm test` | Run the tests, with the local database started |
 | `npm run fake:mollie` | Start the local fake payment server |
 | `npm run db:migrate` | Apply database migrations |
-| `npm run admin:set-password` | Set the admin panel password _(planned)_ |
+| `npm run admin:set-password` | Set the admin panel password, which also closes open admin sessions |
 
 ### Local database and mailbox
 
@@ -92,6 +92,10 @@ The admin password is not an environment variable: only its hash is stored, in t
 ### Test on a phone
 
 Connect the phone to the same network and open the `Network` address shown by `npm run dev`, such as `http://192.168.1.20:3000`. Restart `npm run dev` after changing network. Payment does not work this way: `APP_URL` and the fake Mollie server use this computer's local address.
+
+### Admin panel
+
+Set the password with `npm run admin:set-password`, then open `/admin`. After 10 wrong passwords, login is blocked for 15 minutes for everyone, but open sessions keep working. Running the command again removes the block.
 
 ### Test mode
 

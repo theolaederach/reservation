@@ -1,0 +1,76 @@
+import type { Metadata } from "next";
+import type { RowDataPacket } from "mysql2/promise";
+import { connection } from "next/server";
+import { createReservation } from "@/app/admin/actions";
+import { AdminForm } from "@/components/admin/admin-form";
+import { AdminPage, Card } from "@/components/admin/admin-page";
+import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
+import { requireAdmin } from "@/lib/admin-session";
+import { farmToday } from "@/lib/booking/time";
+import { listAgeBands } from "@/lib/content/activities";
+import { getPool } from "@/lib/db/pool";
+import { formatDuration } from "@/lib/format";
+
+export const instant = false;
+export const metadata: Metadata = { title: "Nouvelle réservation", robots: { index: false } };
+
+/**
+ * Form for a booking taken by phone or on site.
+ *
+ * Return :
+ * The page (Promise<JSX.Element>)
+ */
+export default async function NewReservationPage() {
+  await connection();
+  await requireAdmin();
+  const [activities] = await getPool().query<RowDataPacket[]>("SELECT id, title FROM activities ORDER BY position, id");
+  // Durations with a rate come from the database, the others allow special events
+  const [rates] = await getPool().query<RowDataPacket[]>("SELECT DISTINCT duration_minutes AS minutes FROM rates");
+  const durations: number[] = [...new Set([...rates.map((rate) => rate.minutes), 60, 90, 120, 180, 240, 300, 360, 480])].sort((a, b) => a - b);
+
+  return (
+    <AdminPage title="Nouvelle réservation">
+      <Card>
+        <AdminForm action={createReservation} submitLabel="Créer la réservation">
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+            <label className="block text-sm font-bold">
+              Activité
+              <select name="activity" className={`${INPUT_STYLE} font-normal`}>
+                {activities.map((activity) => <option key={activity.id} value={activity.id}>{activity.title}</option>)}
+              </select>
+            </label>
+            <Field label="Date" name="date" type="date" min={farmToday(new Date())} required />
+            <Field label="Heure de début" name="start" type="time" required />
+            <label className="block text-sm font-bold">
+              Durée
+              <select name="duration" defaultValue={60} className={`${INPUT_STYLE} font-normal`}>
+                {durations.map((minutes) => <option key={minutes} value={minutes}>{formatDuration(minutes)}</option>)}
+              </select>
+            </label>
+          </div>
+          <fieldset className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+            <legend className="mb-2 font-bold">Groupe</legend>
+            {(await listAgeBands(getPool())).map((band) => (
+              <Field key={band.code} label={band.label} name={band.code} type="number" min={0} max={999} defaultValue={0} required />
+            ))}
+          </fieldset>
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Prénom et nom" name="name" required maxLength={120} />
+            <Field label="Téléphone" name="phone" type="tel" required maxLength={30} />
+            <Field label="Courriel (facultatif)" name="email" type="email" maxLength={254} />
+          </div>
+          <label className="block text-sm font-bold">
+            Remarque (facultatif), aussi visible par le client
+            <textarea name="comment" rows={3} maxLength={1000} className={`${INPUT_STYLE} font-normal`} />
+          </label>
+          <div className="max-w-xs">
+            <Field label="Prix en CHF (vide : tarif habituel)" name="price" inputMode="decimal" />
+          </div>
+          <Checkbox name="isPaid">Déjà payé</Checkbox>
+          <Checkbox name="allowClose">Accepter moins de 30 minutes de marge</Checkbox>
+          <p className="text-sm">Les horaires d&apos;ouverture ne sont pas vérifiés. Avec une adresse courriel, le client reçoit une confirmation.</p>
+        </AdminForm>
+      </Card>
+    </AdminPage>
+  );
+}

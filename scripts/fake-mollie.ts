@@ -10,6 +10,7 @@ type FakePayment = {
   description: string;
   redirectUrl: string;
   webhookUrl?: string;
+  refundedCents: number;
 };
 
 const PORT = Number(process.env.FAKE_MOLLIE_PORT ?? 4010);
@@ -45,6 +46,7 @@ function toApi(payment: FakePayment): object {
   const { id, status, amount, description } = payment;
   return {
     resource: "payment", id, mode: "test", status, amount, description,
+    amountRefunded: { currency: "CHF", value: (payment.refundedCents / 100).toFixed(2) },
     _links: status === "open" ? { checkout: { href: `${BASE}/checkout/${id}`, type: "text/html" } } : {},
   };
 }
@@ -60,17 +62,27 @@ createServer(async (request, response) => {
       return json(401, { status: 401, detail: "Missing or invalid API key" });
     }
     if (request.method === "POST" && path === "/v2/payments") {
-      const body: Omit<FakePayment, "id" | "status"> = JSON.parse(await readBody(request));
+      const body: Omit<FakePayment, "id" | "status" | "refundedCents"> = JSON.parse(await readBody(request));
       if (!/^\d+\.\d{2}$/.test(body.amount?.value) || !body.description || !body.redirectUrl) {
         return json(422, { status: 422, detail: "Invalid payment" });
       }
-      const payment: FakePayment = { ...body, id: `tr_${randomBytes(6).toString("hex")}`, status: "open" };
+      const payment: FakePayment = { ...body, id: `tr_${randomBytes(6).toString("hex")}`, status: "open", refundedCents: 0 };
       payments.set(payment.id, payment);
       return json(201, toApi(payment));
     }
 
     const payment: FakePayment | undefined = payments.get(path.split("/")[path.startsWith("/v2/") ? 3 : 2] ?? "");
     if (!payment) return json(404, { status: 404, detail: "No payment exists with this id" });
+    if (request.method === "POST" && path.endsWith("/refunds")) {
+      const cents: number = Math.round(Number(JSON.parse(await readBody(request)).amount?.value) * 100);
+      const left: number = Math.round(Number(payment.amount.value) * 100) - payment.refundedCents;
+      if (payment.status !== "paid" || !(cents > 0) || cents > left) {
+        return json(422, { status: 422, detail: "The amount is higher than the maximum" });
+      }
+      payment.refundedCents += cents;
+      logger.info("Refund created", { id: payment.id, cents });
+      return json(201, { resource: "refund", id: `re_${randomBytes(4).toString("hex")}`, status: "pending" });
+    }
     if (path.startsWith("/v2/")) return json(200, toApi(payment));
 
     const choice: string | undefined = path.split("/")[3];
