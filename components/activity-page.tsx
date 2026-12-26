@@ -30,7 +30,7 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
         <div>
           <h1 className="text-4xl font-semibold text-bark-dark sm:text-5xl">{activity.title}</h1>
           <p className="mt-5 text-lg">{activity.summary}</p>
-          <p className="mt-3 max-w-3xl">{activity.description}</p>
+          <p className="mt-3 max-w-3xl whitespace-pre-line">{activity.description}</p>
         </div>
         {activity.photoUrl && (
           <Image

@@ -3,6 +3,13 @@ import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, RowDataPacket } from "mysql2/promise";
+import {
+  createActivity, deleteActivity, getEditableActivity, getPhoto, saveOptions, savePhoto, saveRates, setActivityVisibility,
+  updateActivityTexts,
+} from "../lib/admin/activities.ts";
+import type { ActivityTexts } from "../lib/admin/activities.ts";
+import { AdminError } from "../lib/admin/forms.ts";
+import { getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
 import { addBlock, addClosure, countReservations, listEntries, removeEntry } from "../lib/admin/calendar.ts";
 import {
   cancelReservation, createByAdmin, getPayment, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
@@ -11,15 +18,16 @@ import type { ManualBooking, Payment } from "../lib/admin/reservations.ts";
 import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.ts";
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
-import { getAvailability, getAvailableStarts } from "../lib/booking/calendar.ts";
+import { getAvailability, getAvailableStarts, getSettings } from "../lib/booking/calendar.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
-import type { Party } from "../lib/booking/pricing.ts";
+import type { Party, Rate } from "../lib/booking/pricing.ts";
 import {
   attachCustomer, createHold, getActiveHold, getRates, getReservation, listCustomerReservations, lockForPayment, moveByCustomer, releaseHold, saveContact,
   settlePayment,
 } from "../lib/booking/reservations.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
+import { getActivity } from "../lib/content/activities.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
@@ -83,7 +91,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 7);
+  assert.equal((await migrate(url, directory)).length, 8);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
@@ -546,4 +554,77 @@ test("customers only see their own bookings, abandoned holds excluded", async ()
   await verified({ date: SATURDAY, holderToken: "b".repeat(64) });
   assert.deepEqual((await listCustomerReservations(pool, mine.userId)).map((item) => item.publicId), [mine.publicId]);
   assert.deepEqual(await listCustomerReservations(pool, mine.userId + 1), []);
+});
+
+const TEXTS: ActivityTexts = { title: "Traite", slug: "traite", summary: "Résumé", description: "Description", priceNote: "" };
+const MILKING_RATE: Rate = {
+  durationMinutes: 60, minPeople: 1, maxPeople: 6, maxChildren: null, baseCents: 7000, minimumCents: 0,
+  includedChildren: 0, includedAdults: 0, extraChildCents: 0, extraAdultCents: 0, isDefault: true, notice: null,
+};
+
+test("a new page stays hidden until it has a rate, then can be booked", async () => {
+  const id: number = await createActivity(pool, TEXTS);
+  assert.equal(await getActivity(pool, "traite"), null);
+  await assert.rejects(setActivityVisibility(pool, id, true), AdminError);
+  await assert.rejects(createActivity(pool, TEXTS), AdminError);
+  await assert.rejects(updateActivityTexts(pool, id, { ...TEXTS, slug: "visite" }, 1), AdminError);
+
+  await saveRates(pool, id, false, [MILKING_RATE]);
+  await setActivityVisibility(pool, id, true);
+  await assert.rejects(saveRates(pool, id, false, []), AdminError);
+  const { publicId, priceCents } = await createHold(pool, request({ slug: "traite" }), NOW);
+  assert.equal(priceCents, 7000);
+
+  // A new price never changes an existing reservation
+  await saveRates(pool, id, false, [{ ...MILKING_RATE, baseCents: 9000 }]);
+  assert.equal((await getReservation(pool, publicId))?.priceCents, 7000);
+  await assert.rejects(deleteActivity(pool, id), AdminError);
+  await pool.query("DELETE FROM reservations");
+  await deleteActivity(pool, id);
+  assert.equal(await getEditableActivity(pool, id), null);
+});
+
+test("a removed programme choice stays on past reservations", async () => {
+  const id: number = await createActivity(pool, TEXTS);
+  await saveRates(pool, id, false, [MILKING_RATE]);
+  await setActivityVisibility(pool, id, true);
+  await saveOptions(pool, id, ["Vaches", "Chèvres"]);
+  const first = (await getActivity(pool, "traite"))?.options ?? [];
+  const { publicId } = await createHold(pool, request({ slug: "traite", optionIds: [first[0].id] }), NOW);
+  await saveOptions(pool, id, ["Chèvres", "Brebis"]);
+  assert.deepEqual((await getReservation(pool, publicId))?.options, ["Vaches"]);
+  // A choice that comes back keeps its identifier
+  await saveOptions(pool, id, ["Vaches", "Chèvres"]);
+  assert.deepEqual((await getActivity(pool, "traite"))?.options, first);
+  await pool.query("DELETE FROM reservations");
+  await deleteActivity(pool, id);
+});
+
+test("a replaced photo is deleted, a photo of the main site is not touched", async () => {
+  const id: number = await createActivity(pool, TEXTS);
+  const photoIds: string[] = [];
+  for (const content of ["one", "two"]) {
+    await savePhoto(pool, id, Buffer.from(content));
+    photoIds.push((await getEditableActivity(pool, id))?.photoUrl?.replace("/photos/", "") ?? "");
+  }
+  assert.equal(await getPhoto(pool, photoIds[0]), null);
+  assert.equal((await getPhoto(pool, photoIds[1]))?.toString(), "two");
+  await deleteActivity(pool, id);
+  assert.equal(await getPhoto(pool, photoIds[1]), null);
+});
+
+test("hours and delays change the public calendar at once", async () => {
+  const farmWeek = await getWeek(pool, null);
+  const ownWeek = farmWeek.map((_, index) => (index === 4 ? [{ start: 540, end: 600 }] : []));
+  await saveWeek(pool, 1, ownWeek);
+  assert.deepEqual(await getAvailableStarts(pool, 1, FRIDAY, 60, NOW), [540]);
+  assert.ok((await getAvailableStarts(pool, 2, FRIDAY, 60, NOW)).includes(600));
+  await saveWeek(pool, 1, null);
+  assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).includes(600));
+  await assert.rejects(saveWeek(pool, null, null), AdminError);
+
+  const { minNoticeHours, moveNoticeHours, bufferMinutes, holdMinutes } = await getSettings(pool);
+  await saveDelays(pool, { minNoticeHours: 200, moveNoticeHours, bufferMinutes, holdMinutes });
+  assert.deepEqual(await getAvailableStarts(pool, 1, FRIDAY, 60, NOW), []);
+  await saveDelays(pool, { minNoticeHours, moveNoticeHours, bufferMinutes, holdMinutes });
 });

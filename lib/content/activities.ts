@@ -35,7 +35,7 @@ export type OpeningDay = {
   hours: string;
 };
 
-const WEEKDAYS: string[] = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
+export const WEEKDAYS: string[] = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"];
 
 /**
  * Convert a database row to the short form of an activity.

@@ -148,7 +148,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
             </>
           )}
         </div>
-        {isConfirmed && refusal === null && <p className="text-sm">Vous pouvez la déplacer une seule fois, jusqu&apos;à {settings.moveNoticeHours} heures avant.</p>}
+        {isConfirmed && refusal === null && <p className="text-sm">Vous pouvez la déplacer une seule fois, jusqu&apos;à {settings.moveNoticeHours} h avant.</p>}
         {refusal !== null && MOVE_REFUSALS[refusal] && (
           <p className="text-sm">{MOVE_REFUSALS[refusal]} Pour toute question : {FARM.phone}.</p>
         )}

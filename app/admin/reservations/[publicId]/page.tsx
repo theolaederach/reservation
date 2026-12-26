@@ -68,7 +68,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
                   <Field label="Date" name="date" type="date" min={farmToday(new Date())} required />
                   <Field label="Heure de début" name="start" type="time" required />
                 </div>
-                <Checkbox name="allowClose">Accepter moins de 30 minutes de marge</Checkbox>
+                <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>
                 <p className="text-sm">Les horaires d&apos;ouverture ne sont pas vérifiés. Le client reçoit la nouvelle date par courriel.</p>
               </AdminForm>
             </Card>

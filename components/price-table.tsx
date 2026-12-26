@@ -1,5 +1,5 @@
 import type { Rate } from "@/lib/booking/pricing";
-import { formatDuration, formatPrice } from "@/lib/format";
+import { formatCount, formatDuration, formatPrice } from "@/lib/format";
 
 /**
  * Describe who is covered by a rate.
@@ -12,9 +12,13 @@ import { formatDuration, formatPrice } from "@/lib/format";
  */
 function describeGroup(rate: Rate): string {
   if (rate.includedChildren === 0 && rate.includedAdults === 0) {
+    if (rate.minPeople === rate.maxPeople) return formatCount(rate.maxPeople, "personne");
     return `${rate.minPeople} à ${rate.maxPeople} personnes`;
   }
-  return `Jusqu'à ${rate.includedChildren} enfants et ${rate.includedAdults} adultes`;
+  const included: string[] = [];
+  if (rate.includedChildren > 0) included.push(formatCount(rate.includedChildren, "enfant"));
+  if (rate.includedAdults > 0) included.push(formatCount(rate.includedAdults, "adulte"));
+  return `Jusqu'à ${included.join(" et ")}`;
 }
 
 /**

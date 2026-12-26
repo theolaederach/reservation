@@ -151,7 +151,7 @@ export function buildConfirmationMail(
     [
       `Adresse : ${FARM.street}, ${FARM.city}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
-      `Vous pouvez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} heures avant l'activité. Ensuite, ou en cas d'absence, le montant n'est pas remboursé.`,
+      `Vous pouvez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} h avant l'activité. Ensuite, ou en cas d'absence, le montant n'est pas remboursé.`,
       `Pour toute question : ${FARM.phone} ou ${FARM.email}`,
       `${FARM.name}, ${FARM.owner}`,
     ],

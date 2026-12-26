@@ -28,7 +28,7 @@ export type CodeState = {
   isError: boolean;
 };
 
-const EXPIRED_MESSAGE = "Le délai de 15 minutes est écoulé. Choisissez à nouveau votre créneau.";
+const EXPIRED_MESSAGE = "Le délai pour terminer est écoulé. Choisissez à nouveau votre créneau.";
 const CODE_MESSAGES: Record<CodeRequestResult, string> = {
   sent: "Un nouveau code a été envoyé.",
   too_soon: "Attendez une minute avant de demander un nouveau code.",

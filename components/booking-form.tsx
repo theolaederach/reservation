@@ -7,7 +7,7 @@ import { getQuotes } from "@/lib/booking/pricing";
 import type { Party, Quote, Rate } from "@/lib/booking/pricing";
 import type { ActivityOption, AgeBand } from "@/lib/content/activities";
 import { FARM } from "@/lib/farm";
-import { formatDate, formatDuration, formatPrice, formatTime } from "@/lib/format";
+import { formatCount, formatDate, formatDuration, formatPrice, formatTime } from "@/lib/format";
 
 type Props = {
   slug: string;
@@ -102,14 +102,14 @@ export function BookingForm({ slug, rates, options, ageBands, adultsInfo, initia
         </ul>
         <p className="mt-3 text-sm">
           {packageRate
-            ? `${packageRate.includedAdults} adultes sont compris dans le prix. Les adultes supplémentaires paient un supplément.`
+            ? `Le prix comprend ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes supplémentaires paient un supplément.`
             : "Les adultes comptent dans la taille du groupe. Seuls les enfants de moins de 1 an ne comptent pas."}
         </p>
         <details className="mt-1 text-sm">
           <summary className="cursor-pointer font-bold text-bark underline">Plus d&apos;infos</summary>
           <p className="mt-2 rounded-md bg-meadow-light p-3">
             {packageRate
-              ? `Le prix comprend jusqu'à ${packageRate.includedChildren} enfants et ${packageRate.includedAdults} adultes accompagnants. Les adultes en plus participent aussi à l'activité. Les enfants de moins de 1 an ne sont pas comptés.`
+              ? `Le prix comprend jusqu'à ${formatCount(packageRate.includedChildren, "enfant")} et ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes en plus participent aussi à l'activité. Les enfants de moins de 1 an ne sont pas comptés.`
               : adultsInfo}
           </p>
         </details>

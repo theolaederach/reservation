@@ -67,7 +67,7 @@ export default async function NewReservationPage() {
             <Field label="Prix en CHF (vide : tarif habituel)" name="price" inputMode="decimal" />
           </div>
           <Checkbox name="isPaid">Déjà payé</Checkbox>
-          <Checkbox name="allowClose">Accepter moins de 30 minutes de marge</Checkbox>
+          <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>
           <p className="text-sm">Les horaires d&apos;ouverture ne sont pas vérifiés. Avec une adresse courriel, le client reçoit une confirmation.</p>
         </AdminForm>
       </Card>

@@ -25,6 +25,33 @@ export function formatTime(minute: number): string {
 }
 
 /**
+ * Write a time of day for a time field.
+ *
+ * Args :
+ * minute (number): minutes since midnight.
+ *
+ * Return :
+ * The time, such as "09:30" (string)
+ */
+export function formatTimeInput(minute: number): string {
+  return `${String(Math.floor(minute / 60)).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
+
+/**
+ * Write a count with its noun.
+ *
+ * Args :
+ * count (number): number of things.
+ * noun (string): singular noun that takes an "s" in the plural.
+ *
+ * Return :
+ * The text, such as "1 adulte" or "2 adultes" (string)
+ */
+export function formatCount(count: number, noun: string): string {
+  return `${count} ${noun}${count > 1 ? "s" : ""}`;
+}
+
+/**
  * Write a duration, in the format also used by page addresses.
  *
  * Args :

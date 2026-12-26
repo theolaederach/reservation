@@ -2,7 +2,7 @@
 
 Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
 
-> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds and the calendar. Customers can see and move their bookings. Reminders and the editing of activities do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
+> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds, the calendar, activity pages, prices, hours and delays. Customers can see and move their bookings. Reminders do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
 Related documents:
 
@@ -63,6 +63,7 @@ The tests erase `reservation_test`, never the development database. `docker comp
 | --- | --- |
 | `app/`, `components/` | Pages, booking form and availability API |
 | `db/migrations/` | SQL files, applied once in name order. Never edit one that has been deployed |
+| `lib/admin/` | Admin panel: reservations, calendar, activities, photos and settings |
 | `lib/auth/` | Login codes and sessions |
 | `lib/payments/` | Mollie calls and payment results |
 | `lib/mail/` | Email content and sending |
@@ -100,6 +101,11 @@ At `/mes-reservations`, customers sign in with their email and a code. They can 
 ### Admin panel
 
 Set the password with `npm run admin:set-password`, then open `/admin`. After 10 wrong passwords, login is blocked for 15 minutes for everyone, but open sessions keep working. Running the command again removes the block.
+
+- **Activités** (`/admin/activites`): texts, address, photo, prices, durations, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
+- **Réglages** (`/admin/reglages`): usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
+
+Uploaded photos are resized, stripped of their metadata and stored in the database, so its backups include them. When adding a page folder under `app/`, add its name to `RESERVED_SLUGS` in `lib/admin/activities.ts`: a test checks it.
 
 ### Test mode
 

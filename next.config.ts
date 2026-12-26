@@ -18,11 +18,15 @@ const nextConfig: NextConfig = {
   /* config options here */
   experimental: {
     agentFeedback: true,
+    // Photos sent from the admin panel weigh up to 10 MB
+    serverActions: { bodySizeLimit: "11mb" },
   },
   // Development only: lets a phone on the same network run the pages
   allowedDevOrigins: listLocalAddresses(),
   images: {
-    // Photos and logo stay on the farm's main site
+    // Photos uploaded in the admin panel
+    localPatterns: [{ pathname: "/photos/**", search: "" }],
+    // Starting photos and logo stay on the farm's main site
     remotePatterns: [new URL("https://www.fermelesbiolles.ch/data/files/**")],
   },
   cacheComponents: true,
