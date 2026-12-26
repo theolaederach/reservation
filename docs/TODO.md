@@ -3,6 +3,9 @@
 ## Before launch
 
 - [ ] Create the farm's Mollie account and request cards and TWINT
+- [ ] In Mollie, do not enable bank transfer: such a payment stays open for days and would block the slot
+- [ ] In Mollie, add `reservation.fermelesbiolles.ch` as an additional domain, otherwise payments may be blocked
+- [ ] Try a payment with Mollie's real test mode, then the webhook on a public address
 - [ ] Create the `reservation@fermelesbiolles.ch` mailbox
 - [ ] Create the `reservation.fermelesbiolles.ch` subdomain
 - [ ] Validate [`legal.md`](legal.md) with the farm

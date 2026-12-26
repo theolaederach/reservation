@@ -1,0 +1,39 @@
+import type { Reservation } from "@/lib/booking/reservations";
+import type { AgeBand } from "@/lib/content/activities";
+import { formatDate, formatPrice, formatTime } from "@/lib/format";
+
+/**
+ * Facts of a reservation: activity, slot, group and price.
+ *
+ * Args :
+ * reservation (Reservation): reservation to show.
+ * ageBands (AgeBand[]): labels of the age bands.
+ *
+ * Return :
+ * The list (JSX.Element)
+ */
+export function ReservationSummary({ reservation, ageBands }: { reservation: Reservation; ageBands: AgeBand[] }) {
+  const group: string = ageBands
+    .filter((band) => reservation.party[band.code] > 0)
+    .map((band) => `${band.label} : ${reservation.party[band.code]}`)
+    .join(", ");
+  const rows: [string, string][] = [
+    ["Activité", reservation.title],
+    ["Date", formatDate(reservation.date)],
+    ["Heure", `${formatTime(reservation.startMinute)} à ${formatTime(reservation.endMinute)}`],
+    ["Groupe", group],
+  ];
+  if (reservation.options.length > 0) rows.push(["Programme", reservation.options.join(", ")]);
+  rows.push(["Total", formatPrice(reservation.priceCents)]);
+
+  return (
+    <dl className="divide-y divide-bark/20">
+      {rows.map(([label, value]) => (
+        <div key={label} className="grid gap-1 py-3 sm:grid-cols-[8rem_1fr]">
+          <dt className="font-bold">{label}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}

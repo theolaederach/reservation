@@ -5,7 +5,10 @@ import { useActionState, useState, useTransition } from "react";
 import type { ReactNode } from "react";
 import { resendCode, submitCode, submitContact } from "@/app/reservation/verification-actions";
 import type { CodeState, ContactState } from "@/app/reservation/verification-actions";
+import { payReservation } from "@/app/reservation/payment-actions";
 import type { ContactFields } from "@/lib/booking/contact";
+import { FARM } from "@/lib/farm";
+import { formatPrice } from "@/lib/format";
 
 const INPUT_STYLE = "mt-1 w-full rounded-md border border-bark bg-white px-3 py-2.5 aria-invalid:border-red-800";
 const BUTTON_STYLE = "w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40";
@@ -156,12 +159,44 @@ function CodeForm({ email, onEdit }: { email: string; onEdit: () => void }) {
 }
 
 /**
+ * Button that opens the payment page.
+ *
+ * Args :
+ * priceCents (number): amount to pay in centimes.
+ * isAvailable (boolean): true when the payment service is configured.
+ *
+ * Return :
+ * The button (JSX.Element)
+ */
+function PaymentForm({ priceCents, isAvailable }: { priceCents: number; isAvailable: boolean }) {
+  const [message, action, isPending] = useActionState<string, FormData>(() => payReservation(), "");
+  if (!isAvailable) {
+    return (
+      <p role="alert" className="rounded-md bg-meadow-light p-4">
+        Le paiement en ligne est indisponible pour le moment. Contactez-nous au {FARM.phone}.
+      </p>
+    );
+  }
+  return (
+    <form action={action} className="space-y-3">
+      <p className="text-sm">Vous allez payer sur la page sécurisée de Mollie. Votre créneau reste bloqué pendant le paiement.</p>
+      {message && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
+      <button type="submit" disabled={isPending} className={BUTTON_STYLE}>
+        {isPending ? "Ouverture du paiement…" : `Payer ${formatPrice(priceCents)}`}
+      </button>
+    </form>
+  );
+}
+
+/**
  * Details, then code, then confirmation that the email is verified.
  *
  * Args :
  * initial (ContactFields): values to prefill.
  * savedEmail (string | null): address already saved for this reservation.
  * isVerified (boolean): true when the address is verified.
+ * priceCents (number): amount to pay in centimes.
+ * isPaymentAvailable (boolean): true when the payment service is configured.
  *
  * Return :
  * The current step (JSX.Element)
@@ -170,10 +205,14 @@ export function VerificationSteps({
   initial,
   savedEmail,
   isVerified,
+  priceCents,
+  isPaymentAvailable,
 }: {
   initial: ContactFields;
   savedEmail: string | null;
   isVerified: boolean;
+  priceCents: number;
+  isPaymentAvailable: boolean;
 }) {
   const [isEditing, setIsEditing] = useState<boolean>(false);
 
@@ -186,9 +225,7 @@ export function VerificationSteps({
         {initial.name}, <span className="break-all">{savedEmail}</span>, {initial.phone}
       </p>
       <button type="button" className={LINK_STYLE} onClick={() => setIsEditing(true)}>Modifier mes coordonnées</button>
-      <p className="rounded-md border border-dashed border-bark p-4 text-sm">
-        Site en développement : le paiement n&apos;est pas encore disponible.
-      </p>
+      <PaymentForm priceCents={priceCents} isAvailable={isPaymentAvailable} />
     </div>
   );
 }

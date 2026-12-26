@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { buildIcs } from "../lib/booking/ics.ts";
+import { buildFarmMail } from "../lib/mail/reservation.ts";
+import type { Reservation } from "../lib/booking/reservations.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party, Rate } from "../lib/booking/pricing.ts";
 import { getStartTimes } from "../lib/booking/slots.ts";
@@ -77,4 +80,25 @@ test("durations have a single address", () => {
   assert.equal(formatTime(605), "10h05");
   assert.equal(formatDate("2027-01-15"), "vendredi 15 janvier 2027");
   assert.equal(formatPrice(8250), "82.50 CHF");
+});
+
+const RESERVATION: Reservation = {
+  id: 1, publicId: "abc", status: "confirmed", userId: 1, priceCents: 8000, expiresAt: null, slug: "atelier-etable",
+  title: "Atelier étable, pierre de lait; découverte des animaux de la ferme", date: "2027-07-16", startMinute: 600,
+  endMinute: 660, party: { ...NOBODY, adults: 2 }, options: [], customerMoves: 1,
+  contact: { name: "Marie <b>", email: "marie@example.com", phone: "0791234567", comment: "<script>\nBonjour" },
+};
+
+test("the calendar file follows the iCalendar format", () => {
+  const ics: string = buildIcs(RESERVATION, new Date("2027-01-01T00:00:00Z"));
+  assert.ok(ics.split("\r\n").every((line) => Buffer.byteLength(line) <= 75));
+  const unfolded: string = ics.replace(/\r\n /g, "");
+  assert.match(unfolded, /DTSTART:20270716T080000Z\r\nDTEND:20270716T090000Z/);
+  assert.match(unfolded, /SUMMARY:Atelier étable\\, pierre de lait\\; découverte/);
+});
+
+test("customer text is escaped in emails", () => {
+  const mail = buildFarmMail(RESERVATION, "farm@example.com", true);
+  assert.ok(!mail.html.includes("<script>") && !mail.html.includes("<b>"));
+  assert.match(mail.subject, /^\[TEST\] /);
 });

@@ -9,7 +9,7 @@ import { normaliseContact, validateContact } from "@/lib/booking/contact";
 import type { ContactErrors, ContactFields } from "@/lib/booking/contact";
 import { BookingError } from "@/lib/booking/errors";
 import { attachCustomer, getActiveHold, saveContact } from "@/lib/booking/reservations";
-import type { ActiveHold } from "@/lib/booking/reservations";
+import type { Reservation } from "@/lib/booking/reservations";
 import { getPool } from "@/lib/db/pool";
 import { readHolderToken } from "@/lib/holder-cookie";
 import { logger } from "@/lib/logger";
@@ -54,11 +54,11 @@ function readText(form: FormData, name: string): string {
  * Find the slot held by this browser.
  *
  * Return :
- * The token and the hold, or null when there is none (Promise<{ token: string; hold: ActiveHold } | null>)
+ * The token and the hold, or null when there is none (Promise<{ token: string; hold: Reservation } | null>)
  */
-async function findHold(): Promise<{ token: string; hold: ActiveHold } | null> {
+async function findHold(): Promise<{ token: string; hold: Reservation } | null> {
   const token: string | null = await readHolderToken();
-  const hold: ActiveHold | null = token ? await getActiveHold(getPool(), token) : null;
+  const hold: Reservation | null = token ? await getActiveHold(getPool(), token) : null;
   return token && hold ? { token, hold } : null;
 }
 

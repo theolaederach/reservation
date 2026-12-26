@@ -6,6 +6,8 @@ export type Mail = {
   subject: string;
   text: string;
   html: string;
+  replyTo?: string;
+  attachments?: { filename: string; content: string; contentType: string }[];
 };
 
 let transporter: Transporter | undefined;
