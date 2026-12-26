@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import type { Transporter } from "nodemailer";
+import { logger } from "../logger.ts";
 
 export type Mail = {
   to: string;
@@ -10,33 +11,63 @@ export type Mail = {
   attachments?: { filename: string; content: string; contentType: string }[];
 };
 
-let transporter: Transporter | undefined;
+export type MailConfig = {
+  host: string;
+  port: number;
+  from: string;
+  auth?: { user: string; pass: string };
+  isFake: boolean;
+};
+
+let connection: { transporter: Transporter; from: string } | undefined;
 
 /**
- * Get the connection settings of the mail server, read on first use.
+ * Choose the mail server: the one from the environment, or the local fake one (Mailpit).
+ *
+ * Args :
+ * env (object): environment variables.
  *
  * Return :
- * The mail transporter (Transporter)
+ * The connection settings, or an error when they are incomplete (MailConfig)
  */
-function getTransporter(): Transporter {
-  if (!transporter) {
-    const host: string | undefined = process.env.SMTP_HOST;
-    if (!host || !process.env.MAIL_FROM) throw new Error("SMTP_HOST and MAIL_FROM must be set");
-    const port: number = Number(process.env.SMTP_PORT ?? 587);
-    const user: string | undefined = process.env.SMTP_USER;
-    transporter = nodemailer.createTransport({
+export function readMailConfig(env: Record<string, string | undefined>): MailConfig {
+  const { SMTP_HOST: host, SMTP_USER: user, SMTP_PASSWORD: pass, MAIL_FROM: from } = env;
+  if (!host) {
+    // Real credentials without a host are a mistake, not a wish to use the fake server
+    if (user || pass) throw new Error("SMTP_HOST must be set with SMTP_USER and SMTP_PASSWORD");
+    return { host: "127.0.0.1", port: 1025, from: from || "reservation@fermelesbiolles.ch", isFake: true };
+  }
+  if (!from) throw new Error("MAIL_FROM must be set with SMTP_HOST");
+  if (Boolean(user) !== Boolean(pass)) throw new Error("SMTP_USER and SMTP_PASSWORD must be set together");
+  const port: number = Number(env.SMTP_PORT || 587);
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) throw new Error("SMTP_PORT is not a valid port");
+  return { host, port, from, auth: user && pass ? { user, pass } : undefined, isFake: false };
+}
+
+/**
+ * Get the connection to the mail server, created on first use.
+ *
+ * Return :
+ * The mail transporter and the sender address (object)
+ */
+function getConnection(): { transporter: Transporter; from: string } {
+  if (!connection) {
+    const { host, port, from, auth, isFake }: MailConfig = readMailConfig(process.env);
+    if (isFake) logger.warn("SMTP_HOST is not set, emails go to the local fake server", { host, port });
+    const transporter: Transporter = nodemailer.createTransport({
       host,
       port,
       secure: port === 465,
       // Never send credentials without encryption
-      requireTLS: Boolean(user) && port !== 465,
-      auth: user ? { user, pass: process.env.SMTP_PASSWORD } : undefined,
+      requireTLS: Boolean(auth) && port !== 465,
+      auth,
       connectionTimeout: 10_000,
       greetingTimeout: 10_000,
       socketTimeout: 20_000,
     });
+    connection = { transporter, from };
   }
-  return transporter;
+  return connection;
 }
 
 /**
@@ -49,5 +80,6 @@ function getTransporter(): Transporter {
  * Nothing, or an error when the server refuses it (Promise<void>)
  */
 export async function sendMail(mail: Mail): Promise<void> {
-  await getTransporter().sendMail({ from: { name: "Ferme Les Biolles", address: process.env.MAIL_FROM ?? "" }, ...mail });
+  const { transporter, from } = getConnection();
+  await transporter.sendMail({ from: { name: "Ferme Les Biolles", address: from }, ...mail });
 }

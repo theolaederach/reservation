@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { hashToken, isSameHash } from "@/lib/auth/tokens";
+import { sendReminders } from "@/lib/booking/reminders";
 import { getPool } from "@/lib/db/pool";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
@@ -22,9 +23,10 @@ export async function GET(request: NextRequest): Promise<Response> {
     return Response.json({ error: "forbidden" }, { status: 403 });
   }
   try {
-    const result = await processPendingPayments(getPool(), mollie, sendMail);
+    const payments = await processPendingPayments(getPool(), mollie, sendMail);
+    const reminders = await sendReminders(getPool(), sendMail);
     // An error status makes the scheduler report the problem
-    return Response.json(result, { status: result.failed > 0 ? 500 : 200 });
+    return Response.json({ payments, reminders }, { status: payments.failed + reminders.failed > 0 ? 500 : 200 });
   } catch (error) {
     logger.error("Recurring task failed", { error });
     return Response.json({ error: "server_error" }, { status: 500 });

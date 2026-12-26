@@ -440,6 +440,23 @@ export async function settlePayment(pool: Pool, publicId: string, isPaid: boolea
   return result.affectedRows > 0;
 }
 
+export const REMINDER_HOURS = 48;
+
+/**
+ * Choose the reminder date to store when a reservation moves.
+ *
+ * Args :
+ * date (string): new local date as "YYYY-MM-DD".
+ * startMinute (number): new start in minutes since midnight.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Null to send a reminder later, or now when the email about the move is enough (Date | null)
+ */
+export function getReminderAfterMove(date: string, startMinute: number, now: Date): Date | null {
+  return toInstant(date, startMinute).getTime() - now.getTime() > REMINDER_HOURS * 3_600_000 ? null : now;
+}
+
 export type MovableReservation = Pick<
   Reservation,
   "status" | "date" | "startMinute" | "customerMoves" | "rescheduleUntil"
@@ -557,9 +574,12 @@ export async function moveByCustomer(
       `UPDATE reservations
        SET date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
            customer_moves = customer_moves + ?, calendar_sequence = calendar_sequence + 1,
-           reschedule_until = NULL, reminder_sent_at = NULL
+           reschedule_until = NULL, reminder_sent_at = ?
        WHERE id = ?`,
-      [date, startMinute, startMinute + duration, isFarmCancellation ? 0 : 1, reservation.id],
+      [
+        date, startMinute, startMinute + duration, isFarmCancellation ? 0 : 1,
+        getReminderAfterMove(date, startMinute, now), reservation.id,
+      ],
     );
   });
 }

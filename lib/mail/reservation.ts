@@ -161,6 +161,38 @@ export function buildConfirmationMail(
 }
 
 /**
+ * Write the reminder sent to the customer before the activity.
+ *
+ * Args :
+ * reservation (Reservation): confirmed reservation.
+ * isTest (boolean): true when the payment was simulated.
+ * isDue (boolean): true when the customer pays at the farm.
+ * moveNoticeHours (number | null): hours before the activity when moves stop, null when no move is possible.
+ *
+ * Return :
+ * The email (Mail)
+ */
+export function buildReminderMail(
+  reservation: Reservation, isTest: boolean, isDue: boolean, moveNoticeHours: number | null,
+): Mail {
+  const canMove: boolean = moveNoticeHours !== null;
+  return composeMail(
+    reservation.contact?.email ?? "",
+    `${isTest ? "[TEST] " : ""}Rappel - ${reservation.title}, ${formatDate(reservation.date)} à ${formatTime(reservation.startMinute)}`,
+    [`Bonjour ${reservation.contact?.name ?? ""},`, "Votre activité à la ferme approche. Voici un rappel de votre réservation."],
+    listFacts(reservation, isDue ? "À payer sur place" : "Montant de la réservation"),
+    [
+      `Adresse : ${FARM.street}, ${FARM.city}`,
+      "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
+      ...(canMove ? [`Vous pouvez encore déplacer votre réservation, jusqu'à ${moveNoticeHours} h avant l'activité.`] : []),
+      `Pour toute question : ${FARM.phone} ou ${FARM.email}`,
+      `${FARM.name}, ${FARM.owner}`,
+    ],
+    customerLink(reservation, canMove ? "Voir ou déplacer ma réservation" : "Voir ma réservation"),
+  );
+}
+
+/**
  * Write the notification sent to the farm.
  *
  * Args :

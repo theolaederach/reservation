@@ -19,6 +19,7 @@ import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
 import { getAvailability, getAvailableStarts, getSettings } from "../lib/booking/calendar.ts";
+import { sendReminders } from "../lib/booking/reminders.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party, Rate } from "../lib/booking/pricing.ts";
 import {
@@ -433,6 +434,49 @@ const MANUAL: ManualBooking = {
   activityId: 1, date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, priceCents: null, isPaid: false,
   allowClose: false, contact: { name: "Paul", email: "", phone: "0791234567", comment: "" },
 };
+
+test("a reminder leaves once, 48 hours before the activity", async () => {
+  // Friday 10:00 at the farm is 96 hours after NOW
+  const { publicId } = await confirmed();
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  assert.deepEqual(await sendReminders(pool, send, minutesLater(48 * 60 - 1)), { sent: 0, failed: 0 });
+  const refuse = async (): Promise<void> => { throw new Error("server down"); };
+  assert.deepEqual(await sendReminders(pool, refuse, minutesLater(48 * 60)), { sent: 0, failed: 1 });
+  assert.deepEqual(await sendReminders(pool, send, minutesLater(48 * 60)), { sent: 1, failed: 0 });
+  assert.deepEqual(await sendReminders(pool, send, minutesLater(49 * 60)), { sent: 0, failed: 0 });
+  assert.equal(mails[0].to, `${publicId}@example.com`);
+  assert.match(mails[0].text, /encore déplacer/);
+});
+
+test("late bookings, late moves, cancelled and past activities get no reminder", async () => {
+  const later: Date = minutesLater(60 * 60);
+  const count = async (now: Date): Promise<number> => (await sendReminders(pool, async () => {}, now)).sent;
+  const contact = { ...MANUAL.contact, email: "paul@example.com" };
+  const late: string = await createByAdmin(pool, { ...MANUAL, contact }, later);
+  assert.equal(await count(later), 0);
+  await cancelReservation(pool, late);
+
+  const { publicId } = await confirmed();
+  assert.equal(await count(minutesLater(97 * 60)), 0);
+  await moveByAdmin(pool, publicId, FRIDAY, 840, false, later);
+  assert.equal(await count(later), 0);
+  // A move to a distant date gets its own reminder
+  await moveByAdmin(pool, publicId, "2027-01-22", 600, false, later);
+  assert.equal(await count(minutesLater((7 * 24 + 60) * 60)), 1);
+
+  const cancelled = await confirmed({ holderToken: "b".repeat(64) });
+  await cancelReservation(pool, cancelled.publicId);
+  assert.equal(await count(later), 0);
+});
+
+test("the reminder of an unpaid booking asks to pay at the farm", async () => {
+  await createByAdmin(pool, { ...MANUAL, contact: { ...MANUAL.contact, email: "paul@example.com" } }, NOW);
+  const texts: string[] = [];
+  await sendReminders(pool, async (mail) => { texts.push(mail.text); }, minutesLater(50 * 60));
+  assert.match(texts[0], /À payer sur place/);
+});
+
 const code = (expected: string) => (error: { code?: string }): boolean => error.code === expected;
 
 test("the admin password opens a session, locks after 10 failures and closes old sessions when changed", async () => {
