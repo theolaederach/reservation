@@ -1,5 +1,5 @@
 import { cookies } from "next/headers";
-import { getSessionCustomer, SESSION_DAYS } from "./auth/sessions";
+import { createCustomerSession, deleteSession, getSessionCustomer, SESSION_DAYS } from "./auth/sessions";
 import type { Customer } from "./auth/sessions";
 import { getPool } from "./db/pool";
 
@@ -33,6 +33,21 @@ export async function writeSessionToken(token: string): Promise<void> {
     path: "/",
     maxAge: SESSION_DAYS * 86_400,
   });
+}
+
+/**
+ * Sign a customer in on this browser, replacing any earlier session.
+ *
+ * Args :
+ * userId (number): customer who proved their identity.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function startSession(userId: number): Promise<void> {
+  const oldToken: string | null = await readSessionToken();
+  if (oldToken) await deleteSession(getPool(), oldToken);
+  await writeSessionToken(await createCustomerSession(getPool(), userId));
 }
 
 /**

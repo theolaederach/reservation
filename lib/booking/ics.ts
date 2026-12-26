@@ -2,6 +2,8 @@ import { FARM } from "../farm.ts";
 import type { Reservation } from "./reservations.ts";
 import { toInstant } from "./time.ts";
 
+type EventTexts = { title: string; location: string; description: string };
+
 /**
  * Write an instant in the iCalendar format.
  *
@@ -41,6 +43,47 @@ function foldLine(line: string): string {
 }
 
 /**
+ * Give the texts shown in the calendar event of a reservation.
+ *
+ * Args :
+ * reservation (Reservation): confirmed reservation.
+ *
+ * Return :
+ * The title, the location and the description (EventTexts)
+ */
+function getEventTexts(reservation: Reservation): EventTexts {
+  return {
+    title: `${reservation.title} - ${FARM.name}`,
+    location: `${FARM.name}, ${FARM.street}, ${FARM.city}`,
+    description: `Contact : ${FARM.phone}, ${FARM.email}`,
+  };
+}
+
+/**
+ * Create the link that opens Google Calendar with the event already filled in.
+ *
+ * Args :
+ * reservation (Reservation): confirmed reservation.
+ *
+ * Return :
+ * The Google Calendar address (string)
+ */
+export function buildGoogleCalendarUrl(reservation: Reservation): string {
+  const texts: EventTexts = getEventTexts(reservation);
+  const start: string = formatInstant(toInstant(reservation.date, reservation.startMinute));
+  const end: string = formatInstant(toInstant(reservation.date, reservation.endMinute));
+  // URLSearchParams encodes accents, spaces and special characters
+  const query: URLSearchParams = new URLSearchParams({
+    action: "TEMPLATE",
+    text: texts.title,
+    dates: `${start}/${end}`,
+    location: texts.location,
+    details: texts.description,
+  });
+  return `https://calendar.google.com/calendar/render?${query}`;
+}
+
+/**
  * Create the calendar file of a reservation.
  *
  * Args :
@@ -51,6 +94,7 @@ function foldLine(line: string): string {
  * The content of the .ics file (string)
  */
 export function buildIcs(reservation: Reservation, now: Date = new Date()): string {
+  const texts: EventTexts = getEventTexts(reservation);
   const escape = (text: string): string => text.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
   return [
     "BEGIN:VCALENDAR",
@@ -64,9 +108,9 @@ export function buildIcs(reservation: Reservation, now: Date = new Date()): stri
     `SEQUENCE:${reservation.calendarSequence}`,
     `DTSTART:${formatInstant(toInstant(reservation.date, reservation.startMinute))}`,
     `DTEND:${formatInstant(toInstant(reservation.date, reservation.endMinute))}`,
-    `SUMMARY:${escape(`${reservation.title} - ${FARM.name}`)}`,
-    `LOCATION:${escape(`${FARM.name}, ${FARM.street}, ${FARM.city}`)}`,
-    `DESCRIPTION:${escape(`Contact : ${FARM.phone}, ${FARM.email}`)}`,
+    `SUMMARY:${escape(texts.title)}`,
+    `LOCATION:${escape(texts.location)}`,
+    `DESCRIPTION:${escape(texts.description)}`,
     "END:VEVENT",
     "END:VCALENDAR",
     "",

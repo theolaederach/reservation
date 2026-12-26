@@ -1,3 +1,4 @@
+import { appUrl } from "../app-url.ts";
 import { buildIcs } from "../booking/ics.ts";
 import type { Party } from "../booking/pricing.ts";
 import type { Reservation } from "../booking/reservations.ts";
@@ -49,6 +50,22 @@ function listFacts(reservation: Reservation, amountLabel: string = "Montant pay�
   return facts;
 }
 
+type MailLink = { label: string; url: string };
+
+/**
+ * Link to the page where the customer manages a reservation.
+ *
+ * Args :
+ * reservation (Reservation): reservation to open.
+ * label (string): text of the link.
+ *
+ * Return :
+ * The link (MailLink)
+ */
+function customerLink(reservation: Reservation, label: string): MailLink {
+  return { label, url: appUrl(`/reservation/${reservation.publicId}`) };
+}
+
 /**
  * Put paragraphs and facts together as text and HTML.
  *
@@ -58,11 +75,14 @@ function listFacts(reservation: Reservation, amountLabel: string = "Montant pay�
  * intro (string[]): paragraphs before the facts.
  * facts (string[][]): pairs of label and value.
  * outro (string[]): paragraphs after the facts.
+ * link (MailLink | undefined): main action, shown after the facts.
  *
  * Return :
  * The email (Mail)
  */
-function composeMail(to: string, subject: string, intro: string[], facts: string[][], outro: string[]): Mail {
+function composeMail(
+  to: string, subject: string, intro: string[], facts: string[][], outro: string[], link?: MailLink,
+): Mail {
   const paragraph = (text: string): string => `<p>${escapeHtml(text)}</p>`;
   const rows: string = facts
     .map(
@@ -71,13 +91,16 @@ function composeMail(to: string, subject: string, intro: string[], facts: string
         `<td style="padding:6px 0;white-space:pre-line">${escapeHtml(value)}</td></tr>`,
     )
     .join("");
+  const button: string = link
+    ? `<p><a href="${escapeHtml(link.url)}" style="display:inline-block;background:#503d42;color:#fff;padding:12px 20px;border-radius:6px">${escapeHtml(link.label)}</a></p>`
+    : "";
   return {
     to,
     subject,
-    text: [...intro, facts.map(([label, value]) => `${label} : ${value}`).join("\n"), ...outro].join("\n\n"),
+    text: [...intro, facts.map(([label, value]) => `${label} : ${value}`).join("\n"), ...(link ? [`${link.label} : ${link.url}`] : []), ...outro].join("\n\n"),
     html:
       `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${intro.map(paragraph).join("")}` +
-      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${outro.map(paragraph).join("")}</div>`,
+      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${button}${outro.map(paragraph).join("")}</div>`,
   };
 }
 
@@ -104,12 +127,15 @@ function calendarFile(reservation: Reservation): NonNullable<Mail["attachments"]
  * Args :
  * reservation (Reservation): confirmed reservation.
  * isTest (boolean): true when the payment was simulated.
+ * moveNoticeHours (number): hours before the activity when moves stop.
  * isDue (boolean): true when the customer pays at the farm.
  *
  * Return :
  * The email (Mail)
  */
-export function buildConfirmationMail(reservation: Reservation, isTest: boolean, isDue: boolean = false): Mail {
+export function buildConfirmationMail(
+  reservation: Reservation, isTest: boolean, moveNoticeHours: number, isDue: boolean = false,
+): Mail {
   const intro: string[] = [
     `Bonjour ${reservation.contact?.name ?? ""},`,
     isDue
@@ -125,10 +151,11 @@ export function buildConfirmationMail(reservation: Reservation, isTest: boolean,
     [
       `Adresse : ${FARM.street}, ${FARM.city}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
-      "Vous pouvez déplacer votre réservation une fois, jusqu'à 24 heures avant l'activité. Ensuite, ou en cas d'absence, le montant n'est pas remboursé.",
+      `Vous pouvez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} heures avant l'activité. Ensuite, ou en cas d'absence, le montant n'est pas remboursé.`,
       `Pour toute question : ${FARM.phone} ou ${FARM.email}`,
       `${FARM.name}, ${FARM.owner}`,
     ],
+    customerLink(reservation, "Voir ou déplacer ma réservation"),
   );
   return { ...mail, attachments: [calendarFile(reservation)] };
 }
@@ -177,13 +204,13 @@ export function buildOrphanPaymentMail(reservation: Reservation, to: string): Ma
 }
 
 export type ChangeNotice =
-  | { kind: "moved" }
+  | { kind: "moved"; isByCustomer: boolean }
   | { kind: "postponed"; until: string }
   | { kind: "cancelled" }
   | { kind: "refunded"; amountCents: number; isOnline: boolean; isCancelled: boolean };
 
 /**
- * Tell the customer about a change made by the farm.
+ * Tell the customer about a change of their reservation.
  *
  * Args :
  * reservation (Reservation): reservation after the change.
@@ -198,13 +225,15 @@ export function buildChangeMail(reservation: Reservation, notice: ChangeNotice):
   switch (notice.kind) {
     case "moved":
       title = "Réservation déplacée";
-      message = "La ferme a déplacé votre réservation. Voici la nouvelle date.";
+      message = notice.isByCustomer
+        ? "Votre nouvelle date est enregistrée."
+        : "La ferme a déplacé votre réservation. Voici la nouvelle date.";
       break;
     case "postponed":
       title = "Activité à replacer";
       message =
         "Nous devons malheureusement annuler votre activité à la date ci-dessous. Votre réservation reste valable : " +
-        `contactez-nous pour choisir une autre date, jusqu'au ${formatDate(notice.until)}.`;
+        `choisissez une autre date, jusqu'au ${formatDate(notice.until)}.`;
       break;
     case "cancelled":
       title = "Réservation annulée";
@@ -224,6 +253,37 @@ export function buildChangeMail(reservation: Reservation, notice: ChangeNotice):
     [`Bonjour ${reservation.contact?.name ?? ""},`, message],
     listFacts(reservation, "Montant de la réservation"),
     [`Pour toute question : ${FARM.phone} ou ${FARM.email}`, `${FARM.name}, ${FARM.owner}`],
+    customerLink(reservation, notice.kind === "postponed" ? "Choisir une nouvelle date" : "Voir ma réservation"),
   );
   return notice.kind === "moved" ? { ...mail, attachments: [calendarFile(reservation)] } : mail;
+}
+
+/**
+ * Tell the farm that a customer chose another date.
+ *
+ * Args :
+ * reservation (Reservation): reservation after the move.
+ * to (string): address of the farm.
+ * previous (object): date and start before the move.
+ *
+ * Return :
+ * The email (Mail)
+ */
+export function buildFarmMoveMail(
+  reservation: Reservation, to: string, previous: { date: string; startMinute: number },
+): Mail {
+  const contact = reservation.contact;
+  const mail: Mail = composeMail(
+    to,
+    `Réservation déplacée - ${reservation.title}, ${formatDate(reservation.date)} à ${formatTime(reservation.startMinute)}`,
+    ["Un client a choisi une nouvelle date."],
+    [
+      ["Ancienne date", `${formatDate(previous.date)} à ${formatTime(previous.startMinute)}`],
+      ["Client", contact?.name ?? ""], ["Courriel", contact?.email ?? ""], ["Téléphone", contact?.phone ?? ""],
+      ...listFacts(reservation, "Montant de la réservation"),
+    ],
+    [],
+    { label: "Ouvrir dans le panel", url: appUrl(`/admin/reservations/${reservation.publicId}`) },
+  );
+  return { ...mail, replyTo: contact?.email || undefined };
 }

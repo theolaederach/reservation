@@ -1,16 +1,45 @@
 import type { NextRequest } from "next/server";
 import { getAvailability } from "@/lib/booking/calendar";
+import type { Reservation } from "@/lib/booking/reservations";
 import { addMonths, datesOfMonth, farmToday } from "@/lib/booking/time";
 import { getActivity } from "@/lib/content/activities";
 import type { Activity } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { logger } from "@/lib/logger";
+import { getOwnedReservation } from "@/lib/owned-reservation";
+
+/**
+ * Give the free start times to move a reservation of the signed-in customer.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ * month (string): month as "YYYY-MM".
+ * now (Date): current instant.
+ *
+ * Return :
+ * The start times per date, as JSON (Promise<Response>)
+ */
+async function getMoveAvailability(publicId: string, month: string, now: Date): Promise<Response> {
+  const reservation: Reservation | null = await getOwnedReservation(publicId);
+  if (!reservation) return Response.json({ error: "not_found" }, { status: 404 });
+  const { activityId, startMinute, endMinute, rescheduleUntil, status } = reservation;
+  const dates: string[] = datesOfMonth(month).filter((date) => rescheduleUntil === null || date <= rescheduleUntil);
+  const days: Record<string, number[]> = await getAvailability(
+    getPool(), activityId, dates, endMinute - startMinute, now, reservation.id,
+  );
+  if (status === "confirmed" && days[reservation.date]) {
+    // The current slot is not a new date
+    days[reservation.date] = days[reservation.date].filter((start) => start !== startMinute);
+    if (days[reservation.date].length === 0) delete days[reservation.date];
+  }
+  return Response.json({ days }, { headers: { "Cache-Control": "no-store" } });
+}
 
 /**
  * Give the free start times of a month.
  *
  * Args :
- * request (NextRequest): query with slug, duration in minutes and month as "YYYY-MM".
+ * request (NextRequest): query with month as "YYYY-MM", then slug and duration in minutes, or the reservation to move.
  *
  * Return :
  * The start times per date, as JSON (Promise<Response>)
@@ -25,6 +54,8 @@ export async function GET(request: NextRequest): Promise<Response> {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month) || month < thisMonth || month > addMonths(thisMonth, 12)) {
       return Response.json({ error: "invalid_month" }, { status: 400 });
     }
+    const movedId: string | null = query.get("reservation");
+    if (movedId !== null) return await getMoveAvailability(movedId, month, now);
     const activity: Activity | null = await getActivity(getPool(), query.get("slug") ?? "");
     if (!activity?.rates.some((rate) => rate.durationMinutes === duration)) {
       return Response.json({ error: "invalid_activity" }, { status: 400 });

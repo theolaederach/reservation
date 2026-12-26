@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildIcs } from "../lib/booking/ics.ts";
-import { buildChangeMail, buildFarmMail } from "../lib/mail/reservation.ts";
+import { buildGoogleCalendarUrl, buildIcs } from "../lib/booking/ics.ts";
+import { buildChangeMail, buildFarmMail, buildFarmMoveMail } from "../lib/mail/reservation.ts";
+import { getMoveRefusal } from "../lib/booking/reservations.ts";
 import type { Reservation } from "../lib/booking/reservations.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party, Rate } from "../lib/booking/pricing.ts";
@@ -83,7 +84,7 @@ test("durations have a single address", () => {
 });
 
 const RESERVATION: Reservation = {
-  id: 1, publicId: "abc", status: "confirmed", userId: 1, priceCents: 8000, expiresAt: null, slug: "atelier-etable",
+  id: 1, activityId: 1, publicId: "abc", status: "confirmed", userId: 1, priceCents: 8000, expiresAt: null, slug: "atelier-etable",
   title: "Atelier étable, pierre de lait; découverte des animaux de la ferme", date: "2027-07-16", startMinute: 600,
   endMinute: 660, party: { ...NOBODY, adults: 2 }, options: [], customerMoves: 1, calendarSequence: 1, rescheduleUntil: null,
   contact: { name: "Marie <b>", email: "marie@example.com", phone: "0791234567", comment: "<script>\nBonjour" },
@@ -97,6 +98,14 @@ test("the calendar file follows the iCalendar format", () => {
   assert.match(unfolded, /SUMMARY:Atelier étable\\, pierre de lait\\; découverte/);
 });
 
+test("the Google Calendar link contains the event", () => {
+  const url: URL = new URL(buildGoogleCalendarUrl(RESERVATION));
+  assert.equal(url.origin, "https://calendar.google.com");
+  assert.equal(url.searchParams.get("action"), "TEMPLATE");
+  assert.equal(url.searchParams.get("dates"), "20270716T080000Z/20270716T090000Z");
+  assert.ok(url.searchParams.get("text")?.startsWith(RESERVATION.title));
+});
+
 test("customer text is escaped in emails", () => {
   const mail = buildFarmMail(RESERVATION, "farm@example.com", true);
   assert.ok(!mail.html.includes("<script>") && !mail.html.includes("<b>"));
@@ -107,4 +116,25 @@ test("the refund email says when the reservation is cancelled", () => {
   const refund = { kind: "refunded", amountCents: 3050, isOnline: true } as const;
   assert.match(buildChangeMail(RESERVATION, { ...refund, isCancelled: true }).text, /30\.50 CHF[^]*Votre réservation est annulée/);
   assert.doesNotMatch(buildChangeMail(RESERVATION, { ...refund, isCancelled: false }).text, /est annulée/);
+});
+
+test("the reason of a refused move is explained", () => {
+  const settings = { bufferMinutes: 30, stepMinutes: 30, minNoticeHours: 12, moveNoticeHours: 4, holdMinutes: 15, maxCustomerMoves: 1 };
+  const base = { ...RESERVATION, customerMoves: 0 };
+  const early = new Date("2027-07-01T00:00:00Z");
+  assert.equal(getMoveRefusal(base, settings, early), null);
+  assert.equal(getMoveRefusal(base, settings, new Date("2027-07-16T04:00:00Z")), null);
+  assert.equal(getMoveRefusal(base, settings, new Date("2027-07-16T04:00:01Z")), "too_late");
+  assert.equal(getMoveRefusal(RESERVATION, settings, early), "already_moved");
+  assert.equal(getMoveRefusal({ ...base, status: "cancelled" }, settings, early), "status");
+  const postponed = { ...RESERVATION, status: "to_reschedule", rescheduleUntil: "2028-07-01" } as const;
+  assert.equal(getMoveRefusal(postponed, settings, new Date("2028-07-01T12:00:00Z")), null);
+  assert.equal(getMoveRefusal(postponed, settings, new Date("2028-07-02T12:00:00Z")), "too_late");
+});
+
+test("emails link to the reservation and give the farm the old date", () => {
+  process.env.APP_URL = "https://example.com";
+  const mail = buildChangeMail(RESERVATION, { kind: "postponed", until: "2028-07-16" });
+  assert.ok(mail.text.includes("https://example.com/reservation/abc") && mail.html.includes('href="https://example.com/reservation/abc"'));
+  assert.match(buildFarmMoveMail(RESERVATION, "farm@example.com", { date: "2027-07-14", startMinute: 810 }).text, /14 juillet 2027 à 13h30/);
 });

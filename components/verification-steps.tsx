@@ -41,12 +41,21 @@ function Field({ id, label, error, children }: { id: string; label: string; erro
  *
  * Args :
  * initial (ContactFields): values already known.
+ * moveNoticeHours (number): hours before the activity when moves stop.
  * onSubmitted (function): called once the server accepted the details.
  *
  * Return :
  * The form (JSX.Element)
  */
-function ContactForm({ initial, onSubmitted }: { initial: ContactFields; onSubmitted: () => void }) {
+function ContactForm({
+  initial,
+  moveNoticeHours,
+  onSubmitted,
+}: {
+  initial: ContactFields;
+  moveNoticeHours: number;
+  onSubmitted: () => void;
+}) {
   const [state, action, isPending] = useActionState<ContactState, FormData>(
     async (previous, form) => {
       const next: ContactState = await submitContact(previous, form);
@@ -79,8 +88,8 @@ function ContactForm({ initial, onSubmitted }: { initial: ContactFields; onSubmi
       <div className="rounded-md bg-meadow-light p-4 text-sm">
         <p className="font-bold">À savoir</p>
         <ul className="mt-1 list-disc space-y-1 pl-5">
-          <li>Vous pourrez déplacer votre réservation une fois, jusqu&apos;à 24 heures avant.</li>
-          <li>À moins de 24 heures ou en cas d&apos;absence, le montant payé n&apos;est pas remboursé.</li>
+          <li>Vous pourrez déplacer votre réservation une fois, jusqu&apos;à {moveNoticeHours} heures avant.</li>
+          <li>À moins de {moveNoticeHours} heures ou en cas d&apos;absence, le montant payé n&apos;est pas remboursé.</li>
           <li>Pour toute demande de remboursement, contactez la ferme.</li>
         </ul>
       </div>
@@ -196,6 +205,7 @@ function PaymentForm({ priceCents, isAvailable }: { priceCents: number; isAvaila
  * savedEmail (string | null): address already saved for this reservation.
  * isVerified (boolean): true when the address is verified.
  * priceCents (number): amount to pay in centimes.
+ * moveNoticeHours (number): hours before the activity when moves stop.
  * isPaymentAvailable (boolean): true when the payment service is configured.
  *
  * Return :
@@ -206,17 +216,19 @@ export function VerificationSteps({
   savedEmail,
   isVerified,
   priceCents,
+  moveNoticeHours,
   isPaymentAvailable,
 }: {
   initial: ContactFields;
   savedEmail: string | null;
   isVerified: boolean;
   priceCents: number;
+  moveNoticeHours: number;
   isPaymentAvailable: boolean;
 }) {
   const [isEditing, setIsEditing] = useState<boolean>(false);
 
-  if (isEditing || savedEmail === null) return <ContactForm initial={initial} onSubmitted={() => setIsEditing(false)} />;
+  if (isEditing || savedEmail === null) return <ContactForm initial={initial} moveNoticeHours={moveNoticeHours} onSubmitted={() => setIsEditing(false)} />;
   if (!isVerified) return <CodeForm key={savedEmail} email={savedEmail} onEdit={() => setIsEditing(true)} />;
   return (
     <div className="space-y-4">

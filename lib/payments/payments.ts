@@ -1,4 +1,5 @@
 import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { getSettings } from "../booking/calendar.ts";
 import { BookingError } from "../booking/errors.ts";
 import { getReservation, lockForPayment, settlePayment, unlockPayment } from "../booking/reservations.ts";
 import type { Reservation } from "../booking/reservations.ts";
@@ -105,9 +106,11 @@ async function sendConfirmationMails(pool: Pool, publicId: string, isTest: boole
   const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
   if (!farmAddress) logger.warn("MAIL_NOTIFY is not set, the farm is not notified");
 
+  const { moveNoticeHours } = await getSettings(pool);
+
   // One failure must not prevent the other email
   const results: PromiseSettledResult<void>[] = await Promise.allSettled([
-    sendOnce(pool, reservation.id, "confirmation_sent_at", () => send(buildConfirmationMail(reservation, isTest))),
+    sendOnce(pool, reservation.id, "confirmation_sent_at", () => send(buildConfirmationMail(reservation, isTest, moveNoticeHours))),
     farmAddress
       ? sendOnce(pool, reservation.id, "farm_notified_at", () => send(buildFarmMail(reservation, farmAddress, isTest)))
       : undefined,

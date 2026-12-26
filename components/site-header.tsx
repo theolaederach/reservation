@@ -18,6 +18,7 @@ export function SiteHeader() {
         </Link>
         <nav aria-label="Navigation principale" className="flex flex-wrap text-sm font-bold uppercase text-white">
           <Link href="/#activites" className={linkStyle}>Activités</Link>
+          <Link href="/mes-reservations" className={linkStyle}>Mes réservations</Link>
           <a href="#contact" className={linkStyle}>Contact</a>
           <a href={FARM.website} className={linkStyle}>La ferme</a>
         </nav>

@@ -3,7 +3,7 @@ import type { Reservation } from "@/lib/booking/reservations";
 import { getOwnedReservation } from "@/lib/owned-reservation";
 
 /**
- * Download the calendar file of a confirmed reservation.
+ * Send the calendar file of a confirmed reservation.
  *
  * Args :
  * _request (Request): unused.
@@ -21,7 +21,8 @@ export async function GET(
   return new Response(buildIcs(reservation), {
     headers: {
       "Content-Type": "text/calendar; charset=utf-8",
-      "Content-Disposition": 'attachment; filename="reservation.ics"',
+      // "inline" lets phones open the calendar app instead of saving the file
+      "Content-Disposition": 'inline; filename="reservation.ics"',
       "Cache-Control": "private, no-store",
     },
   });

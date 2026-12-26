@@ -8,6 +8,7 @@ import { Countdown } from "@/components/countdown";
 import { ReservationSummary } from "@/components/reservation-summary";
 import { VerificationSteps } from "@/components/verification-steps";
 import type { Customer } from "@/lib/auth/sessions";
+import { getSettings } from "@/lib/booking/calendar";
 import { getActiveHold, getReservationBeingPaid } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { listAgeBands } from "@/lib/content/activities";
@@ -77,6 +78,7 @@ export default async function ReservationPage() {
           savedEmail={hold.contact?.email ?? null}
           isVerified={hold.userId !== null}
           priceCents={hold.priceCents}
+          moveNoticeHours={(await getSettings(getPool())).moveNoticeHours}
           isPaymentAvailable={isPaymentConfigured()}
         />
       </section>

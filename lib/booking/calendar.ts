@@ -9,6 +9,7 @@ export type Settings = {
   bufferMinutes: number;
   stepMinutes: number;
   minNoticeHours: number;
+  moveNoticeHours: number;
   holdMinutes: number;
   maxCustomerMoves: number;
 };
@@ -29,6 +30,7 @@ export async function getSettings(db: Queryable): Promise<Settings> {
     bufferMinutes: rows[0].buffer_minutes,
     stepMinutes: rows[0].slot_step_minutes,
     minNoticeHours: rows[0].min_notice_hours,
+    moveNoticeHours: rows[0].move_notice_hours,
     holdMinutes: rows[0].hold_minutes,
     maxCustomerMoves: rows[0].max_customer_moves,
   };

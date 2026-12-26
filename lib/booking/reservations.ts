@@ -8,7 +8,7 @@ import type { ContactFields } from "./contact.ts";
 import { BookingError } from "./errors.ts";
 import { getQuotes } from "./pricing.ts";
 import type { Party, Quote, Rate } from "./pricing.ts";
-import { isValidDate, toInstant } from "./time.ts";
+import { farmToday, isValidDate, toInstant } from "./time.ts";
 
 export type HoldRequest = {
   slug: string;
@@ -36,6 +36,7 @@ export type ReservationStatus =
 
 export type Reservation = {
   id: number;
+  activityId: number;
   publicId: string;
   status: ReservationStatus;
   userId: number | null;
@@ -184,6 +185,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
   );
   return {
     id: row.id,
+    activityId: row.activity_id,
     publicId: row.public_id,
     status: row.status,
     userId: row.user_id,
@@ -207,6 +209,19 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     calendarSequence: row.calendar_sequence,
     rescheduleUntil: row.reschedule_until,
   };
+}
+
+/**
+ * Check the shape of a public identifier received in an address.
+ *
+ * Args :
+ * text (string): text to check.
+ *
+ * Return :
+ * True when it looks like an identifier (boolean)
+ */
+export function isPublicId(text: string): boolean {
+  return /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(text);
 }
 
 /**
@@ -425,6 +440,64 @@ export async function settlePayment(pool: Pool, publicId: string, isPaid: boolea
   return result.affectedRows > 0;
 }
 
+export type MovableReservation = Pick<
+  Reservation,
+  "status" | "date" | "startMinute" | "customerMoves" | "rescheduleUntil"
+>;
+
+export type MoveRefusal = "status" | "already_moved" | "too_late";
+
+/**
+ * Tell why a customer cannot move a reservation.
+ *
+ * Args :
+ * reservation (MovableReservation): reservation to check.
+ * settings (Settings): booking settings.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The reason, or null when the move is allowed (MoveRefusal | null)
+ */
+export function getMoveRefusal(reservation: MovableReservation, settings: Settings, now: Date): MoveRefusal | null {
+  if (reservation.status === "to_reschedule") {
+    // The farm cancelled, so only the final date counts
+    const isOver: boolean = reservation.rescheduleUntil !== null && farmToday(now) > reservation.rescheduleUntil;
+    return isOver ? "too_late" : null;
+  }
+  if (reservation.status !== "confirmed") return "status";
+  const deadline: number =
+    toInstant(reservation.date, reservation.startMinute).getTime() - settings.moveNoticeHours * 3_600_000;
+  if (now.getTime() > deadline) return "too_late";
+  return reservation.customerMoves < settings.maxCustomerMoves ? null : "already_moved";
+}
+
+export type CustomerReservation = Pick<
+  Reservation,
+  "publicId" | "status" | "title" | "date" | "startMinute" | "endMinute" | "priceCents"
+>;
+
+/**
+ * List the reservations of a customer, latest date first.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * userId (number): signed-in customer.
+ *
+ * Return :
+ * The reservations, without abandoned ones (Promise<CustomerReservation[]>)
+ */
+export async function listCustomerReservations(db: Queryable, userId: number): Promise<CustomerReservation[]> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT r.*, a.title FROM reservations r JOIN activities a ON a.id = r.activity_id
+     WHERE r.user_id = ? AND r.status NOT IN ('hold', 'released') ORDER BY r.date DESC, r.start_minute DESC`,
+    [userId],
+  );
+  return rows.map((row) => ({
+    publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
+    endMinute: row.end_minute, priceCents: row.price_cents,
+  }));
+}
+
 /**
  * Move a customer's confirmed reservation. Activity, duration, group and price stay the same.
  *
@@ -461,19 +534,17 @@ export async function moveByCustomer(
 
     const settings: Settings = await getSettings(connection);
     const isFarmCancellation: boolean = reservation.status === "to_reschedule";
-    if (isFarmCancellation) {
-      if (reservation.reschedule_until !== null && date > reservation.reschedule_until) {
-        throw new BookingError("move_not_allowed");
-      }
-    } else {
-      const deadline: number =
-        toInstant(reservation.date, reservation.start_minute).getTime() - settings.minNoticeHours * 3_600_000;
-      const canMove: boolean =
-        reservation.status === "confirmed" &&
-        reservation.customer_moves < settings.maxCustomerMoves &&
-        now.getTime() <= deadline;
-      if (!canMove) throw new BookingError("move_not_allowed");
+    const current: MovableReservation = {
+      status: reservation.status, date: reservation.date, startMinute: reservation.start_minute,
+      customerMoves: reservation.customer_moves, rescheduleUntil: reservation.reschedule_until,
+    };
+    const isTooLate: boolean = current.rescheduleUntil !== null && date > current.rescheduleUntil;
+    // Choosing the current slot again would waste the customer's only move
+    const isSameSlot: boolean = !isFarmCancellation && date === current.date && startMinute === current.startMinute;
+    if (getMoveRefusal(current, settings, now) !== null || (isFarmCancellation && isTooLate)) {
+      throw new BookingError("move_not_allowed");
     }
+    if (isSameSlot) throw new BookingError("slot_unavailable");
 
     const duration: number = reservation.end_minute - reservation.start_minute;
     const starts: number[] = await getAvailableStarts(
