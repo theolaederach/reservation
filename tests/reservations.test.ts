@@ -2,12 +2,17 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
-import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { Pool, RowDataPacket } from "mysql2/promise";
+import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
+import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
 import { getAvailability, getAvailableStarts } from "../lib/booking/calendar.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party } from "../lib/booking/pricing.ts";
-import { createHold, getActiveHold, getRates, lockForPayment, moveByCustomer, releaseHold, settlePayment } from "../lib/booking/reservations.ts";
-import type { Hold, HoldRequest } from "../lib/booking/reservations.ts";
+import {
+  attachCustomer, createHold, getActiveHold, getRates, lockForPayment, moveByCustomer, releaseHold, saveContact,
+  settlePayment,
+} from "../lib/booking/reservations.ts";
+import type { HoldRequest } from "../lib/booking/reservations.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
@@ -30,6 +35,23 @@ const request = (changes: Partial<HoldRequest> = {}): HoldRequest => ({
 });
 
 /**
+ * Hold a slot for a customer whose email is verified.
+ *
+ * Args :
+ * changes (Partial<HoldRequest>): differences from the default request.
+ *
+ * Return :
+ * The reservation and customer identifiers (Promise<{ publicId: string; userId: number }>)
+ */
+async function verified(changes: Partial<HoldRequest> = {}): Promise<{ publicId: string; userId: number }> {
+  const token: string = changes.holderToken ?? TOKEN;
+  const { publicId } = await createHold(pool, request(changes), NOW);
+  const email: string = `${publicId}@example.com`;
+  await saveContact(pool, publicId, token, { name: "Test", email, phone: "0791234567", comment: "" }, false, NOW);
+  return { publicId, userId: await attachCustomer(pool, publicId, token, email, NOW) };
+}
+
+/**
  * Create a confirmed reservation that belongs to a new customer.
  *
  * Args :
@@ -39,12 +61,10 @@ const request = (changes: Partial<HoldRequest> = {}): HoldRequest => ({
  * The reservation and customer identifiers (Promise<{ publicId: string; userId: number }>)
  */
 async function confirmed(changes: Partial<HoldRequest> = {}): Promise<{ publicId: string; userId: number }> {
-  const hold: Hold = await createHold(pool, request(changes), NOW);
-  await lockForPayment(pool, hold.publicId, changes.holderToken ?? TOKEN, NOW);
-  await settlePayment(pool, hold.publicId, true);
-  const [user] = await pool.query<ResultSetHeader>("INSERT INTO users (email) VALUES (?)", [`${hold.publicId}@example.com`]);
-  await pool.query("UPDATE reservations SET user_id = ? WHERE public_id = ?", [user.insertId, hold.publicId]);
-  return { publicId: hold.publicId, userId: user.insertId };
+  const result = await verified(changes);
+  await lockForPayment(pool, result.publicId, changes.holderToken ?? TOKEN, NOW);
+  await settlePayment(pool, result.publicId, true);
+  return result;
 }
 
 before(async () => {
@@ -53,13 +73,13 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 3);
+  assert.equal((await migrate(url, directory)).length, 4);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["reservations", "users", "blocks", "closures", "special_hours"]) {
+  for (const table of ["reservations", "users", "login_codes", "blocks", "closures", "special_hours"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -101,13 +121,13 @@ test("a booking blocks every activity", async () => {
 });
 
 test("an expired hold frees the slot and cannot be paid", async () => {
-  const hold: Hold = await createHold(pool, request(), NOW);
+  const hold = await verified();
   await assert.rejects(lockForPayment(pool, hold.publicId, TOKEN, minutesLater(15)), { code: "hold_expired" });
   await createHold(pool, request({ holderToken: "b".repeat(64) }), minutesLater(15));
 });
 
 test("another browser cannot pay for a hold", async () => {
-  const hold: Hold = await createHold(pool, request(), NOW);
+  const hold = await verified();
   await assert.rejects(lockForPayment(pool, hold.publicId, "b".repeat(64), NOW), { code: "hold_expired" });
 });
 
@@ -119,7 +139,7 @@ test("a new choice replaces the previous hold", async () => {
 });
 
 test("a pending payment keeps the slot after 15 minutes, a failed one frees it", async () => {
-  const hold: Hold = await createHold(pool, request(), NOW);
+  const hold = await verified();
   await lockForPayment(pool, hold.publicId, TOKEN, minutesLater(14));
   const other: HoldRequest = request({ holderToken: "b".repeat(64) });
   await assert.rejects(createHold(pool, other, minutesLater(40)), { code: "slot_unavailable" });
@@ -201,4 +221,89 @@ test("a hold is visible to its browser until it is released or expires", async (
   assert.equal(await getActiveHold(pool, TOKEN, minutesLater(15)), null);
   await releaseHold(pool, TOKEN);
   assert.equal(await getActiveHold(pool, TOKEN, NOW), null);
+});
+
+const EMAIL = "marie@example.com";
+const CONTACT = { name: "Marie", email: EMAIL, phone: "0791234567", comment: "" };
+
+/**
+ * Request a code and catch it instead of sending an email.
+ *
+ * Args :
+ * now (Date): instant of the request.
+ *
+ * Return :
+ * The answer and the code (Promise<{ result: string; code: string }>)
+ */
+async function requestCode(now: Date): Promise<{ result: string; code: string }> {
+  let code: string = "";
+  const result: string = await requestLoginCode(pool, EMAIL, async (value) => { code = value; }, now);
+  return { result, code };
+}
+
+test("a code works once, before it expires", async () => {
+  const { code } = await requestCode(NOW);
+  assert.equal(await verifyLoginCode(pool, "other@example.com", code, NOW), false);
+  assert.equal(await verifyLoginCode(pool, EMAIL, code, minutesLater(10)), false);
+  assert.equal(await verifyLoginCode(pool, EMAIL, code, minutesLater(9)), true);
+  assert.equal(await verifyLoginCode(pool, EMAIL, code, minutesLater(9)), false);
+});
+
+test("a code stops working after 5 wrong attempts, even in parallel", async () => {
+  const { code } = await requestCode(NOW);
+  const wrong: string = code === "000000" ? "000001" : "000000";
+  await Promise.all(Array.from({ length: 5 }, () => verifyLoginCode(pool, EMAIL, wrong, NOW)));
+  assert.equal(await verifyLoginCode(pool, EMAIL, code, NOW), false);
+});
+
+test("codes are limited to one per minute and five per hour", async () => {
+  const results = await Promise.all(Array.from({ length: 5 }, () => requestCode(NOW)));
+  assert.deepEqual(results.map((item) => item.result).sort(), ["sent", "too_soon", "too_soon", "too_soon", "too_soon"]);
+  const first: string = results.find((item) => item.result === "sent")?.code ?? "";
+  for (const minutes of [2, 4, 6, 8]) assert.equal((await requestCode(minutesLater(minutes))).result, "sent");
+  assert.equal(await verifyLoginCode(pool, EMAIL, first, minutesLater(8)), false);
+  assert.equal((await requestCode(minutesLater(10))).result, "too_many");
+  assert.equal((await requestCode(minutesLater(61))).result, "sent");
+});
+
+test("a failed delivery does not count as a sent code", async () => {
+  await assert.rejects(requestLoginCode(pool, EMAIL, async () => { throw new Error("SMTP down"); }, NOW), /SMTP down/);
+  assert.equal((await requestCode(NOW)).result, "sent");
+});
+
+test("a reservation needs a verified email before payment", async () => {
+  const { publicId } = await createHold(pool, request(), NOW);
+  await saveContact(pool, publicId, TOKEN, CONTACT, true, NOW);
+  await assert.rejects(lockForPayment(pool, publicId, TOKEN, NOW), { code: "hold_expired" });
+  await assert.rejects(attachCustomer(pool, publicId, TOKEN, "other@example.com", NOW), { code: "hold_expired" });
+  await assert.rejects(attachCustomer(pool, publicId, "b".repeat(64), EMAIL, NOW), { code: "hold_expired" });
+  await attachCustomer(pool, publicId, TOKEN, EMAIL, NOW);
+  assert.equal((await getActiveHold(pool, TOKEN, NOW))?.isVerified, true);
+  // New details must be verified again
+  await saveContact(pool, publicId, TOKEN, { ...CONTACT, email: "new@example.com" }, false, NOW);
+  assert.equal((await getActiveHold(pool, TOKEN, NOW))?.isVerified, false);
+  await assert.rejects(saveContact(pool, publicId, TOKEN, CONTACT, false, minutesLater(15)), { code: "hold_expired" });
+});
+
+test("a returning customer keeps one account and their newsletter choice", async () => {
+  const ids: number[] = [];
+  for (const wantsNewsletter of [true, false]) {
+    const { publicId } = await createHold(pool, request(), NOW);
+    await saveContact(pool, publicId, TOKEN, CONTACT, wantsNewsletter, NOW);
+    ids.push(await attachCustomer(pool, publicId, TOKEN, EMAIL, NOW));
+  }
+  assert.equal(ids[0], ids[1]);
+  const [users] = await pool.query<RowDataPacket[]>("SELECT newsletter_opt_in_at FROM users");
+  assert.equal(users.length, 1);
+  assert.notEqual(users[0].newsletter_opt_in_at, null);
+});
+
+test("a session belongs to one customer until it is closed or expires", async () => {
+  const { userId } = await verified();
+  const token: string = await createCustomerSession(pool, userId, NOW);
+  assert.equal((await getSessionCustomer(pool, token, NOW))?.id, userId);
+  assert.equal(await getSessionCustomer(pool, "b".repeat(64), NOW), null);
+  assert.equal(await getSessionCustomer(pool, token, minutesLater(30 * 24 * 60)), null);
+  await deleteSession(pool, token);
+  assert.equal(await getSessionCustomer(pool, token, NOW), null);
 });

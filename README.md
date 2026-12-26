@@ -2,7 +2,7 @@
 
 Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
 
-> **Status: in development.** Visitors can choose an activity, a group and a slot, then hold it for 15 minutes. Email verification, payments and the admin panel do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
+> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. Payments, confirmation emails and the admin panel do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
 Related documents:
 
@@ -16,7 +16,7 @@ Related documents:
 | Application | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | Database | MariaDB |
 | Payments | Mollie: cards, then TWINT _(planned)_ |
-| Email | SMTP, Infomaniak _(planned)_ |
+| Email | SMTP: Infomaniak in production, Mailpit locally |
 | Hosting | Infomaniak Node.js hosting |
 
 ## Local development
@@ -41,7 +41,7 @@ The site runs on <http://localhost:3000>. It needs the local database described 
 | `npm run db:migrate` | Apply database migrations |
 | `npm run admin:set-password` | Set the admin panel password _(planned)_ |
 
-### Local database
+### Local database and mailbox
 
 Requires Docker.
 
@@ -52,6 +52,8 @@ npm run db:migrate
 npm test
 ```
 
+No email is really sent during development: read them on <http://localhost:8025>.
+
 The tests erase `reservation_test`, never the development database. `docker compose down` stops the database and keeps its data.
 
 ### Code layout
@@ -60,13 +62,15 @@ The tests erase `reservation_test`, never the development database. `docker comp
 | --- | --- |
 | `app/`, `components/` | Pages, booking form and availability API |
 | `db/migrations/` | SQL files, applied once in name order. Never edit one that has been deployed |
+| `lib/auth/` | Login codes and sessions |
+| `lib/mail/` | Email content and sending |
 | `lib/booking/` | Prices, available slots, holds, payment states and moves |
 | `lib/db/` | Database connection and migrations |
 | `tests/` | Unit tests, and booking tests against MariaDB |
 
 ## Configuration
 
-Use `.env.local` for development and `.env.production` on the server. Git ignores both. Never commit a real key. Only `APP_URL` and `DATABASE_URL` are used today; the other variables are _(planned)_.
+Use `.env.local` for development and `.env.production` on the server. Git ignores both. Never commit a real key. `MOLLIE_API_KEY`, `MAIL_NOTIFY` and `CRON_SECRET` are _(planned)_.
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
