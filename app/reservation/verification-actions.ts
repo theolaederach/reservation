@@ -3,7 +3,7 @@
 import { refresh } from "next/cache";
 import { requestLoginCode, verifyLoginCode } from "@/lib/auth/login-codes";
 import type { CodeRequestResult } from "@/lib/auth/login-codes";
-import { createCustomerSession, deleteSession } from "@/lib/auth/sessions";
+import { deleteSession } from "@/lib/auth/sessions";
 import type { Customer } from "@/lib/auth/sessions";
 import { normaliseContact, validateContact } from "@/lib/booking/contact";
 import type { ContactErrors, ContactFields } from "@/lib/booking/contact";
@@ -15,7 +15,7 @@ import { readHolderToken } from "@/lib/holder-cookie";
 import { logger } from "@/lib/logger";
 import { buildLoginCodeMail } from "@/lib/mail/login-code";
 import { sendMail } from "@/lib/mail/mailer";
-import { clearSessionToken, getCurrentCustomer, readSessionToken, writeSessionToken } from "@/lib/session-cookie";
+import { clearSessionToken, getCurrentCustomer, readSessionToken, startSession } from "@/lib/session-cookie";
 
 export type ContactState = {
   errors: ContactErrors & { terms?: string };
@@ -145,10 +145,7 @@ export async function submitCode(_previous: CodeState, form: FormData): Promise<
       return { message: "Ce code est faux ou n'est plus valable. Après 5 essais, demandez un nouveau code.", isError: true };
     }
     const userId: number = await attachCustomer(getPool(), hold.publicId, token, email);
-    // Replace any earlier session of this browser
-    const oldSession: string | null = await readSessionToken();
-    if (oldSession) await deleteSession(getPool(), oldSession);
-    await writeSessionToken(await createCustomerSession(getPool(), userId));
+    await startSession(userId);
   } catch (error) {
     if (error instanceof BookingError) return { message: EXPIRED_MESSAGE, isError: true };
     logger.error("Code verification failed", { error });

@@ -15,7 +15,7 @@ import { getAvailability, getAvailableStarts } from "../lib/booking/calendar.ts"
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party } from "../lib/booking/pricing.ts";
 import {
-  attachCustomer, createHold, getActiveHold, getRates, getReservation, lockForPayment, moveByCustomer, releaseHold, saveContact,
+  attachCustomer, createHold, getActiveHold, getRates, getReservation, listCustomerReservations, lockForPayment, moveByCustomer, releaseHold, saveContact,
   settlePayment,
 } from "../lib/booking/reservations.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
@@ -83,7 +83,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 6);
+  assert.equal((await migrate(url, directory)).length, 7);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
@@ -158,10 +158,12 @@ test("a pending payment keeps the slot after 15 minutes, a failed one frees it",
   await createHold(pool, other, minutesLater(40));
 });
 
-test("bookings need 24 hours of notice", async () => {
-  const dayBefore = new Date("2027-01-14T09:30:00Z");
-  // 10:00 local is 09:00 UTC, less than 24 hours away
-  assert.deepEqual(await getAvailableStarts(pool, 1, FRIDAY, 60, dayBefore), [660, 810, 900, 930, 960, 1050]);
+test("bookings need 12 hours of notice", async () => {
+  // 10:00 local is 09:00 UTC, so the limit is 21:00 UTC the day before
+  assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, new Date("2027-01-14T21:00:00Z"))).includes(600));
+  const late = new Date("2027-01-14T21:00:01Z");
+  assert.ok(!(await getAvailableStarts(pool, 1, FRIDAY, 60, late)).includes(600));
+  await assert.rejects(createHold(pool, request(), late), { code: "slot_unavailable" });
 });
 
 test("blocks, closures, special hours and activity hours apply", async () => {
@@ -184,10 +186,14 @@ test("a customer moves a reservation once, and only their own", async () => {
   await assert.rejects(moveByCustomer(pool, publicId, userId, FRIDAY, 600, NOW), { code: "move_not_allowed" });
 });
 
-test("a customer cannot move less than 24 hours before", async () => {
+test("a customer moves until 4 hours before, to a slot at least 12 hours away", async () => {
   const { publicId, userId } = await confirmed();
-  const late = new Date("2027-01-14T09:01:00Z");
-  await assert.rejects(moveByCustomer(pool, publicId, userId, "2027-01-20", 600, late), { code: "move_not_allowed" });
+  // The activity starts at 09:00 UTC
+  const limit = new Date("2027-01-15T05:00:00Z");
+  const late = new Date("2027-01-15T05:00:01Z");
+  await assert.rejects(moveByCustomer(pool, publicId, userId, SATURDAY, 600, late), { code: "move_not_allowed" });
+  await assert.rejects(moveByCustomer(pool, publicId, userId, FRIDAY, 810, limit), { code: "slot_unavailable" });
+  await moveByCustomer(pool, publicId, userId, SATURDAY, 600, limit);
 });
 
 test("a move cannot take an occupied slot", async () => {
@@ -524,4 +530,20 @@ test("blocks and closures change the public calendar until removed", async () =>
   assert.deepEqual(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW), []);
   assert.equal((await listEntries(pool, "closures", "2027-01-20")).length, 1);
   assert.equal((await listEntries(pool, "closures", "2027-01-21")).length, 0);
+});
+
+test("choosing the same slot again does not use the customer's move", async () => {
+  const { publicId, userId } = await confirmed();
+  await assert.rejects(moveByCustomer(pool, publicId, userId, FRIDAY, 600, NOW), code("slot_unavailable"));
+  assert.equal((await getReservation(pool, publicId))?.customerMoves, 0);
+  // After a cancellation by the farm, the same slot is a valid choice
+  await postponeByFarm(pool, publicId, NOW);
+  await moveByCustomer(pool, publicId, userId, FRIDAY, 600, NOW);
+});
+
+test("customers only see their own bookings, abandoned holds excluded", async () => {
+  const mine = await confirmed();
+  await verified({ date: SATURDAY, holderToken: "b".repeat(64) });
+  assert.deepEqual((await listCustomerReservations(pool, mine.userId)).map((item) => item.publicId), [mine.publicId]);
+  assert.deepEqual(await listCustomerReservations(pool, mine.userId + 1), []);
 });

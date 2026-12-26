@@ -15,6 +15,7 @@ import { clearAdminToken, readAdminToken, requireAdmin, writeAdminToken } from "
 import { loginAdmin } from "@/lib/auth/admin";
 import type { LoginResult } from "@/lib/auth/admin";
 import { deleteSession } from "@/lib/auth/sessions";
+import { getSettings } from "@/lib/booking/calendar";
 import { normaliseContact, validateContact } from "@/lib/booking/contact";
 import type { ContactFields } from "@/lib/booking/contact";
 import { BookingError } from "@/lib/booking/errors";
@@ -151,7 +152,7 @@ export async function moveReservation(publicId: string, form: FormData): Promise
   if (Number.isNaN(startMinute)) return failure("Indiquez une heure.");
   try {
     await moveByAdmin(getPool(), publicId, readText(form, "date"), startMinute, form.has("allowClose"));
-    const mail: string = await notifyChange(publicId, { kind: "moved" });
+    const mail: string = await notifyChange(publicId, { kind: "moved", isByCustomer: false });
     refresh();
     return { isOk: true, message: `Réservation déplacée. ${mail}` };
   } catch (error) {
@@ -298,7 +299,10 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
       },
     });
     const reservation: Reservation | null = await getReservation(getPool(), publicId);
-    if (reservation && contact.email) await notify(buildConfirmationMail(reservation, false, !isPaid));
+    if (reservation && contact.email) {
+      const { moveNoticeHours } = await getSettings(getPool());
+      await notify(buildConfirmationMail(reservation, false, moveNoticeHours, !isPaid));
+    }
   } catch (error) {
     return explain(error);
   }

@@ -5,32 +5,47 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { AutoRefresh } from "@/components/auto-refresh";
 import { ReservationSummary } from "@/components/reservation-summary";
-import type { Reservation } from "@/lib/booking/reservations";
+import { getSettings } from "@/lib/booking/calendar";
+import type { Settings } from "@/lib/booking/calendar";
+import { buildGoogleCalendarUrl } from "@/lib/booking/ics";
+import { getMoveRefusal } from "@/lib/booking/reservations";
+import type { MoveRefusal, Reservation } from "@/lib/booking/reservations";
 import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { FARM } from "@/lib/farm";
+import { formatDate } from "@/lib/format";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
 import { getOwnedReservation } from "@/lib/owned-reservation";
 import { mollie } from "@/lib/payments/mollie";
 import { syncPayment } from "@/lib/payments/payments";
+import { getCurrentCustomer } from "@/lib/session-cookie";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Votre réservation", robots: { index: false } };
 
+const MOVE_REFUSALS: Record<MoveRefusal, string> = {
+  status: "",
+  already_moved: "Vous avez déjà déplacé cette réservation.",
+  too_late: "Le délai pour choisir une autre date en ligne est dépassé.",
+};
+
 /**
- * Result of the payment, where Mollie sends the customer back.
+ * Reservation of a customer. Mollie also sends them back here after the payment.
  *
  * Args :
  * params (Promise): public identifier of the reservation.
+ * searchParams (Promise): set after a successful move.
  *
  * Return :
  * The page (Promise<JSX.Element>)
  */
-export default async function PaymentResultPage({ params }: PageProps<"/reservation/[publicId]">) {
+export default async function ReservationDetailsPage({ params, searchParams }: PageProps<"/reservation/[publicId]">) {
   // The payment status and the session must be read for each visit
   await connection();
   const { publicId } = await params;
+  // Links in emails also open on a device that is not signed in yet
+  if (!(await getCurrentCustomer())) redirect(`/mes-reservations?suite=${encodeURIComponent(publicId)}`);
   let reservation: Reservation | null = await getOwnedReservation(publicId);
   if (reservation?.status === "hold") redirect("/reservation");
   let checkoutUrl: string | null = null;
@@ -55,19 +70,25 @@ export default async function PaymentResultPage({ params }: PageProps<"/reservat
       <div className="mx-auto max-w-2xl px-4 py-24 text-center">
         <h1 className="text-4xl font-semibold text-bark-dark">Réservation introuvable</h1>
         <p className="mt-4">
-          Ouvrez cette page avec le navigateur utilisé pour réserver. Si vous avez payé, les détails sont aussi dans votre
-          courriel de confirmation.
+          Vous êtes peut-être connecté avec une autre adresse que celle de la réservation.
         </p>
+        <Link href="/mes-reservations" className="mt-8 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+          Mes réservations
+        </Link>
       </div>
     );
   }
 
+  const settings: Settings = await getSettings(getPool());
+  const refusal: MoveRefusal | null = getMoveRefusal(reservation, settings, new Date());
+  const isMoved: boolean = (await searchParams).deplacee === "1";
   const isConfirmed: boolean = reservation.status === "confirmed";
   const isPending: boolean = reservation.status === "awaiting_payment";
   let title: string = "Paiement non abouti";
   if (isConfirmed) title = "Réservation confirmée";
   else if (isPending) title = "Paiement en cours";
-  else if (reservation.status !== "released") title = "Votre réservation";
+  else if (reservation.status === "to_reschedule") title = "Choisissez une nouvelle date";
+  else if (reservation.status === "cancelled") title = "Réservation annulée";
 
   return (
     <div className="mx-auto max-w-2xl px-4 pt-10">
@@ -75,7 +96,8 @@ export default async function PaymentResultPage({ params }: PageProps<"/reservat
       <section className="mt-6 space-y-6 rounded-lg bg-white p-6 shadow-xl sm:p-8">
         {isConfirmed && (
           <p className="rounded-md bg-meadow-light p-4">
-            Merci ! Une confirmation est envoyée à <strong className="break-all">{reservation.contact?.email}</strong>.
+            {isMoved && "Votre nouvelle date est enregistrée. "}
+            Une confirmation a été envoyée à <strong className="break-all">{reservation.contact?.email}</strong>.
           </p>
         )}
         {isPending && (
@@ -94,14 +116,41 @@ export default async function PaymentResultPage({ params }: PageProps<"/reservat
             enregistrée.
           </p>
         )}
-        {["to_reschedule", "cancelled"].includes(reservation.status) && (
-          <p className="rounded-md bg-meadow-light p-4">Cette réservation a été annulée. Contactez-nous au {FARM.phone}.</p>
+        {reservation.status === "to_reschedule" && (
+          <p className="rounded-md bg-meadow-light p-4">
+            La ferme a dû annuler la date ci-dessous. Votre réservation reste valable
+            {reservation.rescheduleUntil && ` jusqu'au ${formatDate(reservation.rescheduleUntil)}`}.
+          </p>
+        )}
+        {reservation.status === "cancelled" && (
+          <p className="rounded-md bg-meadow-light p-4">Cette réservation est annulée. Pour toute question : {FARM.phone}.</p>
         )}
         <ReservationSummary reservation={reservation} ageBands={await listAgeBands(getPool())} />
-        {isConfirmed && (
-          <a href={`/reservation/${publicId}/agenda.ics`} className="inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
-            Ajouter à mon agenda
-          </a>
+        <div className="flex flex-wrap gap-3">
+          {refusal === null && (
+            <Link href={`/reservation/${publicId}/deplacer`} className="rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+              {isConfirmed ? "Déplacer ma réservation" : "Choisir une nouvelle date"}
+            </Link>
+          )}
+          {isConfirmed && (
+            <>
+              <a
+                href={buildGoogleCalendarUrl(reservation)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white"
+              >
+                Ajouter à Google Agenda
+              </a>
+              <a href={`/reservation/${publicId}/agenda.ics`} className="rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white">
+                Autre agenda (Apple, Outlook…)
+              </a>
+            </>
+          )}
+        </div>
+        {isConfirmed && refusal === null && <p className="text-sm">Vous pouvez la déplacer une seule fois, jusqu&apos;à {settings.moveNoticeHours} heures avant.</p>}
+        {refusal !== null && MOVE_REFUSALS[refusal] && (
+          <p className="text-sm">{MOVE_REFUSALS[refusal]} Pour toute question : {FARM.phone}.</p>
         )}
         {reservation.status === "released" && (
           <Link href={`/${reservation.slug}`} className="inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">

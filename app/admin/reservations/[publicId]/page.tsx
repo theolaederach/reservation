@@ -93,7 +93,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
               <div className="space-y-6">
                 {status === "confirmed" && (
                   <div className="space-y-2">
-                    <p className="text-sm">La ferme ne peut pas assurer l&apos;activité : le client garde son paiement et a 12 mois pour choisir une autre date avec vous.</p>
+                    <p className="text-sm">La ferme ne peut pas assurer l&apos;activité : le client garde son paiement et a 12 mois pour choisir une autre date en ligne.</p>
                     <AdminForm action={postponeReservation.bind(null, publicId)} submitLabel="Annuler et proposer une autre date" confirmation="Annuler cette date et prévenir le client ?" isDiscreet />
                   </div>
                 )}

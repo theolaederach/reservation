@@ -12,7 +12,7 @@ alex.l@fermelesbiolles.ch, +41 76 822 97 09
 
 ### 2. Réservation
 
-- La réservation se fait en ligne, au moins 24 heures avant l'activité.
+- La réservation se fait en ligne, au moins 12 heures avant l'activité.
 - Le créneau choisi est bloqué pendant 15 minutes, le temps de vérifier l'adresse courriel et de lancer le paiement.
 - La réservation est confirmée dès que le paiement est validé. Une confirmation est envoyée par courriel.
 - Pour un groupe dès 21 personnes ou un événement spécial, il faut contacter la ferme.
@@ -31,13 +31,13 @@ alex.l@fermelesbiolles.ch, +41 76 822 97 09
 
 ### 5. Déplacement par le client
 
-- Le client peut déplacer sa réservation une fois, jusqu'à 24 heures avant l'activité.
+- Le client peut déplacer sa réservation une fois, jusqu'à 4 heures avant l'activité. La nouvelle date doit être à au moins 12 heures.
 - L'activité, la durée et le groupe restent identiques.
 - Le site ne propose pas de remboursement automatique. Toute demande doit être adressée à la ferme.
 
 ### 6. Absence ou empêchement tardif
 
-À moins de 24 heures de l'activité, ou en cas d'absence, le montant payé reste dû. La ferme peut accorder une exception. **[À VALIDER : maladie ou accident avec certificat ?]**
+À moins de 4 heures de l'activité, ou en cas d'absence, le montant payé reste dû. La ferme peut accorder une exception. **[À VALIDER : maladie ou accident avec certificat ?]**
 
 ### 7. Annulation par la ferme
 

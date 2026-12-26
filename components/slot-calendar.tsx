@@ -9,6 +9,7 @@ type Props = {
   durationMinutes: number;
   today: string;
   refreshKey: number;
+  movedReservationId?: string;
   date: string | null;
   startMinute: number | null;
   onSelect: (date: string | null, startMinute: number | null) => void;
@@ -28,7 +29,7 @@ type LoadedMonth = {
  * Return :
  * The calendar (JSX.Element)
  */
-export function SlotCalendar({ slug, durationMinutes, today, refreshKey, date, startMinute, onSelect }: Props) {
+export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedReservationId, date, startMinute, onSelect }: Props) {
   const thisMonth: string = today.slice(0, 7);
   const [month, setMonth] = useState<string>(thisMonth);
   const [loaded, setLoaded] = useState<LoadedMonth | null>(null);
@@ -37,6 +38,8 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, date, s
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams({ slug, duration: String(durationMinutes), month });
+    // The slot being moved must not count as occupied
+    if (movedReservationId) query.set("reservation", movedReservationId);
     fetch(`/api/availability?${query}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Status ${response.status}`);
@@ -48,7 +51,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, date, s
         if (!controller.signal.aborted) setLoaded({ key, days: null });
       });
     return () => controller.abort();
-  }, [slug, durationMinutes, month, key]);
+  }, [slug, durationMinutes, month, movedReservationId, key]);
 
   // Ignore the answer of a previous choice while the new one loads
   const current: LoadedMonth | null = loaded?.key === key ? loaded : null;
