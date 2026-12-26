@@ -88,8 +88,8 @@ function ContactForm({
       <div className="rounded-md bg-meadow-light p-4 text-sm">
         <p className="font-bold">À savoir</p>
         <ul className="mt-1 list-disc space-y-1 pl-5">
-          <li>Vous pourrez déplacer votre réservation une fois, jusqu&apos;à {moveNoticeHours} heures avant.</li>
-          <li>À moins de {moveNoticeHours} heures ou en cas d&apos;absence, le montant payé n&apos;est pas remboursé.</li>
+          <li>Vous pourrez déplacer votre réservation une fois, jusqu&apos;à {moveNoticeHours} h avant.</li>
+          <li>À moins de {moveNoticeHours} h ou en cas d&apos;absence, le montant payé n&apos;est pas remboursé.</li>
           <li>Pour toute demande de remboursement, contactez la ferme.</li>
         </ul>
       </div>

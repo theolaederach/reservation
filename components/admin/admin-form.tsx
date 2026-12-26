@@ -12,6 +12,7 @@ import type { ActionResult } from "@/lib/admin/forms";
  * submitLabel (string): text of the button.
  * confirmation (string | undefined): question asked before sending.
  * isDiscreet (boolean): true for a light button.
+ * keepsValues (boolean): true to keep the fields after a success, when they show the saved content.
  * children (ReactNode): fields of the form.
  *
  * Return :
@@ -22,12 +23,14 @@ export function AdminForm({
   submitLabel,
   confirmation,
   isDiscreet = false,
+  keepsValues = false,
   children,
 }: {
   action: (form: FormData) => Promise<ActionResult>;
   submitLabel: string;
   confirmation?: string;
   isDiscreet?: boolean;
+  keepsValues?: boolean;
   children?: ReactNode;
 }) {
   const [result, setResult] = useState<ActionResult | null>(null);
@@ -41,7 +44,7 @@ export function AdminForm({
     startTransition(async () => {
       const answer: ActionResult = await action(new FormData(form));
       setResult(answer);
-      if (answer?.isOk) form.reset();
+      if (answer?.isOk && !keepsValues) form.reset();
     });
   };
 

@@ -15,7 +15,7 @@ export const instant = false;
 export const metadata: Metadata = { title: "Agenda", robots: { index: false } };
 
 const SECTIONS: { kind: EntryKind; title: string; help: string; submitLabel: string }[] = [
-  { kind: "blocks", title: "Créneaux bloqués", help: "Par exemple un rendez-vous Calendly. Les 30 minutes de marge s'ajoutent avant et après.", submitLabel: "Bloquer" },
+  { kind: "blocks", title: "Créneaux bloqués", help: "Par exemple un rendez-vous Calendly. La marge habituelle s'ajoute avant et après.", submitLabel: "Bloquer" },
   { kind: "closures", title: "Jours fermés", help: "Aucune réservation en ligne pendant ces jours, premier et dernier compris.", submitLabel: "Fermer ces jours" },
   { kind: "special_hours", title: "Horaires spéciaux", help: "Ils remplacent tous les horaires habituels de la date. Ajoutez une ligne par plage, par exemple le matin puis l'après-midi.", submitLabel: "Ajouter la plage" },
 ];

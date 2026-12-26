@@ -1,0 +1,270 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { redirect } from "next/navigation";
+import {
+  createActivity, deleteActivity, saveOptions, savePhoto, saveRates, setActivityVisibility, updateActivityTexts,
+} from "@/lib/admin/activities";
+import type { ActivityTexts } from "@/lib/admin/activities";
+import { AdminError, readLimitedCount, readLimitedText, readRates, readText, readWeek } from "@/lib/admin/forms";
+import type { ActionResult } from "@/lib/admin/forms";
+import { preparePhoto } from "@/lib/admin/images";
+import { saveAdultsInfo, saveDelays, saveWeek } from "@/lib/admin/settings";
+import { requireAdmin } from "@/lib/admin-session";
+import { getPool } from "@/lib/db/pool";
+import { logger } from "@/lib/logger";
+
+/**
+ * Run a change, then describe its result to the admin.
+ *
+ * Args :
+ * work (function): change to run, which returns the success message.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+async function run(work: () => Promise<string>): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    const message: string = await work();
+    refresh();
+    return { isOk: true, message };
+  } catch (error) {
+    if (error instanceof AdminError) return { isOk: false, message: error.message };
+    logger.error("Content change failed", { error });
+    return { isOk: false, message: "Une erreur est survenue. Rechargez la page pour vérifier l'état actuel." };
+  }
+}
+
+/**
+ * Read the texts and address of an activity.
+ *
+ * Args :
+ * form (FormData): submitted form.
+ *
+ * Return :
+ * The texts (ActivityTexts)
+ */
+function readTexts(form: FormData): ActivityTexts {
+  return {
+    title: readLimitedText(form, "title", "Titre", 120),
+    slug: readLimitedText(form, "slug", "Adresse", 60),
+    summary: readLimitedText(form, "summary", "Résumé", 300),
+    description: readLimitedText(form, "description", "Description", 5000),
+    priceNote: readLimitedText(form, "priceNote", "Note sous les tarifs", 300, false),
+  };
+}
+
+/**
+ * Create a hidden activity, then open its page in the panel.
+ *
+ * Args :
+ * form (FormData): texts and address.
+ *
+ * Return :
+ * The reason of a refusal (Promise<ActionResult>)
+ */
+export async function addActivity(form: FormData): Promise<ActionResult> {
+  let id: number = 0;
+  const result: ActionResult = await run(async () => {
+    id = await createActivity(getPool(), readTexts(form));
+    return "Page créée.";
+  });
+  if (result.isOk) redirect(`/admin/activites/${id}`);
+  return result;
+}
+
+/**
+ * Save the texts, address and place of an activity.
+ *
+ * Args :
+ * id (number): activity to change.
+ * form (FormData): new values.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveActivityTexts(id: number, form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    const position: number = readLimitedCount(form, "position", "Position", [0, 999]);
+    await updateActivityTexts(getPool(), Number(id), readTexts(form), position);
+    return "Textes enregistrés.";
+  });
+}
+
+/**
+ * Publish or hide an activity.
+ *
+ * Args :
+ * id (number): activity to change.
+ * isActive (boolean): true to publish it.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function changeVisibility(id: number, isActive: boolean): Promise<ActionResult> {
+  return run(async () => {
+    await setActivityVisibility(getPool(), Number(id), isActive === true);
+    return isActive === true ? "La page est en ligne." : "La page est masquée. Les réservations existantes restent valables.";
+  });
+}
+
+/**
+ * Delete an activity that was never booked.
+ *
+ * Args :
+ * id (number): activity to delete.
+ *
+ * Return :
+ * The reason of a refusal (Promise<ActionResult>)
+ */
+export async function removeActivity(id: number): Promise<ActionResult> {
+  const result: ActionResult = await run(async () => {
+    await deleteActivity(getPool(), Number(id));
+    return "Page supprimée.";
+  });
+  if (result.isOk) redirect("/admin/activites");
+  return result;
+}
+
+/**
+ * Replace the photo of an activity.
+ *
+ * Args :
+ * id (number): activity to change.
+ * form (FormData): uploaded file.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function uploadPhoto(id: number, form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    const file: FormDataEntryValue | null = form.get("photo");
+    if (!(file instanceof File) || file.size === 0) throw new AdminError("Choisissez une photo.");
+    await savePhoto(getPool(), Number(id), await preparePhoto(new Uint8Array(await file.arrayBuffer())));
+    return "Photo enregistrée.";
+  });
+}
+
+/**
+ * Remove the photo of an activity.
+ *
+ * Args :
+ * id (number): activity to change.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function removePhoto(id: number): Promise<ActionResult> {
+  return run(async () => {
+    await savePhoto(getPool(), Number(id), null);
+    return "Photo retirée.";
+  });
+}
+
+/**
+ * Save the prices and durations of an activity.
+ *
+ * Args :
+ * id (number): activity to change.
+ * form (FormData): lines of the rate editor.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveActivityRates(id: number, form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    const isPackage: boolean = form.has("isPackage");
+    await saveRates(getPool(), Number(id), isPackage, readRates(form, isPackage));
+    return "Tarifs enregistrés. Les réservations existantes gardent leur prix.";
+  });
+}
+
+/**
+ * Save the programme choices of an activity.
+ *
+ * Args :
+ * id (number): activity to change.
+ * form (FormData): one choice per line.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveActivityOptions(id: number, form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    const labels: string[] = readText(form, "options").split(/\r\n?|\n/).map((label) => label.trim()).filter(Boolean);
+    await saveOptions(getPool(), Number(id), labels);
+    return "Programme enregistré.";
+  });
+}
+
+/**
+ * Save the own hours of an activity, or make it follow the farm.
+ *
+ * Args :
+ * id (number): activity to change.
+ * form (FormData): choice and hours.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveActivityHours(id: number, form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    const hasOwnHours: boolean = form.has("hasOwnHours");
+    await saveWeek(getPool(), Number(id), hasOwnHours ? readWeek(form) : null);
+    return hasOwnHours ? "Horaires de l'activité enregistrés." : "L'activité suit les horaires habituels de la ferme.";
+  });
+}
+
+/**
+ * Save the usual hours of the farm.
+ *
+ * Args :
+ * form (FormData): hours of the week.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveFarmHours(form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    await saveWeek(getPool(), null, readWeek(form));
+    return "Horaires enregistrés. Les réservations existantes restent valables.";
+  });
+}
+
+/**
+ * Save the booking delays.
+ *
+ * Args :
+ * form (FormData): new delays.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveBookingDelays(form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    await saveDelays(getPool(), {
+      minNoticeHours: readLimitedCount(form, "minNoticeHours", "Délai pour réserver", [0, 720]),
+      moveNoticeHours: readLimitedCount(form, "moveNoticeHours", "Délai pour déplacer", [1, 720]),
+      bufferMinutes: readLimitedCount(form, "bufferMinutes", "Marge entre deux réservations", [0, 240]),
+      holdMinutes: readLimitedCount(form, "holdMinutes", "Blocage du créneau", [5, 60]),
+    });
+    return "Délais enregistrés.";
+  });
+}
+
+/**
+ * Save the explanation about adults.
+ *
+ * Args :
+ * form (FormData): new text.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveAdultsText(form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    await saveAdultsInfo(getPool(), readLimitedText(form, "adultsInfo", "Texte", 1000));
+    return "Texte enregistré.";
+  });
+}

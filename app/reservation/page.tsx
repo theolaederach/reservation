@@ -39,7 +39,7 @@ export default async function ReservationPage() {
     return (
       <div className="mx-auto max-w-2xl px-4 py-24 text-center">
         <h1 className="text-4xl font-semibold text-bark-dark">Aucun créneau réservé</h1>
-        <p className="mt-4">Le délai de 15 minutes est peut-être écoulé. Choisissez à nouveau une activité et une heure.</p>
+        <p className="mt-4">Le délai pour terminer est peut-être écoulé. Choisissez à nouveau une activité et une heure.</p>
         <Link href="/#activites" className="mt-8 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
           Voir les activités
         </Link>
