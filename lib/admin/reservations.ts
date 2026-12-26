@@ -4,7 +4,7 @@ import { getBusyPeriods, getSettings, lockDate } from "../booking/calendar.ts";
 import type { Queryable, Settings } from "../booking/calendar.ts";
 import type { ContactFields } from "../booking/contact.ts";
 import { BookingError } from "../booking/errors.ts";
-import { getQuotes, isValidParty } from "../booking/pricing.ts";
+import { countPeople, getQuotes, isValidParty } from "../booking/pricing.ts";
 import type { Party } from "../booking/pricing.ts";
 import { getReminderAfterMove, getRates } from "../booking/reservations.ts";
 import type { ReservationStatus } from "../booking/reservations.ts";
@@ -113,7 +113,7 @@ export async function listReservations(
   return rows.map((row) => ({
     publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
     endMinute: row.end_minute, name: row.contact_name ?? "", phone: row.contact_phone ?? "",
-    people: row.babies + row.children + row.teens + row.adults + row.seniors, priceCents: row.price_cents,
+    people: row.babies + row.children + row.juniors + row.teens + row.adults, priceCents: row.price_cents,
     payment: toPayment(row),
   }));
 }
@@ -255,7 +255,7 @@ export async function cancelReservation(pool: Pool, publicId: string): Promise<b
 export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Date = new Date()): Promise<string> {
   const { party, contact, date, startMinute, durationMinutes } = booking;
   const endMinute: number = startMinute + durationMinutes;
-  const people: number = party.children + party.teens + party.adults + party.seniors;
+  const people: number = countPeople(party);
   if (!isValidDate(date) || date < farmToday(now) || durationMinutes <= 0 || endMinute > 1440 || !isValidParty(party) || people === 0) {
     throw new BookingError("invalid_request");
   }
@@ -282,12 +282,12 @@ export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Dat
     const publicId: string = randomUUID();
     const [inserted] = await connection.query<ResultSetHeader>(
       `INSERT INTO reservations
-         (public_id, activity_id, user_id, status, date, start_minute, end_minute, babies, children, teens, adults,
-          seniors, price_cents, contact_name, contact_email, contact_phone, comment, created_at)
+         (public_id, activity_id, user_id, status, date, start_minute, end_minute, babies, children, juniors, teens,
+          adults, price_cents, contact_name, contact_email, contact_phone, comment, created_at)
        VALUES (?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        publicId, booking.activityId, userId, date, startMinute, endMinute, party.babies, party.children, party.teens,
-        party.adults, party.seniors, priceCents, contact.name, contact.email || null, contact.phone,
+        publicId, booking.activityId, userId, date, startMinute, endMinute, party.babies, party.children, party.juniors,
+        party.teens, party.adults, priceCents, contact.name, contact.email || null, contact.phone,
         contact.comment || null, now,
       ],
     );

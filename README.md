@@ -127,7 +127,8 @@ A visitor is recognised by the last address of the `X-Forwarded-For` header, wri
 
 Set the password with `npm run admin:set-password`, then open `/admin`. After 10 wrong passwords, login is blocked for 15 minutes for everyone, but open sessions keep working. Running the command again removes the block.
 
-- **Activités** (`/admin/activites`): texts, address, photo, prices, durations, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
+- **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
+- **Agenda** (`/admin/agenda`): blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
 - **Réglages** (`/admin/reglages`): usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
 
 Uploaded photos are resized, stripped of their metadata and stored in the database, so its backups include them. When adding a page folder under `app/`, add its name to `RESERVED_SLUGS` in `lib/admin/activities.ts`: a test checks it.

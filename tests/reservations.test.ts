@@ -4,13 +4,13 @@ import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import {
-  createActivity, deleteActivity, getEditableActivity, getPhoto, saveOptions, savePhoto, saveRates, setActivityVisibility,
+  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility,
   updateActivityTexts,
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
 import { AdminError } from "../lib/admin/forms.ts";
 import { getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
-import { addBlock, addClosure, countReservations, listEntries, removeEntry } from "../lib/admin/calendar.ts";
+import { addBlock, addClosure, countReservations, listEntries, removeEntry, saveSpecialPeriod } from "../lib/admin/calendar.ts";
 import {
   cancelReservation, createByAdmin, getPayment, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "../lib/admin/reservations.ts";
@@ -28,6 +28,8 @@ import {
   settlePayment,
 } from "../lib/booking/reservations.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
+import type { Interval } from "../lib/booking/slots.ts";
+import { listSpecialPeriods } from "../lib/booking/special-periods.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
 import { createCalendarClient } from "../lib/farm-calendar/caldav.ts";
 import type { CalendarClient } from "../lib/farm-calendar/caldav.ts";
@@ -48,7 +50,7 @@ if (!databaseName.endsWith("_test")) throw new Error("TEST_DATABASE_URL must nam
 const NOW = new Date("2027-01-11T09:00:00Z");
 const FRIDAY = "2027-01-15";
 const SATURDAY = "2027-01-16";
-const PARTY: Party = { babies: 0, children: 2, teens: 0, adults: 2, seniors: 0 };
+const PARTY: Party = { babies: 0, children: 2, juniors: 0, teens: 0, adults: 2 };
 const TOKEN = "a".repeat(64);
 const VISITOR = "d".repeat(64);
 // Wednesdays, Fridays and Saturdays, the opening days
@@ -93,19 +95,31 @@ async function confirmed(changes: Partial<HoldRequest> = {}): Promise<{ publicId
   return result;
 }
 
+/**
+ * Build a week with one opening period on some days.
+ *
+ * Args :
+ * days (Record<number, [number, number]>): start and end per ISO weekday.
+ *
+ * Return :
+ * The periods of each day, Monday first (Interval[][])
+ */
+const weekOf = (days: Record<number, [number, number]>): Interval[][] =>
+  Array.from({ length: 7 }, (_, index) => (days[index + 1] ? [{ start: days[index + 1][0], end: days[index + 1][1] }] : []));
+
 before(async () => {
   const admin = await mysql.createConnection({ uri: url });
   await admin.query(`DROP DATABASE IF EXISTS \`${databaseName}\``);
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 10);
+  assert.equal((await migrate(url, directory)).length, 12);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["payments", "reservations", "users", "login_codes", "blocks", "closures", "special_hours"]) {
+  for (const table of ["payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -115,7 +129,7 @@ after(async () => pool?.end());
 
 test("starting prices match the agreed ones", async () => {
   const price = async (id: number, minutes: number, party: Partial<Party>): Promise<number | undefined> =>
-    getQuotes(await getRates(pool, id), { babies: 0, children: 0, teens: 0, adults: 0, seniors: 0, ...party })
+    getQuotes(await getRates(pool, id), { babies: 0, children: 0, juniors: 0, teens: 0, adults: 0, ...party })
       .find((quote) => quote.durationMinutes === minutes)?.priceCents;
   assert.equal(await price(1, 90, { children: 2, adults: 2 }), 12000);
   assert.equal(await price(1, 60, { children: 3, adults: 2 }), 10000);
@@ -185,7 +199,7 @@ test("bookings need 12 hours of notice", async () => {
 test("blocks, closures, special hours and activity hours apply", async () => {
   await pool.query("INSERT INTO blocks (date, start_minute, end_minute) VALUES (?, 600, 720)", [FRIDAY]);
   assert.deepEqual(await getAvailableStarts(pool, 1, FRIDAY, 240, NOW), [810, 870]);
-  await pool.query("INSERT INTO special_hours (date, start_minute, end_minute) VALUES (?, 540, 600)", [SATURDAY]);
+  await saveSpecialPeriod(pool, null, { dateFrom: SATURDAY, dateTo: SATURDAY, label: "", activityIds: null, week: weekOf({ 6: [540, 600] }) }, NOW);
   assert.deepEqual(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW), [540]);
   await pool.query("INSERT INTO closures (date_from, date_to, label) VALUES (?, ?, 'Vacances')", [FRIDAY, SATURDAY]);
   assert.deepEqual(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW), []);
@@ -193,6 +207,65 @@ test("blocks, closures, special hours and activity hours apply", async () => {
   assert.deepEqual(await getAvailableStarts(pool, 4, "2027-01-18", 60, NOW), [600]);
   assert.deepEqual(await getAvailableStarts(pool, 4, "2027-01-20", 60, NOW), []);
   assert.deepEqual(await getAvailableStarts(pool, 1, "2027-01-18", 60, NOW), []);
+});
+
+test("seasonal hours apply between their dates, a shorter period wins inside them", async () => {
+  const winter = { dateFrom: "2027-01-18", dateTo: "2027-03-05", label: "Hiver", activityIds: null, week: weekOf({ 3: [570, 960] }) };
+  await saveSpecialPeriod(pool, null, winter, NOW);
+  const wednesday = "2027-01-20";
+  assert.equal((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).at(-1), 1050);
+  assert.deepEqual([(await getAvailableStarts(pool, 1, wednesday, 60, NOW))[0], (await getAvailableStarts(pool, 1, wednesday, 60, NOW)).at(-1)], [570, 900]);
+  // A day left empty is closed, and the usual hours are back after the last day
+  assert.deepEqual(await getAvailableStarts(pool, 1, "2027-01-22", 60, NOW), []);
+  assert.equal((await getAvailableStarts(pool, 1, "2027-03-06", 60, NOW))[0], 600);
+
+  // Same dates, but only for the rides
+  await saveSpecialPeriod(pool, null, { ...winter, activityIds: [3], week: weekOf({ 3: [570, 840] }) }, NOW);
+  assert.equal((await getAvailableStarts(pool, 3, wednesday, 60, NOW)).at(-1), 780);
+  assert.equal((await getAvailableStarts(pool, 1, wednesday, 60, NOW)).at(-1), 900);
+  await saveSpecialPeriod(pool, null, { ...winter, dateFrom: wednesday, dateTo: wednesday, week: weekOf({ 3: [600, 660] }) }, NOW);
+  assert.deepEqual(await getAvailableStarts(pool, 3, wednesday, 60, NOW), [600]);
+});
+
+test("special hours can be changed and unusable ones are refused", async () => {
+  const choice = { dateFrom: "2027-01-18", dateTo: "2027-01-31", label: "", activityIds: [3, 4], week: weekOf({ 3: [570, 960] }) };
+  await saveSpecialPeriod(pool, null, choice, NOW);
+  const [period] = await listSpecialPeriods(pool, "2027-01-01", "2027-12-31");
+  assert.deepEqual(period, { ...choice, id: period.id });
+  const changed = { ...choice, label: "Vacances", activityIds: null, week: weekOf({ 5: [600, 720] }) };
+  await saveSpecialPeriod(pool, period.id, changed, NOW);
+  assert.deepEqual(await listSpecialPeriods(pool, "2027-01-01", "2027-12-31"), [{ ...changed, id: period.id }]);
+  const refused = [
+    { ...choice, dateTo: "2027-01-17" }, { ...choice, dateFrom: "2026-01-01", dateTo: "2026-01-31" }, { ...choice, dateFrom: "" },
+    { ...choice, activityIds: [] }, { ...choice, week: weekOf({}) }, { ...choice, dateTo: "2027-01-19" },
+  ];
+  for (const item of refused) await assert.rejects(saveSpecialPeriod(pool, null, item, NOW), AdminError);
+  await assert.rejects(saveSpecialPeriod(pool, period.id + 1, choice, NOW), AdminError);
+  await removeEntry(pool, "special_periods", period.id);
+  assert.deepEqual(await listSpecialPeriods(pool, "2027-01-01", "2027-12-31"), []);
+});
+
+test("an activity refuses the age bands the admin excluded", async () => {
+  const young: Party = { ...PARTY, children: 1 };
+  const older: Party = { ...PARTY, children: 0, juniors: 2 };
+  const vaulting = await getActivity(pool, "voltige");
+  assert.deepEqual(vaulting?.excludedAges, ["babies", "children"]);
+  assert.equal(vaulting?.rates.length, (await getActivity(pool, "jeux"))?.rates.length);
+  await assert.rejects(createHold(pool, request({ slug: "voltige", party: young }), NOW), { code: "invalid_request" });
+  await createHold(pool, request({ slug: "voltige", party: older }), NOW);
+
+  await saveAges(pool, 1, ["juniors"], null);
+  await assert.rejects(createHold(pool, request({ party: older }), NOW), { code: "invalid_request" });
+  await assert.rejects(saveAges(pool, 1, ["children", "juniors", "teens", "adults"], null), AdminError);
+  await saveAges(pool, 1, [], null);
+  await createHold(pool, request({ party: older }), NOW);
+
+  // An advised age is shown, but never blocks a booking
+  assert.equal((await getActivity(pool, "anniversaire"))?.advisedAge, 5);
+  await saveAges(pool, 1, [], 5);
+  assert.equal((await getActivity(pool, "visite"))?.advisedAge, 5);
+  await createHold(pool, request({ party: young }), NOW);
+  await saveAges(pool, 1, [], null);
 });
 
 test("a customer moves a reservation once, and only their own", async () => {

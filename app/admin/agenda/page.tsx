@@ -4,10 +4,18 @@ import { addCalendarEntry, deleteCalendarEntry } from "@/app/admin/actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Field } from "@/components/admin/fields";
+import { SpecialPeriodForm } from "@/components/admin/special-period-form";
+import { listAllActivities } from "@/lib/admin/activities";
+import type { ActivityLine } from "@/lib/admin/activities";
 import { listEntries } from "@/lib/admin/calendar";
 import type { CalendarEntry, EntryKind } from "@/lib/admin/calendar";
+import { getWeek } from "@/lib/admin/settings";
 import { requireAdmin } from "@/lib/admin-session";
+import type { Interval } from "@/lib/booking/slots";
+import { listSpecialPeriods } from "@/lib/booking/special-periods";
+import type { SpecialPeriod } from "@/lib/booking/special-periods";
 import { farmToday } from "@/lib/booking/time";
+import { describeWeek } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { formatDate, formatTime } from "@/lib/format";
 
@@ -17,7 +25,6 @@ export const metadata: Metadata = { title: "Agenda", robots: { index: false } };
 const SECTIONS: { kind: EntryKind; title: string; help: string; submitLabel: string }[] = [
   { kind: "blocks", title: "Créneaux bloqués", help: "Par exemple un rendez-vous Calendly. La marge habituelle s'ajoute avant et après.", submitLabel: "Bloquer" },
   { kind: "closures", title: "Jours fermés", help: "Aucune réservation en ligne pendant ces jours, premier et dernier compris.", submitLabel: "Fermer ces jours" },
-  { kind: "special_hours", title: "Horaires spéciaux", help: "Ils remplacent tous les horaires habituels de la date. Ajoutez une ligne par plage, par exemple le matin puis l'après-midi.", submitLabel: "Ajouter la plage" },
 ];
 
 /**
@@ -39,6 +46,22 @@ function describe(entry: CalendarEntry): string {
 }
 
 /**
+ * Name the activities affected by special hours.
+ *
+ * Args :
+ * period (SpecialPeriod): period to describe.
+ * activities (ActivityLine[]): every activity.
+ *
+ * Return :
+ * The description (string)
+ */
+function describeActivities({ activityIds }: SpecialPeriod, activities: ActivityLine[]): string {
+  if (activityIds === null) return "Toutes les activités";
+  const titles: string[] = activities.filter((activity) => activityIds.includes(activity.id)).map((activity) => activity.title);
+  return titles.length > 0 ? titles.join(", ") : "Aucune activité : celles qui étaient choisies ont été supprimées";
+}
+
+/**
  * Exceptions of the calendar: blocked slots, closed days and special hours.
  *
  * Return :
@@ -48,6 +71,9 @@ export default async function AdminAgendaPage() {
   await connection();
   await requireAdmin();
   const today: string = farmToday(new Date());
+  const periods: SpecialPeriod[] = await listSpecialPeriods(getPool(), today, "9999-12-31");
+  const activities: ActivityLine[] = await listAllActivities(getPool());
+  const usualWeek: Interval[][] = await getWeek(getPool(), null);
   const lists: CalendarEntry[][] = await Promise.all(SECTIONS.map(({ kind }) => listEntries(getPool(), kind, today)));
 
   return (
@@ -66,9 +92,7 @@ export default async function AdminAgendaPage() {
                   <Field label="Fin" name="end" type="time" required />
                 </>
               )}
-              {kind !== "special_hours" && (
-                <Field label={kind === "closures" ? "Motif" : "Motif (facultatif)"} name="label" maxLength={120} required={kind === "closures"} />
-              )}
+              <Field label={kind === "closures" ? "Motif" : "Motif (facultatif)"} name="label" maxLength={120} required={kind === "closures"} />
             </div>
           </AdminForm>
           <ul className="mt-6 divide-y divide-bark/20">
@@ -81,6 +105,43 @@ export default async function AdminAgendaPage() {
           </ul>
         </Card>
       ))}
+      <Card title="Horaires spéciaux">
+        <div className="mb-4 space-y-2 text-sm">
+          <p>
+            Du premier au dernier jour, cette semaine remplace les horaires habituels et les horaires propres des activités
+            concernées. Un jour laissé vide est fermé. Pour une seule date, indiquez deux fois le même jour.
+          </p>
+          <p>
+            L&apos;activité doit se terminer dans la plage : pour ne plus proposer les balades après 16h, cochez la balade et
+            mettez 16:00 comme fin. Si deux périodes se recoupent, la plus courte l&apos;emporte.
+          </p>
+        </div>
+        <SpecialPeriodForm activities={activities} usualWeek={usualWeek} />
+        <ul className="mt-6 divide-y divide-bark/20">
+          {periods.map((period) => (
+            <li key={period.id} className="space-y-3 py-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 break-words">
+                  <p className="font-bold">
+                    {describe({ id: period.id, date: period.dateFrom, dateTo: period.dateTo, startMinute: null, endMinute: null, label: period.label })}
+                  </p>
+                  <p className="text-sm">{describeActivities(period, activities)}</p>
+                  <ul className="text-sm">
+                    {describeWeek(period.week).map((day) => <li key={day.weekday}>{day.weekday} : {day.hours}</li>)}
+                  </ul>
+                </div>
+                <AdminForm action={deleteCalendarEntry.bind(null, "special_periods", period.id)} submitLabel="Supprimer" confirmation="Supprimer ces horaires ?" isDiscreet />
+              </div>
+              <details>
+                <summary className="cursor-pointer text-sm font-bold underline">Modifier</summary>
+                <div className="mt-4">
+                  <SpecialPeriodForm period={period} activities={activities} usualWeek={usualWeek} />
+                </div>
+              </details>
+            </li>
+          ))}
+        </ul>
+      </Card>
     </AdminPage>
   );
 }

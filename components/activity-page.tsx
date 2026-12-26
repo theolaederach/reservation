@@ -5,7 +5,7 @@ import { BookingForm } from "@/components/booking-form";
 import { PriceTable } from "@/components/price-table";
 import { farmToday } from "@/lib/booking/time";
 import { getActivity, getAdultsInfo, listAgeBands } from "@/lib/content/activities";
-import type { Activity } from "@/lib/content/activities";
+import type { Activity, AgeBand } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 
 /**
@@ -23,6 +23,8 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
   const activity: Activity | null = await getActivity(getPool(), slug);
   if (!activity) notFound();
   if (durationMinutes !== null && !activity.rates.some((rate) => rate.durationMinutes === durationMinutes)) notFound();
+
+  const ageBands: AgeBand[] = await listAgeBands(getPool());
 
   return (
     <div className="mx-auto max-w-6xl px-4 pt-10">
@@ -48,7 +50,9 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
           slug={activity.slug}
           rates={activity.rates}
           options={activity.options}
-          ageBands={await listAgeBands(getPool())}
+          ageBands={ageBands.filter((band) => !activity.excludedAges.includes(band.code))}
+          excludedBands={ageBands.filter((band) => activity.excludedAges.includes(band.code))}
+          advisedAge={activity.advisedAge}
           adultsInfo={await getAdultsInfo(getPool())}
           initialDuration={durationMinutes}
           today={farmToday(new Date())}

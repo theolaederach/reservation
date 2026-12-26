@@ -3,9 +3,10 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import {
-  addBlock, addClosure, addSpecialHours, countReservations, removeEntry,
+  addBlock, addClosure, countReservations, removeEntry, saveSpecialPeriod,
 } from "@/lib/admin/calendar";
-import { readAmount, readCount, readText, readTime } from "@/lib/admin/forms";
+import type { EntryKind } from "@/lib/admin/calendar";
+import { AdminError, readAmount, readCount, readText, readTime, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import {
   cancelReservation, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
@@ -54,6 +55,7 @@ const failure = (message: string): ActionResult => ({ isOk: false, message });
  * The result to display (ActionResult)
  */
 function explain(error: unknown): ActionResult {
+  if (error instanceof AdminError) return failure(error.message);
   const known: string | undefined = error instanceof BookingError ? ERRORS[error.code] : undefined;
   if (known) return failure(known);
   logger.error("Admin action failed", { error });
@@ -300,8 +302,8 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
       activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, priceCents, isPaid,
       allowClose: form.has("allowClose"),
       party: {
-        babies: readCount(form, "babies"), children: readCount(form, "children"), teens: readCount(form, "teens"),
-        adults: readCount(form, "adults"), seniors: readCount(form, "seniors"),
+        babies: readCount(form, "babies"), children: readCount(form, "children"), juniors: readCount(form, "juniors"),
+        teens: readCount(form, "teens"), adults: readCount(form, "adults"),
       },
     });
     refreshCalendarLater();
@@ -330,7 +332,7 @@ function warnAbout(count: number): string {
 }
 
 /**
- * Add a blocked slot, closed days or special hours.
+ * Add a blocked slot or closed days.
  *
  * Args :
  * kind (string): type of entry.
@@ -339,9 +341,7 @@ function warnAbout(count: number): string {
  * Return :
  * The result to display (Promise<ActionResult>)
  */
-export async function addCalendarEntry(
-  kind: "blocks" | "closures" | "special_hours", form: FormData,
-): Promise<ActionResult> {
+export async function addCalendarEntry(kind: EntryKind, form: FormData): Promise<ActionResult> {
   await requireAdmin();
   const date: string = readText(form, "date");
   const label: string = readText(form, "label").slice(0, 120);
@@ -358,15 +358,37 @@ export async function addCalendarEntry(
       const start: number = readTime(form, "start");
       const end: number = readTime(form, "end");
       if (!(start < end)) return failure("Indiquez une heure de fin après le début.");
-      if (kind === "blocks") {
-        await addBlock(getPool(), date, start, end, label);
-        warning = warnAbout(await countReservations(getPool(), date, date, start, end));
-      } else {
-        await addSpecialHours(getPool(), date, start, end);
-      }
+      await addBlock(getPool(), date, start, end, label);
+      warning = warnAbout(await countReservations(getPool(), date, date, start, end));
     }
     refresh();
     return { isOk: true, message: `Enregistré.${warning}` };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Create or change the special hours of a period.
+ *
+ * Args :
+ * id (number | null): period to change, null for a new one.
+ * form (FormData): dates, activities and hours of the week.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function savePeriod(id: number | null, form: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    // Each ticked activity sends a field named after its identifier
+    const chosenIds: number[] = [...form.keys()].flatMap((name) => name.match(/^activity-(\d{1,9})$/)?.[1] ?? []).map(Number);
+    await saveSpecialPeriod(getPool(), id === null ? null : Number(id), {
+      dateFrom: readText(form, "dateFrom"), dateTo: readText(form, "dateTo"), label: readText(form, "label").slice(0, 120),
+      activityIds: form.has("isLimited") ? chosenIds : null, week: readWeek(form),
+    });
+    refresh();
+    return { isOk: true, message: "Horaires enregistrés. Les réservations existantes restent valables." };
   } catch (error) {
     return explain(error);
   }
@@ -383,11 +405,11 @@ export async function addCalendarEntry(
  * The result to display (Promise<ActionResult>)
  */
 export async function deleteCalendarEntry(
-  kind: "blocks" | "closures" | "special_hours", id: number,
+  kind: EntryKind | "special_periods", id: number,
 ): Promise<ActionResult> {
   await requireAdmin();
   // Arguments come from the browser, so their types prove nothing
-  if (!["blocks", "closures", "special_hours"].includes(kind) || !Number.isInteger(id)) return SERVER_ERROR;
+  if (!["blocks", "closures", "special_periods"].includes(kind) || !Number.isInteger(id)) return SERVER_ERROR;
   try {
     await removeEntry(getPool(), kind, id);
     refresh();

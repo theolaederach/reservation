@@ -1,6 +1,8 @@
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { getStartTimes } from "./slots.ts";
 import type { Interval } from "./slots.ts";
+import { getSpecialHours, listSpecialPeriods } from "./special-periods.ts";
+import type { SpecialPeriod } from "./special-periods.ts";
 import { isoWeekday, isValidDate, toInstant } from "./time.ts";
 
 export type Queryable = Pool | PoolConnection;
@@ -112,10 +114,7 @@ export async function getAvailability(
     "SELECT date_from, date_to FROM closures WHERE date_from <= ? AND date_to >= ?",
     [range[1], range[0]],
   );
-  const [special] = await db.query<(RowDataPacket & DatedInterval)[]>(
-    "SELECT date, start_minute AS start, end_minute AS end FROM special_hours WHERE date BETWEEN ? AND ?",
-    range,
-  );
+  const special: SpecialPeriod[] = await listSpecialPeriods(db, ...range);
   // An activity with its own hours ignores the farm defaults
   const [regular] = await db.query<RowDataPacket[]>(
     `SELECT weekday, start_minute AS start, end_minute AS end FROM opening_hours
@@ -133,13 +132,11 @@ export async function getAvailability(
   const availability: Record<string, number[]> = {};
   for (const date of dates) {
     if (closures.some((closure) => closure.date_from <= date && closure.date_to >= date)) continue;
-    const specialWindows: Interval[] = periodsOn(special, date);
     const windows: Interval[] =
-      specialWindows.length > 0
-        ? specialWindows
-        : regular
-            .filter((row) => row.weekday === isoWeekday(date))
-            .map((row) => ({ start: row.start, end: row.end }));
+      getSpecialHours(special, activityId, date) ??
+      regular
+        .filter((row) => row.weekday === isoWeekday(date))
+        .map((row) => ({ start: row.start, end: row.end }));
     const starts: number[] = getStartTimes(windows, periodsOn(busy, date), {
       durationMinutes,
       shortestMinutes: shortest[0]?.minutes ?? durationMinutes,

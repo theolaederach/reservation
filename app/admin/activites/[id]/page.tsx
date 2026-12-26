@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import {
-  changeVisibility, removeActivity, removePhoto, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
+  changeVisibility, removeActivity, removePhoto, saveActivityAges, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
   uploadPhoto,
 } from "@/app/admin/content-actions";
 import { ActivityFields } from "@/components/admin/activity-fields";
@@ -20,6 +20,7 @@ import { MAX_PHOTO_BYTES } from "@/lib/admin/images";
 import { getWeek } from "@/lib/admin/settings";
 import { requireAdmin } from "@/lib/admin-session";
 import type { Interval } from "@/lib/booking/slots";
+import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { formatDuration } from "@/lib/format";
 
@@ -27,7 +28,7 @@ export const instant = false;
 export const metadata: Metadata = { title: "Modifier une activité", robots: { index: false } };
 
 /**
- * Editing of one activity: visibility, texts, photo, rates, programme and hours.
+ * Editing of one activity: visibility, texts, photo, rates, ages, programme and hours.
  *
  * Args :
  * params (Promise): identifier of the activity.
@@ -100,6 +101,23 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
         )}
         <AdminForm action={saveActivityRates.bind(null, id)} submitLabel="Enregistrer les tarifs" keepsValues>
           <RatesEditor rates={activity.rates} isPackage={activity.isPackage} maxDuration={MAX_DURATION_MINUTES} />
+        </AdminForm>
+      </Card>
+
+      <Card title="Âges acceptés">
+        <AdminForm action={saveActivityAges.bind(null, id)} submitLabel="Enregistrer les âges" keepsValues>
+          <p className="text-sm">Une tranche décochée n&apos;apparaît plus dans la réservation en ligne de cette activité.</p>
+          <div className="space-y-2">
+            {(await listAgeBands(getPool())).map((band) => (
+              <Checkbox key={band.code} name={`age-${band.code}`} isChecked={!activity.excludedAges.includes(band.code)}>
+                {band.label} ({band.ages})
+              </Checkbox>
+            ))}
+          </div>
+          <div className="max-w-xs">
+            <Field label="Déconseillé avant (âge, facultatif)" name="advisedAge" type="number" min={1} max={99} defaultValue={activity.advisedAge ?? ""} />
+          </div>
+          <p className="text-sm">L&apos;âge conseillé affiche un avertissement, mais ne bloque pas la réservation.</p>
         </AdminForm>
       </Card>
 

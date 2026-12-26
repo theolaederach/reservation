@@ -3,7 +3,7 @@
 import { useState, useTransition } from "react";
 import { bookSlot } from "@/app/reservation/actions";
 import { SlotCalendar } from "@/components/slot-calendar";
-import { getQuotes } from "@/lib/booking/pricing";
+import { countPeople, getQuotes } from "@/lib/booking/pricing";
 import type { Party, Quote, Rate } from "@/lib/booking/pricing";
 import type { ActivityOption, AgeBand } from "@/lib/content/activities";
 import { FARM } from "@/lib/farm";
@@ -14,12 +14,14 @@ type Props = {
   rates: Rate[];
   options: ActivityOption[];
   ageBands: AgeBand[];
+  excludedBands: AgeBand[];
+  advisedAge: number | null;
   adultsInfo: string;
   initialDuration: number | null;
   today: string;
 };
 
-const EMPTY_PARTY: Party = { babies: 0, children: 0, teens: 0, adults: 0, seniors: 0 };
+const EMPTY_PARTY: Party = { babies: 0, children: 0, juniors: 0, teens: 0, adults: 0 };
 
 /**
  * Booking form: group, duration, programme, then day and time.
@@ -30,7 +32,7 @@ const EMPTY_PARTY: Party = { babies: 0, children: 0, teens: 0, adults: 0, senior
  * Return :
  * The form (JSX.Element)
  */
-export function BookingForm({ slug, rates, options, ageBands, adultsInfo, initialDuration, today }: Props) {
+export function BookingForm({ slug, rates, options, ageBands, excludedBands, advisedAge, adultsInfo, initialDuration, today }: Props) {
   const [party, setParty] = useState<Party>(EMPTY_PARTY);
   const [wantedDuration, setWantedDuration] = useState<number | null>(initialDuration);
   const [optionIds, setOptionIds] = useState<number[]>([]);
@@ -39,7 +41,7 @@ export function BookingForm({ slug, rates, options, ageBands, adultsInfo, initia
   const [refreshKey, setRefreshKey] = useState<number>(0);
   const [isPending, startTransition] = useTransition();
 
-  const people: number = party.children + party.teens + party.adults + party.seniors;
+  const people: number = countPeople(party);
   const quotes: Quote[] = getQuotes(rates, party);
   // Keep the wanted duration when the group allows it, otherwise use the recommended one
   const quote: Quote | undefined =
@@ -47,6 +49,7 @@ export function BookingForm({ slug, rates, options, ageBands, adultsInfo, initia
   const isReplaced: boolean = quote !== undefined && wantedDuration !== null && quote.durationMinutes !== wantedDuration;
   const notice: string | null = quotes.find((item) => item.notice)?.notice ?? null;
   const packageRate: Rate | undefined = rates.find((rate) => rate.includedAdults > 0);
+  const acceptsBabies: boolean = ageBands.some((band) => band.code === "babies");
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
   const isReady: boolean = quote !== undefined && slot.date !== null && slot.start !== null && !needsOption;
 
@@ -100,16 +103,26 @@ export function BookingForm({ slug, rates, options, ageBands, adultsInfo, initia
             </li>
           ))}
         </ul>
+        {excludedBands.length > 0 && (
+          <p className="mt-3 text-sm font-bold">
+            Cette activité n&apos;est pas proposée à : {excludedBands
+              .map((band) => (band.code === "babies" ? band.label.toLowerCase() : `${band.label.toLowerCase()} (${band.ages})`))
+              .join(", ")}.
+          </p>
+        )}
+        {advisedAge !== null && (
+          <p className="mt-3 text-sm font-bold">Cette activité est déconseillée aux enfants de moins de {advisedAge} ans.</p>
+        )}
         <p className="mt-3 text-sm">
           {packageRate
             ? `Le prix comprend ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes supplémentaires paient un supplément.`
-            : "Les adultes comptent dans la taille du groupe. Seuls les enfants de moins de 1 an ne comptent pas."}
+            : `Les adultes comptent dans la taille du groupe.${acceptsBabies ? " Seuls les enfants de moins de 1 an ne comptent pas." : ""}`}
         </p>
         <details className="mt-1 text-sm">
           <summary className="cursor-pointer font-bold text-bark underline">Plus d&apos;infos</summary>
           <p className="mt-2 rounded-md bg-meadow-light p-3">
             {packageRate
-              ? `Le prix comprend jusqu'à ${formatCount(packageRate.includedChildren, "enfant")} et ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes en plus participent aussi à l'activité. Les enfants de moins de 1 an ne sont pas comptés.`
+              ? `Le prix comprend jusqu'à ${formatCount(packageRate.includedChildren, "enfant")} et ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes en plus participent aussi à l'activité.${acceptsBabies ? " Les enfants de moins de 1 an ne sont pas comptés." : ""}`
               : adultsInfo}
           </p>
         </details>

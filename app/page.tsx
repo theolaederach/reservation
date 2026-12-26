@@ -1,10 +1,14 @@
 import Image from "next/image";
 import Link from "next/link";
 import { connection } from "next/server";
-import { listActivities, listOpeningDays } from "@/lib/content/activities";
+import { listSpecialPeriods } from "@/lib/booking/special-periods";
+import type { SpecialPeriod } from "@/lib/booking/special-periods";
+import { farmToday } from "@/lib/booking/time";
+import { describeWeek, listActivities, listOpeningDays } from "@/lib/content/activities";
 import type { ActivitySummary, OpeningDay } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { FARM } from "@/lib/farm";
+import { formatDate } from "@/lib/format";
 
 // The content comes from the database on every visit, so admin changes show at once
 export const instant = false;
@@ -19,6 +23,11 @@ export default async function HomePage() {
   await connection();
   const activities: ActivitySummary[] = await listActivities(getPool());
   const openingDays: OpeningDay[] = await listOpeningDays(getPool());
+  // Announce hours of the whole farm that apply now or within a month
+  const now = new Date();
+  const nextMonth: string = farmToday(new Date(now.getTime() + 30 * 86_400_000));
+  const specialPeriods: SpecialPeriod[] = (await listSpecialPeriods(getPool(), farmToday(now), nextMonth))
+    .filter((period) => period.activityIds === null);
 
   return (
     <>
@@ -70,6 +79,19 @@ export default async function HomePage() {
                 </div>
               ))}
             </dl>
+            {specialPeriods.map((period) => (
+              <div key={period.id} className="mt-6 border-t border-white/40 pt-4">
+                <h3 className="text-lg font-bold">{period.label || "Horaires spéciaux"}</h3>
+                <p>
+                  {period.dateFrom === period.dateTo
+                    ? formatDate(period.dateFrom)
+                    : `Du ${formatDate(period.dateFrom)} au ${formatDate(period.dateTo)}`}
+                </p>
+                <ul>
+                  {describeWeek(period.week).map((day) => <li key={day.weekday}>{day.weekday} : {day.hours}</li>)}
+                </ul>
+              </div>
+            ))}
             <p className="mt-4">Les horaires peuvent changer durant les vacances. Le calendrier de réservation est toujours à jour.</p>
           </div>
           <div className="bg-white p-8 sm:p-10">
