@@ -1,0 +1,72 @@
+export const FARM_TIME_ZONE = "Europe/Zurich";
+
+/**
+ * Check that a text is a real calendar date.
+ *
+ * Args :
+ * date (string): text to check.
+ *
+ * Return :
+ * True for a valid "YYYY-MM-DD" date (boolean)
+ */
+export function isValidDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsed: Date = new Date(`${date}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().startsWith(date);
+}
+
+/**
+ * Get the ISO weekday of a date.
+ *
+ * Args :
+ * date (string): date as "YYYY-MM-DD".
+ *
+ * Return :
+ * 1 for Monday up to 7 for Sunday (number)
+ */
+export function isoWeekday(date: string): number {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() || 7;
+}
+
+/**
+ * Convert farm local time to an exact instant, daylight saving time included.
+ *
+ * Args :
+ * date (string): local date as "YYYY-MM-DD".
+ * minute (number): minutes since local midnight.
+ *
+ * Return :
+ * The matching instant (Date)
+ */
+export function toInstant(date: string, minute: number): Date {
+  // Read the local time as if it were UTC, then subtract the farm's offset
+  const asUtc: number = Date.parse(`${date}T00:00:00Z`) + minute * 60_000;
+  const firstGuess: number = asUtc - offsetAt(asUtc);
+  // The offset may differ around a clock change, so read it again at the guess
+  return new Date(asUtc - offsetAt(firstGuess));
+}
+
+/**
+ * Get the farm's offset from UTC at an instant.
+ *
+ * Args :
+ * timestamp (number): instant in milliseconds.
+ *
+ * Return :
+ * The offset in milliseconds (number)
+ */
+function offsetAt(timestamp: number): number {
+  const parts: Intl.DateTimeFormatPart[] = new Intl.DateTimeFormat("en-GB", {
+    timeZone: FARM_TIME_ZONE,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  }).formatToParts(timestamp);
+  const read = (type: string): number => Number(parts.find((part) => part.type === type)?.value);
+  const local: number = Date.UTC(read("year"), read("month") - 1, read("day"), read("hour"), read("minute"), read("second"));
+  return local - Math.floor(timestamp / 1000) * 1000;
+}
