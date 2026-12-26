@@ -244,3 +244,9 @@ Backups contain customer data. Store them outside the web folder, restrict acces
 - [Infomaniak: configure a Node.js site](https://www.infomaniak.com/fr/support/faq/2535/web-hosting-nodejs-modify-a-sites-configuration-in-manager)
 - [Infomaniak: task scheduler](https://www.infomaniak.com/en/support/faq/2161/schedule-tasks-on-your-web-hosting)
 - [Mollie: testing](https://docs.mollie.com/docs/testing)
+
+## License
+
+Copyright © 2026 Théo Laederach. All rights reserved.
+
+The code is public for reference only. The name, logo, texts and photos belong to Ferme Les Biolles.
