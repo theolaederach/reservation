@@ -1,8 +1,10 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { hashToken } from "../auth/tokens.ts";
 import { withTransaction } from "../db/pool.ts";
 import { getAvailableStarts, getSettings, lockDate } from "./calendar.ts";
 import type { Queryable, Settings } from "./calendar.ts";
+import type { ContactFields } from "./contact.ts";
 import { BookingError } from "./errors.ts";
 import { getQuotes } from "./pricing.ts";
 import type { Party, Quote, Rate } from "./pricing.ts";
@@ -32,20 +34,9 @@ export type ActiveHold = Hold & {
   endMinute: number;
   party: Party;
   options: string[];
+  contact: ContactFields | null;
+  isVerified: boolean;
 };
-
-/**
- * Hash the browser token that owns a hold, so the database never stores it.
- *
- * Args :
- * token (string): secret token of the browser.
- *
- * Return :
- * The SHA-256 hash in hexadecimal (string)
- */
-function hashToken(token: string): string {
-  return createHash("sha256").update(token).digest("hex");
-}
 
 /**
  * Read the rates of an activity.
@@ -194,7 +185,95 @@ export async function getActiveHold(
       babies: row.babies, children: row.children, teens: row.teens, adults: row.adults, seniors: row.seniors,
     },
     options: options.map((option) => option.label),
+    contact:
+      row.contact_email === null
+        ? null
+        : { name: row.contact_name, email: row.contact_email, phone: row.contact_phone, comment: row.comment ?? "" },
+    isVerified: row.user_id !== null,
   };
+}
+
+/**
+ * Save the details typed by the customer, who has just accepted the terms.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * holderToken (string): browser token that created the hold.
+ * contact (ContactFields): normalised and validated details.
+ * wantsNewsletter (boolean): true when the optional box was ticked.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveContact(
+  pool: Pool,
+  publicId: string,
+  holderToken: string,
+  contact: ContactFields,
+  wantsNewsletter: boolean,
+  now: Date = new Date(),
+): Promise<void> {
+  // Changing the details cancels a previous verification
+  const [result] = await pool.query<ResultSetHeader>(
+    `UPDATE reservations
+     SET contact_name = ?, contact_email = ?, contact_phone = ?, comment = ?, wants_newsletter = ?,
+         terms_accepted_at = ?, user_id = NULL
+     WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ?`,
+    [
+      contact.name, contact.email, contact.phone, contact.comment || null, wantsNewsletter, now,
+      publicId, hashToken(holderToken), now,
+    ],
+  );
+  if (result.affectedRows === 0) throw new BookingError("hold_expired");
+}
+
+/**
+ * Link a held reservation to the customer who proved they own its email.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * holderToken (string): browser token that created the hold.
+ * verifiedEmail (string): address that was just verified.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The customer's identifier (Promise<number>)
+ */
+export async function attachCustomer(
+  pool: Pool,
+  publicId: string,
+  holderToken: string,
+  verifiedEmail: string,
+  now: Date = new Date(),
+): Promise<number> {
+  return withTransaction(pool, async (connection) => {
+    // The address must still be the verified one, another tab may have changed it
+    const [rows] = await connection.query<RowDataPacket[]>(
+      `SELECT * FROM reservations
+       WHERE public_id = ? AND holder_hash = ? AND contact_email = ? AND status = 'hold' AND hold_expires_at > ?
+       FOR UPDATE`,
+      [publicId, hashToken(holderToken), verifiedEmail, now],
+    );
+    const reservation: RowDataPacket | undefined = rows[0];
+    if (!reservation) throw new BookingError("hold_expired");
+
+    // LAST_INSERT_ID makes insertId return the existing customer as well.
+    // An unticked box never cancels an earlier newsletter subscription.
+    const [user] = await connection.query<ResultSetHeader>(
+      `INSERT INTO users (email, name, phone, newsletter_opt_in_at, created_at) VALUES (?, ?, ?, ?, ?)
+       ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), name = VALUES(name), phone = VALUES(phone),
+         newsletter_opt_in_at = COALESCE(newsletter_opt_in_at, VALUES(newsletter_opt_in_at))`,
+      [
+        verifiedEmail, reservation.contact_name, reservation.contact_phone,
+        reservation.wants_newsletter ? now : null, now,
+      ],
+    );
+    await connection.query("UPDATE reservations SET user_id = ? WHERE id = ?", [user.insertId, reservation.id]);
+    return user.insertId;
+  });
 }
 
 /**
@@ -216,6 +295,8 @@ export async function releaseHold(pool: Pool, holderToken: string): Promise<void
 /**
  * Turn a valid hold into a lasting block, just before the payment is created.
  *
+ * The customer must have verified their email first.
+ *
  * Args :
  * pool (Pool): database pool.
  * publicId (string): public identifier of the reservation.
@@ -234,7 +315,7 @@ export async function lockForPayment(
   // One atomic update: an expired hold can never be revived
   const [result] = await pool.query<ResultSetHeader>(
     `UPDATE reservations SET status = 'awaiting_payment', hold_expires_at = NULL
-     WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ?`,
+     WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ? AND user_id IS NOT NULL`,
     [publicId, hashToken(holderToken), now],
   );
   if (result.affectedRows === 0) throw new BookingError("hold_expired");

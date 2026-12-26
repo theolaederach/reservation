@@ -1,5 +1,5 @@
-import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
+import { createToken } from "./auth/tokens";
 
 const COOKIE_NAME = "holder";
 
@@ -23,7 +23,7 @@ export async function readHolderToken(): Promise<string | null> {
  * The token (Promise<string>)
  */
 export async function ensureHolderToken(): Promise<string> {
-  const token: string = (await readHolderToken()) ?? randomBytes(32).toString("hex");
+  const token: string = (await readHolderToken()) ?? createToken();
   (await cookies()).set(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: "lax",

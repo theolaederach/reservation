@@ -2,7 +2,10 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { giveUpSlot } from "@/app/reservation/actions";
+import { signOut } from "@/app/reservation/verification-actions";
 import { Countdown } from "@/components/countdown";
+import { VerificationSteps } from "@/components/verification-steps";
+import type { Customer } from "@/lib/auth/sessions";
 import { getActiveHold } from "@/lib/booking/reservations";
 import type { ActiveHold } from "@/lib/booking/reservations";
 import { listAgeBands } from "@/lib/content/activities";
@@ -10,6 +13,7 @@ import type { AgeBand } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { formatDate, formatPrice, formatTime } from "@/lib/format";
 import { readHolderToken } from "@/lib/holder-cookie";
+import { getCurrentCustomer } from "@/lib/session-cookie";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Votre réservation", robots: { index: false } };
@@ -39,6 +43,7 @@ export default async function ReservationPage() {
     );
   }
 
+  const customer: Customer | null = await getCurrentCustomer();
   const bands: AgeBand[] = await listAgeBands(getPool());
   const group: string = bands
     .filter((band) => hold.party[band.code] > 0)
@@ -69,14 +74,26 @@ export default async function ReservationPage() {
             </div>
           ))}
         </dl>
-        <p className="mt-6 rounded-md border border-dashed border-bark p-4 text-sm">
-          Site en développement : la vérification du courriel et le paiement ne sont pas encore disponibles.
-        </p>
         <form action={giveUpSlot.bind(null, hold.slug)} className="mt-6">
           <button type="submit" className="rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
             Libérer ce créneau
           </button>
         </form>
+      </section>
+      <section className="mt-8 rounded-lg bg-white p-6 shadow-xl sm:p-8">
+        {customer && !hold.contact && (
+          <form action={signOut} className="mb-6 flex flex-wrap justify-between gap-2 border-b border-bark/20 pb-4 text-sm">
+            <span className="break-all">Connecté avec {customer.email}</span>
+            <button type="submit" className="text-bark underline">Se déconnecter</button>
+          </form>
+        )}
+        <VerificationSteps
+          // A new hold or account starts again with fresh values
+          key={`${hold.publicId}-${customer?.id ?? 0}`}
+          initial={hold.contact ?? { name: customer?.name ?? "", email: customer?.email ?? "", phone: customer?.phone ?? "", comment: "" }}
+          savedEmail={hold.contact?.email ?? null}
+          isVerified={hold.isVerified}
+        />
       </section>
     </div>
   );
