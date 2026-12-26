@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { normaliseContact, validateContact } from "../lib/booking/contact.ts";
 import type { ContactFields } from "../lib/booking/contact.ts";
+import { identifyVisitor } from "../lib/auth/visitor.ts";
 import { createCode, createToken, hashCode, isSameHash } from "../lib/auth/tokens.ts";
 
 const VALID: ContactFields = { name: "Marie Dupont", email: "marie@example.com", phone: "079 123 45 67", comment: "" };
@@ -25,4 +26,26 @@ test("codes and hashes have the expected form", () => {
   assert.match(createToken(), /^[0-9a-f]{64}$/);
   assert.ok(isSameHash(hashCode("a@b.ch", "123456"), hashCode("a@b.ch", "123456")));
   assert.ok(!isSameHash(hashCode("a@b.ch", "123456"), hashCode("c@d.ch", "123456")));
+});
+
+test("a visitor is identified by the address that the proxy adds last", () => {
+  const visitor: string | null = identifyVisitor("203.0.113.7");
+  assert.match(visitor ?? "", /^[0-9a-f]{64}$/);
+  assert.equal(identifyVisitor("198.51.100.1, 203.0.113.7"), visitor);
+  assert.equal(identifyVisitor("::ffff:203.0.113.7"), visitor);
+  assert.notEqual(identifyVisitor("203.0.113.8"), visitor);
+});
+
+test("one IPv6 network is one visitor", () => {
+  const visitor: string | null = identifyVisitor("2001:db8:0:1::1");
+  assert.ok(visitor);
+  assert.equal(identifyVisitor("2001:0db8:0000:0001:aaaa:bbbb:cccc:dddd"), visitor);
+  assert.notEqual(identifyVisitor("2001:db8:0:2::1"), visitor);
+  assert.notEqual(identifyVisitor("2001:db8::1"), visitor);
+});
+
+test("unknown and internal addresses identify nobody", () => {
+  for (const address of [null, "", "unknown", "127.0.0.1", "::1", "::ffff:127.0.0.1", "10.2.32.255", "192.168.1.20", "fe80::1"]) {
+    assert.equal(identifyVisitor(address), null, String(address));
+  }
 });

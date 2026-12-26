@@ -6,6 +6,7 @@ import { BookingError } from "@/lib/booking/errors";
 import { getReservation, moveByCustomer } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { getPool } from "@/lib/db/pool";
+import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
 import { buildChangeMail, buildFarmMoveMail } from "@/lib/mail/reservation";
@@ -59,6 +60,7 @@ export async function moveOwnReservation(publicId: string, date: string, startMi
     const before: Reservation | null = await getOwnedReservation(publicId);
     if (!customer || !before) return "Votre session est terminée. Rechargez la page pour vous reconnecter.";
     await moveByCustomer(getPool(), publicId, customer.id, date, startMinute);
+    refreshCalendarLater();
     await sendMoveMails(before);
   } catch (error) {
     if (error instanceof BookingError) {

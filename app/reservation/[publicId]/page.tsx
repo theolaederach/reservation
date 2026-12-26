@@ -14,6 +14,7 @@ import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { FARM } from "@/lib/farm";
 import { formatDate } from "@/lib/format";
+import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
 import { getOwnedReservation } from "@/lib/owned-reservation";
@@ -63,6 +64,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
       logger.error("Payment status could not be read", { error, publicId });
     }
     reservation = await getOwnedReservation(publicId);
+    if (reservation?.status === "confirmed") refreshCalendarLater();
   }
 
   if (!reservation) {

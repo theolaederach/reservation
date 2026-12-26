@@ -14,9 +14,8 @@
 - [ ] Upload the starting photos in the admin panel: until then, deleting or renaming one on the main site removes it from this site too
 - [ ] Enter the closures (Christmas) and holiday hours: without them, those days can be booked
 - [ ] Replace the placeholder on `/conditions` with the validated texts
-- [ ] Limit how many emails one visitor can trigger (each address is already limited to 5 codes per hour)
-- [ ] Limit how many slots one visitor can hold in a short time
-- [ ] Provide a private iCalendar feed for the farm
+- [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
+- [ ] Create the "Réservations" calendar at Infomaniak and run `npm run calendar:check` on the server
 - [ ] Delete expired sessions, codes and holds from the recurring task
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`

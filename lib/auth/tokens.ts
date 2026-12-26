@@ -46,9 +46,37 @@ export function createCode(): string {
  * The HMAC in hexadecimal (string)
  */
 export function hashCode(email: string, code: string): string {
+  return signText(`${email}:${code}`);
+}
+
+/**
+ * Hash a network address with the server's secret.
+ *
+ * A plain hash could be reversed by trying every address.
+ *
+ * Args :
+ * address (string): network address of a visitor.
+ *
+ * Return :
+ * The HMAC in hexadecimal (string)
+ */
+export function hashVisitor(address: string): string {
+  return signText(`visitor:${address}`);
+}
+
+/**
+ * Hash a text with the server's secret.
+ *
+ * Args :
+ * text (string): text to hash.
+ *
+ * Return :
+ * The HMAC in hexadecimal (string)
+ */
+function signText(text: string): string {
   const secret: string = process.env.SESSION_SECRET ?? "";
   if (secret.length < 32) throw new Error("SESSION_SECRET must have at least 32 characters");
-  return createHmac("sha256", secret).update(`${email}:${code}`).digest("hex");
+  return createHmac("sha256", secret).update(text).digest("hex");
 }
 
 /**

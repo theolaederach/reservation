@@ -24,6 +24,7 @@ import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday, isValidDate } from "@/lib/booking/time";
 import { getPool } from "@/lib/db/pool";
+import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
 import { formatPrice } from "@/lib/format";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
@@ -152,6 +153,7 @@ export async function moveReservation(publicId: string, form: FormData): Promise
   if (Number.isNaN(startMinute)) return failure("Indiquez une heure.");
   try {
     await moveByAdmin(getPool(), publicId, readText(form, "date"), startMinute, form.has("allowClose"));
+    refreshCalendarLater();
     const mail: string = await notifyChange(publicId, { kind: "moved", isByCustomer: false });
     refresh();
     return { isOk: true, message: `Réservation déplacée. ${mail}` };
@@ -173,6 +175,7 @@ export async function postponeReservation(publicId: string): Promise<ActionResul
   await requireAdmin();
   try {
     const until: string = await postponeByFarm(getPool(), publicId);
+    refreshCalendarLater();
     const mail: string = await notifyChange(publicId, { kind: "postponed", until });
     refresh();
     return { isOk: true, message: `Le créneau est libéré et la réservation est à replacer. ${mail}` };
@@ -194,6 +197,7 @@ export async function cancelByAdmin(publicId: string): Promise<ActionResult> {
   await requireAdmin();
   try {
     if (!(await cancelReservation(getPool(), publicId))) throw new BookingError("move_not_allowed");
+    refreshCalendarLater();
     const mail: string = await notifyChange(publicId, { kind: "cancelled" });
     refresh();
     return { isOk: true, message: `Réservation annulée. ${mail}` };
@@ -226,6 +230,7 @@ export async function refundReservation(publicId: string, form: FormData): Promi
       return failure("Mollie n'a pas répondu clairement. Vérifiez dans Mollie si le remboursement existe avant de réessayer.");
     }
     const isCancelled: boolean = form.has("cancel") && (await cancelReservation(getPool(), publicId));
+    refreshCalendarLater();
     const mail: string = await notifyChange(publicId, {
       kind: "refunded", amountCents, isOnline: payment.providerId !== null, isCancelled,
     });
@@ -252,6 +257,7 @@ export async function confirmOnSitePayment(paymentId: number): Promise<ActionRes
   await requireAdmin();
   try {
     const isChanged: boolean = await markPaidOnSite(getPool(), Number(paymentId));
+    refreshCalendarLater();
     refresh();
     return isChanged ? { isOk: true, message: "Paiement enregistré." } : failure("Ce paiement a déjà changé.");
   } catch (error) {
@@ -298,6 +304,7 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
         adults: readCount(form, "adults"), seniors: readCount(form, "seniors"),
       },
     });
+    refreshCalendarLater();
     const reservation: Reservation | null = await getReservation(getPool(), publicId);
     if (reservation && contact.email) {
       const { moveNoticeHours } = await getSettings(getPool());

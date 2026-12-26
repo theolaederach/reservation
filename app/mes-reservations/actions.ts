@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { requestLoginCode, verifyLoginCode } from "@/lib/auth/login-codes";
 import { isPublicId } from "@/lib/booking/reservations";
+import { getVisitorHash } from "@/lib/current-visitor";
 import { getPool } from "@/lib/db/pool";
 import { logger } from "@/lib/logger";
 import { buildLoginCodeMail } from "@/lib/mail/login-code";
@@ -47,7 +48,7 @@ export async function askLoginCode(typedEmail: string): Promise<LoginState> {
   after(async () => {
     try {
       if ((await findUserId(email)) === null) return;
-      await requestLoginCode(getPool(), email, (code) => sendMail(buildLoginCodeMail(email, code)));
+      await requestLoginCode(getPool(), email, await getVisitorHash(), (code) => sendMail(buildLoginCodeMail(email, code)));
     } catch (error) {
       logger.error("Login code could not be sent", { error });
     }

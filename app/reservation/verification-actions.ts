@@ -10,7 +10,9 @@ import type { ContactErrors, ContactFields } from "@/lib/booking/contact";
 import { BookingError } from "@/lib/booking/errors";
 import { attachCustomer, getActiveHold, saveContact } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
+import { getVisitorHash } from "@/lib/current-visitor";
 import { getPool } from "@/lib/db/pool";
+import { FARM } from "@/lib/farm";
 import { readHolderToken } from "@/lib/holder-cookie";
 import { logger } from "@/lib/logger";
 import { buildLoginCodeMail } from "@/lib/mail/login-code";
@@ -33,6 +35,7 @@ const CODE_MESSAGES: Record<CodeRequestResult, string> = {
   sent: "Un nouveau code a été envoyé.",
   too_soon: "Attendez une minute avant de demander un nouveau code.",
   too_many: "Trop de codes ont été demandés pour cette adresse. Réessayez dans une heure.",
+  visitor_limit: `Trop de codes ont été demandés depuis votre connexion. Réessayez dans une heure ou appelez la ferme au ${FARM.phone}.`,
 };
 
 /**
@@ -72,7 +75,7 @@ async function findHold(): Promise<{ token: string; hold: Reservation } | null> 
  * "sent", or the reason why no code was sent (Promise<CodeRequestResult>)
  */
 async function sendCode(email: string): Promise<CodeRequestResult> {
-  return requestLoginCode(getPool(), email, (code) => sendMail(buildLoginCodeMail(email, code)));
+  return requestLoginCode(getPool(), email, await getVisitorHash(), (code) => sendMail(buildLoginCodeMail(email, code)));
 }
 
 /**
@@ -110,7 +113,7 @@ export async function submitContact(_previous: ContactState, form: FormData): Pr
       await attachCustomer(getPool(), hold.publicId, token, contact.email);
     } else {
       const result: CodeRequestResult = await sendCode(contact.email);
-      if (result === "too_many") return { errors: {}, message: CODE_MESSAGES.too_many, values };
+      if (result === "too_many" || result === "visitor_limit") return { errors: {}, message: CODE_MESSAGES[result], values };
       // "too_soon" means a code was sent less than a minute ago and still works
       await saveContact(getPool(), hold.publicId, token, contact, newsletter);
     }
