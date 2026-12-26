@@ -17,6 +17,7 @@ import {
 import type { ManualBooking, Payment } from "../lib/admin/reservations.ts";
 import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.ts";
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
+import { forgetVisitors } from "../lib/auth/visitor.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
 import { getAvailability, getAvailableStarts, getSettings } from "../lib/booking/calendar.ts";
 import { sendReminders } from "../lib/booking/reminders.ts";
@@ -46,11 +47,14 @@ const FRIDAY = "2027-01-15";
 const SATURDAY = "2027-01-16";
 const PARTY: Party = { babies: 0, children: 2, teens: 0, adults: 2, seniors: 0 };
 const TOKEN = "a".repeat(64);
+const VISITOR = "d".repeat(64);
+// Wednesdays, Fridays and Saturdays, the opening days
+const OPEN_DATES: string[] = ["2027-01-20", "2027-01-22", "2027-01-23", "2027-01-27", "2027-01-29", "2027-01-30"];
 let pool: Pool;
 
 const minutesLater = (minutes: number): Date => new Date(NOW.getTime() + minutes * 60_000);
 const request = (changes: Partial<HoldRequest> = {}): HoldRequest => ({
-  slug: "visite", date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, optionIds: [], holderToken: TOKEN, ...changes,
+  slug: "visite", date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, optionIds: [], holderToken: TOKEN, visitorHash: null, ...changes,
 });
 
 /**
@@ -92,7 +96,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 8);
+  assert.equal((await migrate(url, directory)).length, 9);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
@@ -262,7 +266,7 @@ const CONTACT = { name: "Marie", email: EMAIL, phone: "0791234567", comment: "" 
  */
 async function requestCode(now: Date): Promise<{ result: string; code: string }> {
   let code: string = "";
-  const result: string = await requestLoginCode(pool, EMAIL, async (value) => { code = value; }, now);
+  const result: string = await requestLoginCode(pool, EMAIL, null, async (value) => { code = value; }, now);
   return { result, code };
 }
 
@@ -291,8 +295,49 @@ test("codes are limited to one per minute and five per hour", async () => {
   assert.equal((await requestCode(minutesLater(61))).result, "sent");
 });
 
+test("one visitor gets 10 codes per hour, whatever the addresses", async () => {
+  const ask = (index: number, visitor: string, now: Date): Promise<string> =>
+    requestLoginCode(pool, `person${index}@example.com`, visitor, async () => {}, now);
+  const results: string[] = await Promise.all(Array.from({ length: 12 }, (_, index) => ask(index, VISITOR, NOW)));
+  assert.equal(results.filter((result) => result === "sent").length, 10);
+  assert.equal(results.filter((result) => result === "visitor_limit").length, 2);
+  assert.equal(await ask(20, "e".repeat(64), NOW), "sent");
+  assert.equal(await ask(21, VISITOR, minutesLater(61)), "sent");
+});
+
+test("one visitor holds 3 slots at once, even with several browsers in parallel", async () => {
+  const hold = (index: number, now: Date, visitorHash: string = VISITOR) =>
+    createHold(pool, request({ date: OPEN_DATES[index], holderToken: String(index).padStart(64, "0"), visitorHash }), now);
+  const attempts = await Promise.allSettled([0, 1, 2].map((index) => hold(index, NOW)));
+  assert.deepEqual(attempts.map((attempt) => attempt.status), ["fulfilled", "fulfilled", "fulfilled"]);
+  await assert.rejects(hold(3, NOW), { code: "too_many_holds" });
+  // Changing the slot of a browser replaces its hold
+  await hold(1, minutesLater(1));
+  await hold(4, NOW, "e".repeat(64));
+  await hold(5, minutesLater(16));
+});
+
+test("parallel holds on different dates cannot exceed the limit", async () => {
+  const attempts = await Promise.allSettled(OPEN_DATES.map((date, index) =>
+    createHold(pool, request({ date, holderToken: String(index).padStart(64, "0"), visitorHash: VISITOR }), NOW)));
+  assert.equal(attempts.filter((attempt) => attempt.status === "fulfilled").length, 3);
+  for (const attempt of attempts) if (attempt.status === "rejected") assert.equal(attempt.reason.code, "too_many_holds");
+});
+
+test("one visitor holds 10 slots per hour, and their hash is erased after a day", async () => {
+  const hold = (now: Date) => createHold(pool, request({ visitorHash: VISITOR }), now);
+  for (let index = 0; index < 10; index += 1) await hold(NOW);
+  await assert.rejects(hold(NOW), { code: "too_many_holds" });
+  // The refused choice leaves the previous hold in place
+  assert.ok(await getActiveHold(pool, TOKEN, NOW));
+  await hold(minutesLater(61));
+  await forgetVisitors(pool, minutesLater(24 * 60 + 30));
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT COUNT(visitor_hash) AS kept, COUNT(*) AS total FROM reservations");
+  assert.deepEqual([rows[0].kept, rows[0].total], [1, 11]);
+});
+
 test("a failed delivery does not count as a sent code", async () => {
-  await assert.rejects(requestLoginCode(pool, EMAIL, async () => { throw new Error("SMTP down"); }, NOW), /SMTP down/);
+  await assert.rejects(requestLoginCode(pool, EMAIL, null, async () => { throw new Error("SMTP down"); }, NOW), /SMTP down/);
   assert.equal((await requestCode(NOW)).result, "sent");
 });
 

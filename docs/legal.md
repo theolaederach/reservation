@@ -91,6 +91,7 @@ Les données ne sont pas vendues.
 | Réservations et pièces comptables | 10 ans |
 | Réservations non payées | 30 jours **[À VALIDER]** |
 | Codes de connexion | 10 minutes |
+| Empreinte de l'adresse IP, contre les abus | 24 heures |
 | Commentaires | 12 mois après l'activité **[À VALIDER]** |
 | Newsletter | Jusqu'à la désinscription |
 

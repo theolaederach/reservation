@@ -98,6 +98,15 @@ Connect the phone to the same network and open the `Network` address shown by `n
 
 At `/mes-reservations`, customers sign in with their email and a code. They can move a booking once, up to 4 hours before, or choose a new date after a cancellation by the farm. The answer is the same for an unknown address, so nobody can check who booked.
 
+### Limits against abuse
+
+| Limit | Per visitor | Per email address |
+| --- | --- | --- |
+| Login codes | 10 per hour | 1 per minute, 5 per hour |
+| Held slots | 3 at once, 10 per hour | |
+
+A visitor is recognised by the last address of the `X-Forwarded-For` header, written by the hosting proxy. Only a keyed hash is stored, and the recurring task erases it after 24 hours. Without a public address, as in local development, the limits per visitor do not apply.
+
 ### Admin panel
 
 Set the password with `npm run admin:set-password`, then open `/admin`. After 10 wrong passwords, login is blocked for 15 minutes for everyone, but open sessions keep working. Running the command again removes the block.
@@ -180,9 +189,10 @@ It checks payments whose webhook was lost and sends missing confirmations. It al
 
 1. In test mode, try a successful, a failed and an abandoned payment, then a move and an admin refund.
 2. Check that the confirmation and reminder emails arrive.
-3. Complete the launch checklist in [`docs/TODO.md`](docs/TODO.md).
-4. Replace the Mollie key with the `live_` key and restart the application.
-5. Make one real booking, then refund it.
+3. Hold a slot from two different networks, such as Wi-Fi and mobile data. `SELECT COUNT(DISTINCT visitor_hash) FROM reservations` must return 2. With 1, all visitors share the same limits: do not go live. With 0, the limits do not apply.
+4. Complete the launch checklist in [`docs/TODO.md`](docs/TODO.md).
+5. Replace the Mollie key with the `live_` key and restart the application.
+6. Make one real booking, then refund it.
 
 ## Updating
 

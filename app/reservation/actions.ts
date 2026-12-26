@@ -4,7 +4,9 @@ import { redirect } from "next/navigation";
 import { BookingError } from "@/lib/booking/errors";
 import type { Party } from "@/lib/booking/pricing";
 import { createHold, releaseHold } from "@/lib/booking/reservations";
+import { getVisitorHash } from "@/lib/current-visitor";
 import { getPool } from "@/lib/db/pool";
+import { FARM } from "@/lib/farm";
 import { ensureHolderToken, readHolderToken } from "@/lib/holder-cookie";
 import { logger } from "@/lib/logger";
 
@@ -54,9 +56,14 @@ function isSlotChoice(value: unknown): value is SlotChoice {
 export async function bookSlot(choice: SlotChoice): Promise<string> {
   if (!isSlotChoice(choice)) return "Votre demande est incomplète. Rechargez la page et recommencez.";
   try {
-    await createHold(getPool(), { ...choice, holderToken: await ensureHolderToken() });
+    await createHold(getPool(), {
+      ...choice, holderToken: await ensureHolderToken(), visitorHash: await getVisitorHash(),
+    });
   } catch (error) {
     if (error instanceof BookingError) {
+      if (error.code === "too_many_holds") {
+        return `Trop de créneaux ont été bloqués depuis votre connexion. Réessayez plus tard ou appelez la ferme au ${FARM.phone}.`;
+      }
       return error.code === "slot_unavailable"
         ? "Ce créneau vient d'être pris. Choisissez une autre heure."
         : "Cette réservation n'est pas possible. Vérifiez votre groupe et la durée.";

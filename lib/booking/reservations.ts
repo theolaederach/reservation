@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { hashToken } from "../auth/tokens.ts";
+import { logger } from "../logger.ts";
 import { withTransaction } from "../db/pool.ts";
 import { getAvailableStarts, getSettings, lockDate } from "./calendar.ts";
 import type { Queryable, Settings } from "./calendar.ts";
@@ -10,6 +11,9 @@ import { getQuotes } from "./pricing.ts";
 import type { Party, Quote, Rate } from "./pricing.ts";
 import { farmToday, isValidDate, toInstant } from "./time.ts";
 
+const MAX_ACTIVE_HOLDS_PER_VISITOR = 3;
+const MAX_HOLDS_PER_VISITOR_HOUR = 10;
+
 export type HoldRequest = {
   slug: string;
   date: string;
@@ -18,6 +22,8 @@ export type HoldRequest = {
   party: Party;
   optionIds: number[];
   holderToken: string;
+  // Null when the address of the visitor is unknown
+  visitorHash: string | null;
 };
 
 export type Hold = {
@@ -84,6 +90,30 @@ export async function getRates(db: Queryable, activityId: number): Promise<Rate[
 }
 
 /**
+ * Refuse a hold when the visitor blocks too many slots, even with several browsers.
+ *
+ * Args :
+ * connection (PoolConnection): transaction that locked the settings.
+ * visitorHash (string): visitor to check.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing, an error explains a refusal (Promise<void>)
+ */
+async function checkVisitorHolds(connection: PoolConnection, visitorHash: string, now: Date): Promise<void> {
+  const [rows] = await connection.query<RowDataPacket[]>(
+    `SELECT COALESCE(SUM(created_at > ?), 0) AS recent,
+       COALESCE(SUM(status = 'awaiting_payment' OR (status = 'hold' AND hold_expires_at > ?)), 0) AS active
+     FROM reservations WHERE visitor_hash = ?`,
+    [new Date(now.getTime() - 3_600_000), now, visitorHash],
+  );
+  if (Number(rows[0].recent) >= MAX_HOLDS_PER_VISITOR_HOUR || Number(rows[0].active) >= MAX_ACTIVE_HOLDS_PER_VISITOR) {
+    logger.warn("Visitor limit reached", { action: "hold" });
+    throw new BookingError("too_many_holds");
+  }
+}
+
+/**
  * Hold a slot while the customer verifies their email and starts the payment.
  *
  * A browser owns one hold at most: a new one replaces the previous one.
@@ -122,11 +152,14 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     const hasProgramme: boolean = offeredIds.length === 0 || optionIds.length > 0;
     if (!hasProgramme || !optionIds.every((id) => offeredIds.includes(id))) throw new BookingError("invalid_request");
 
+    // Holds are created one at a time, so parallel requests for several dates cannot bypass the limits
+    if (request.visitorHash) await connection.query("SELECT id FROM settings WHERE id = 1 FOR UPDATE");
     await lockDate(connection, request.date);
     const holderHash: string = hashToken(request.holderToken);
     await connection.query("UPDATE reservations SET status = 'released' WHERE holder_hash = ? AND status = 'hold'", [
       holderHash,
     ]);
+    if (request.visitorHash) await checkVisitorHolds(connection, request.visitorHash, now);
     const starts: number[] = await getAvailableStarts(
       connection,
       activityId,
@@ -142,12 +175,12 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     const { babies, children, teens, adults, seniors } = request.party;
     const [inserted] = await connection.query<ResultSetHeader>(
       `INSERT INTO reservations
-         (public_id, activity_id, status, date, start_minute, end_minute, holder_hash, hold_expires_at,
-          babies, children, teens, adults, seniors, price_cents)
-       VALUES (?, ?, 'hold', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         (public_id, activity_id, status, date, start_minute, end_minute, holder_hash, visitor_hash, hold_expires_at,
+          babies, children, teens, adults, seniors, price_cents, created_at)
+       VALUES (?, ?, 'hold', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         publicId, activityId, request.date, request.startMinute, request.startMinute + request.durationMinutes,
-        holderHash, expiresAt, babies, children, teens, adults, seniors, quote.priceCents,
+        holderHash, request.visitorHash, expiresAt, babies, children, teens, adults, seniors, quote.priceCents, now,
       ],
     );
     if (optionIds.length > 0) {

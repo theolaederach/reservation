@@ -1,5 +1,6 @@
 import type { NextRequest } from "next/server";
 import { hashToken, isSameHash } from "@/lib/auth/tokens";
+import { forgetVisitors } from "@/lib/auth/visitor";
 import { sendReminders } from "@/lib/booking/reminders";
 import { getPool } from "@/lib/db/pool";
 import { logger } from "@/lib/logger";
@@ -25,6 +26,7 @@ export async function GET(request: NextRequest): Promise<Response> {
   try {
     const payments = await processPendingPayments(getPool(), mollie, sendMail);
     const reminders = await sendReminders(getPool(), sendMail);
+    await forgetVisitors(getPool());
     // An error status makes the scheduler report the problem
     return Response.json({ payments, reminders }, { status: payments.failed + reminders.failed > 0 ? 500 : 200 });
   } catch (error) {
