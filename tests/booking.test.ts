@@ -4,7 +4,8 @@ import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party, Rate } from "../lib/booking/pricing.ts";
 import { getStartTimes } from "../lib/booking/slots.ts";
 import type { SlotRules } from "../lib/booking/slots.ts";
-import { isoWeekday, isValidDate, toInstant } from "../lib/booking/time.ts";
+import { formatDate, formatDuration, formatPrice, formatTime, parseDuration } from "../lib/format.ts";
+import { addMonths, datesOfMonth, farmToday, isoWeekday, isValidDate, toInstant } from "../lib/booking/time.ts";
 
 const NOBODY: Party = { babies: 0, children: 0, teens: 0, adults: 0, seniors: 0 };
 const RATE: Rate = {
@@ -58,4 +59,22 @@ test("dates are validated", () => {
   assert.equal(isValidDate("2028-02-29"), true);
   assert.equal(isValidDate("tomorrow"), false);
   assert.equal(isoWeekday("2027-01-17"), 7);
+});
+
+test("months and the farm's date are computed", () => {
+  assert.equal(datesOfMonth("2028-02").length, 29);
+  assert.equal(addMonths("2026-12", 1), "2027-01");
+  assert.equal(addMonths("2027-01", -1), "2026-12");
+  // 23:30 UTC is already the next day in Switzerland
+  assert.equal(farmToday(new Date("2026-12-31T23:30:00Z")), "2027-01-01");
+});
+
+test("durations have a single address", () => {
+  assert.equal(parseDuration("1h30"), 90);
+  assert.equal(parseDuration("2h"), 120);
+  for (const text of ["2h00", "90min", "1h5", "0h", "abc", "1h30/"]) assert.equal(parseDuration(text), null);
+  assert.equal(formatDuration(75), "1h15");
+  assert.equal(formatTime(605), "10h05");
+  assert.equal(formatDate("2027-01-15"), "vendredi 15 janvier 2027");
+  assert.equal(formatPrice(8250), "82.50 CHF");
 });

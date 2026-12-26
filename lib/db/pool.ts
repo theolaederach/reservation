@@ -1,7 +1,8 @@
 import mysql from "mysql2/promise";
 import type { Pool, PoolConnection } from "mysql2/promise";
 
-let sharedPool: Pool | undefined;
+// Kept on the global object, so hot reloading in development reuses the same pool
+const shared = globalThis as typeof globalThis & { reservationPool?: Pool };
 
 /**
  * Create a MariaDB connection pool.
@@ -24,12 +25,12 @@ export function createPool(url: string): Pool {
  * The connection pool (Pool)
  */
 export function getPool(): Pool {
-  if (!sharedPool) {
+  if (!shared.reservationPool) {
     const url: string | undefined = process.env.DATABASE_URL;
     if (!url) throw new Error("DATABASE_URL is not set");
-    sharedPool = createPool(url);
+    shared.reservationPool = createPool(url);
   }
-  return sharedPool;
+  return shared.reservationPool;
 }
 
 /**

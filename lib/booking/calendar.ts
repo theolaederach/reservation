@@ -34,69 +34,101 @@ export async function getSettings(db: Queryable): Promise<Settings> {
   };
 }
 
+type DatedInterval = Interval & { date: string };
+
 /**
- * Get the opening hours of an activity on a date.
+ * Keep the periods of one date.
  *
  * Args :
- * db (Queryable): pool or transaction connection.
- * activityId (number): activity to check.
+ * rows (DatedInterval[]): periods of several dates.
  * date (string): local date as "YYYY-MM-DD".
  *
  * Return :
- * The open periods, empty when the farm is closed (Promise<Interval[]>)
+ * The periods of that date (Interval[])
  */
-async function getWindows(db: Queryable, activityId: number, date: string): Promise<Interval[]> {
-  const [closed] = await db.query<RowDataPacket[]>(
-    "SELECT id FROM closures WHERE ? BETWEEN date_from AND date_to LIMIT 1",
-    [date],
-  );
-  if (closed.length > 0) return [];
-
-  const [special] = await db.query<RowDataPacket[]>(
-    "SELECT start_minute AS start, end_minute AS end FROM special_hours WHERE date = ?",
-    [date],
-  );
-  if (special.length > 0) return special.map((row) => ({ start: row.start, end: row.end }));
-
-  const [regular] = await db.query<RowDataPacket[]>(
-    `SELECT start_minute AS start, end_minute AS end FROM opening_hours
-     WHERE weekday = ? AND activity_id <=> (SELECT MAX(activity_id) FROM opening_hours WHERE activity_id = ?)`,
-    [isoWeekday(date), activityId],
-  );
-  return regular.map((row) => ({ start: row.start, end: row.end }));
+function periodsOn(rows: DatedInterval[], date: string): Interval[] {
+  return rows.filter((row) => row.date === date).map((row) => ({ start: row.start, end: row.end }));
 }
 
 /**
- * Get every period already taken on a date, for all activities.
+ * List the start times a customer can book on each date of a range.
  *
  * Args :
  * db (Queryable): pool or transaction connection.
- * date (string): local date as "YYYY-MM-DD".
- * now (Date): current instant, used to ignore expired holds.
+ * activityId (number): activity to book.
+ * dates (string[]): consecutive local dates as "YYYY-MM-DD".
+ * durationMinutes (number): length of the activity.
+ * now (Date): current instant.
  * ignoredReservationId (number): reservation being replaced, 0 for none.
  *
  * Return :
- * The busy periods (Promise<Interval[]>)
+ * The start times in minutes since midnight, for dates that have some (Promise<Record<string, number[]>>)
  */
-async function getBusyPeriods(
+export async function getAvailability(
   db: Queryable,
-  date: string,
+  activityId: number,
+  dates: string[],
+  durationMinutes: number,
   now: Date,
-  ignoredReservationId: number,
-): Promise<Interval[]> {
-  const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT start_minute AS start, end_minute AS end FROM reservations
-     WHERE date = ? AND id <> ?
+  ignoredReservationId: number = 0,
+): Promise<Record<string, number[]>> {
+  if (dates.length === 0 || !dates.every(isValidDate)) return {};
+  const range: [string, string] = [dates[0], dates[dates.length - 1]];
+  const settings: Settings = await getSettings(db);
+
+  const [closures] = await db.query<RowDataPacket[]>(
+    "SELECT date_from, date_to FROM closures WHERE date_from <= ? AND date_to >= ?",
+    [range[1], range[0]],
+  );
+  const [special] = await db.query<(RowDataPacket & DatedInterval)[]>(
+    "SELECT date, start_minute AS start, end_minute AS end FROM special_hours WHERE date BETWEEN ? AND ?",
+    range,
+  );
+  // An activity with its own hours ignores the farm defaults
+  const [regular] = await db.query<RowDataPacket[]>(
+    `SELECT weekday, start_minute AS start, end_minute AS end FROM opening_hours
+     WHERE activity_id <=> (SELECT MAX(activity_id) FROM opening_hours WHERE activity_id = ?)`,
+    [activityId],
+  );
+  // Reservations of every activity count, except expired holds
+  const [busy] = await db.query<(RowDataPacket & DatedInterval)[]>(
+    `SELECT date, start_minute AS start, end_minute AS end FROM reservations
+     WHERE date BETWEEN ? AND ? AND id <> ?
        AND (status IN ('awaiting_payment', 'confirmed') OR (status = 'hold' AND hold_expires_at > ?))
      UNION ALL
-     SELECT start_minute, end_minute FROM blocks WHERE date = ?`,
-    [date, ignoredReservationId, now, date],
+     SELECT date, start_minute, end_minute FROM blocks WHERE date BETWEEN ? AND ?`,
+    [...range, ignoredReservationId, now, ...range],
   );
-  return rows.map((row) => ({ start: row.start, end: row.end }));
+  // The shortest activity of the whole farm decides which gaps are still useful
+  const [shortest] = await db.query<RowDataPacket[]>(
+    `SELECT MIN(r.duration_minutes) AS minutes FROM rates r
+     JOIN activities a ON a.id = r.activity_id WHERE a.is_active`,
+  );
+
+  const earliest: number = now.getTime() + settings.minNoticeHours * 3_600_000;
+  const availability: Record<string, number[]> = {};
+  for (const date of dates) {
+    if (closures.some((closure) => closure.date_from <= date && closure.date_to >= date)) continue;
+    const specialWindows: Interval[] = periodsOn(special, date);
+    const windows: Interval[] =
+      specialWindows.length > 0
+        ? specialWindows
+        : regular
+            .filter((row) => row.weekday === isoWeekday(date))
+            .map((row) => ({ start: row.start, end: row.end }));
+    const starts: number[] = getStartTimes(windows, periodsOn(busy, date), {
+      durationMinutes,
+      shortestMinutes: shortest[0]?.minutes ?? durationMinutes,
+      bufferMinutes: settings.bufferMinutes,
+      stepMinutes: settings.stepMinutes,
+    }).filter((start) => toInstant(date, start).getTime() >= earliest);
+    if (starts.length > 0) availability[date] = starts;
+  }
+  return availability;
 }
 
 /**
- * List the start times a customer can book.
+ * List the start times a customer can book on one date.
  *
  * Args :
  * db (Queryable): pool or transaction connection.
@@ -117,25 +149,10 @@ export async function getAvailableStarts(
   now: Date,
   ignoredReservationId: number = 0,
 ): Promise<number[]> {
-  if (!isValidDate(date)) return [];
-  const settings: Settings = await getSettings(db);
-  const windows: Interval[] = await getWindows(db, activityId, date);
-  if (windows.length === 0) return [];
-
-  const busy: Interval[] = await getBusyPeriods(db, date, now, ignoredReservationId);
-  // The shortest activity of the whole farm decides which gaps are still useful
-  const [shortest] = await db.query<RowDataPacket[]>(
-    `SELECT MIN(r.duration_minutes) AS minutes FROM rates r
-     JOIN activities a ON a.id = r.activity_id WHERE a.is_active`,
+  const days: Record<string, number[]> = await getAvailability(
+    db, activityId, [date], durationMinutes, now, ignoredReservationId,
   );
-  const earliest: number = now.getTime() + settings.minNoticeHours * 3_600_000;
-
-  return getStartTimes(windows, busy, {
-    durationMinutes,
-    shortestMinutes: shortest[0]?.minutes ?? durationMinutes,
-    bufferMinutes: settings.bufferMinutes,
-    stepMinutes: settings.stepMinutes,
-  }).filter((start) => toInstant(date, start).getTime() >= earliest);
+  return days[date] ?? [];
 }
 
 /**

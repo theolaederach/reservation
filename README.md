@@ -2,7 +2,7 @@
 
 Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
 
-> **Status: in development.** The database and the booking engine exist. The pages, payments, emails and admin panel do not. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
+> **Status: in development.** Visitors can choose an activity, a group and a slot, then hold it for 15 minutes. Email verification, payments and the admin panel do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
 Related documents:
 
@@ -28,7 +28,7 @@ npm ci
 npm run dev
 ```
 
-The site runs on <http://localhost:3000>.
+The site runs on <http://localhost:3000>. It needs the local database described below.
 
 | Command | Purpose |
 | --- | --- |
@@ -58,6 +58,7 @@ The tests erase `reservation_test`, never the development database. `docker comp
 
 | Path | Content |
 | --- | --- |
+| `app/`, `components/` | Pages, booking form and availability API |
 | `db/migrations/` | SQL files, applied once in name order. Never edit one that has been deployed |
 | `lib/booking/` | Prices, available slots, holds, payment states and moves |
 | `lib/db/` | Database connection and migrations |
@@ -65,7 +66,7 @@ The tests erase `reservation_test`, never the development database. `docker comp
 
 ## Configuration
 
-Use `.env.local` for development and `.env.production` on the server. Git ignores both. Never commit a real key. Only `DATABASE_URL` is used today; the other variables are _(planned)_.
+Use `.env.local` for development and `.env.production` on the server. Git ignores both. Never commit a real key. Only `APP_URL` and `DATABASE_URL` are used today; the other variables are _(planned)_.
 
 | Variable | Example | Purpose |
 | --- | --- | --- |

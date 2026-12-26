@@ -1,0 +1,60 @@
+import Image from "next/image";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { BookingForm } from "@/components/booking-form";
+import { PriceTable } from "@/components/price-table";
+import { farmToday } from "@/lib/booking/time";
+import { getActivity, getAdultsInfo, listAgeBands } from "@/lib/content/activities";
+import type { Activity } from "@/lib/content/activities";
+import { getPool } from "@/lib/db/pool";
+
+/**
+ * Page of one activity with its booking form.
+ *
+ * Args :
+ * slug (string): address of the activity.
+ * durationMinutes (number | null): duration to preselect, null for the usual one.
+ *
+ * Return :
+ * The page (Promise<JSX.Element>)
+ */
+export async function ActivityPage({ slug, durationMinutes }: { slug: string; durationMinutes: number | null }) {
+  await connection();
+  const activity: Activity | null = await getActivity(getPool(), slug);
+  if (!activity) notFound();
+  if (durationMinutes !== null && !activity.rates.some((rate) => rate.durationMinutes === durationMinutes)) notFound();
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 pt-10">
+      <div className="grid items-center gap-8 md:grid-cols-[1fr_auto]">
+        <div>
+          <h1 className="text-4xl font-semibold text-bark-dark sm:text-5xl">{activity.title}</h1>
+          <p className="mt-5 text-lg">{activity.summary}</p>
+          <p className="mt-3 max-w-3xl">{activity.description}</p>
+        </div>
+        {activity.photoUrl && (
+          <Image
+            src={activity.photoUrl}
+            alt=""
+            width={640}
+            height={640}
+            priority
+            className="mx-auto size-60 rounded-full object-cover lg:size-72"
+          />
+        )}
+      </div>
+      <div className="mt-10 grid items-start gap-8 lg:grid-cols-[3fr_2fr]">
+        <BookingForm
+          slug={activity.slug}
+          rates={activity.rates}
+          options={activity.options}
+          ageBands={await listAgeBands(getPool())}
+          adultsInfo={await getAdultsInfo(getPool())}
+          initialDuration={durationMinutes}
+          today={farmToday(new Date())}
+        />
+        <PriceTable rates={activity.rates} note={activity.priceNote} />
+      </div>
+    </div>
+  );
+}

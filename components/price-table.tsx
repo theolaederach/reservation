@@ -1,0 +1,82 @@
+import type { Rate } from "@/lib/booking/pricing";
+import { formatDuration, formatPrice } from "@/lib/format";
+
+/**
+ * Describe who is covered by a rate.
+ *
+ * Args :
+ * rate (Rate): rate to describe.
+ *
+ * Return :
+ * The description in French (string)
+ */
+function describeGroup(rate: Rate): string {
+  if (rate.includedChildren === 0 && rate.includedAdults === 0) {
+    return `${rate.minPeople} à ${rate.maxPeople} personnes`;
+  }
+  return `Jusqu'à ${rate.includedChildren} enfants et ${rate.includedAdults} adultes`;
+}
+
+/**
+ * List the supplements of a rate.
+ *
+ * Args :
+ * rate (Rate): rate to describe.
+ *
+ * Return :
+ * The supplements in French, empty when there are none (string)
+ */
+function describeSupplements(rate: Rate): string {
+  const parts: string[] = [];
+  if (rate.extraChildCents > 0) parts.push(`+${formatPrice(rate.extraChildCents)} par enfant supplémentaire`);
+  if (rate.extraAdultCents > 0) parts.push(`+${formatPrice(rate.extraAdultCents)} par adulte supplémentaire`);
+  if (parts.length > 0) parts.push(`${rate.maxPeople} personnes au maximum`);
+  return parts.join(", ");
+}
+
+/**
+ * Table of every duration and price of an activity.
+ *
+ * Args :
+ * rates (Rate[]): rates of the activity.
+ * note (string | null): free text shown under the table.
+ *
+ * Return :
+ * The table (JSX.Element)
+ */
+export function PriceTable({ rates, note }: { rates: Rate[]; note: string | null }) {
+  const sorted: Rate[] = [...rates].sort(
+    (a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes,
+  );
+  return (
+    <section className="rounded-lg bg-white p-6 shadow-xl sm:p-8">
+      <h2 className="text-2xl font-semibold">Tarifs</h2>
+      <table className="mt-4 w-full text-left">
+        <thead className="border-b-2 border-bark">
+          <tr>
+            <th scope="col" className="py-2 pr-3">Groupe</th>
+            <th scope="col" className="py-2 pr-3">Durée</th>
+            <th scope="col" className="py-2 text-right">Prix</th>
+          </tr>
+        </thead>
+        <tbody>
+          {sorted.map((rate, index) => {
+            const isNewGroup: boolean = rate.minPeople !== sorted[index - 1]?.minPeople;
+            const supplements: string = describeSupplements(rate);
+            return (
+              <tr key={`${rate.minPeople}-${rate.durationMinutes}`} className={isNewGroup ? "border-t border-bark/30" : ""}>
+                <td className="py-1.5 pr-3 align-top">
+                  {isNewGroup || supplements ? describeGroup(rate) : ""}
+                  {supplements && <span className="block text-sm text-neutral-700">{supplements}</span>}
+                </td>
+                <td className="py-1.5 pr-3 align-top">{formatDuration(rate.durationMinutes)}</td>
+                <td className="whitespace-nowrap py-1.5 text-right align-top font-bold">{formatPrice(rate.baseCents)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {note && <p className="mt-4 text-sm">{note}</p>}
+    </section>
+  );
+}

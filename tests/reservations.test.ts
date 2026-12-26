@@ -3,11 +3,12 @@ import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
-import { getAvailableStarts } from "../lib/booking/calendar.ts";
+import { getAvailability, getAvailableStarts } from "../lib/booking/calendar.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party } from "../lib/booking/pricing.ts";
-import { createHold, getRates, lockForPayment, moveByCustomer, settlePayment } from "../lib/booking/reservations.ts";
+import { createHold, getActiveHold, getRates, lockForPayment, moveByCustomer, releaseHold, settlePayment } from "../lib/booking/reservations.ts";
 import type { Hold, HoldRequest } from "../lib/booking/reservations.ts";
+import { datesOfMonth } from "../lib/booking/time.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
 
@@ -25,7 +26,7 @@ let pool: Pool;
 
 const minutesLater = (minutes: number): Date => new Date(NOW.getTime() + minutes * 60_000);
 const request = (changes: Partial<HoldRequest> = {}): HoldRequest => ({
-  slug: "visite", date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, holderToken: TOKEN, ...changes,
+  slug: "visite", date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, optionIds: [], holderToken: TOKEN, ...changes,
 });
 
 /**
@@ -52,7 +53,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 2);
+  assert.equal((await migrate(url, directory)).length, 3);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
@@ -171,4 +172,33 @@ test("a farm cancellation frees the slot and keeps the customer's own move", asy
   await assert.rejects(moveByCustomer(pool, publicId, userId, "2028-01-19", 600, NOW), { code: "move_not_allowed" });
   await moveByCustomer(pool, publicId, userId, SATURDAY, 600, NOW);
   await moveByCustomer(pool, publicId, userId, FRIDAY, 600, NOW);
+});
+
+test("a month lists open days only and matches the single-day result", async () => {
+  await createHold(pool, request(), NOW);
+  await pool.query("INSERT INTO closures (date_from, date_to, label) VALUES ('2027-01-20', '2027-01-23', 'Vacances')");
+  const days = await getAvailability(pool, 1, datesOfMonth("2027-01"), 60, NOW);
+  assert.deepEqual(Object.keys(days), ["2027-01-13", FRIDAY, SATURDAY, "2027-01-27", "2027-01-29", "2027-01-30"]);
+  assert.deepEqual(days[FRIDAY], await getAvailableStarts(pool, 1, FRIDAY, 60, NOW));
+});
+
+test("a birthday needs a programme that belongs to it", async () => {
+  const birthday = (optionIds: number[]): HoldRequest =>
+    request({ slug: "anniversaire", startMinute: 810, durationMinutes: 180, optionIds });
+  await assert.rejects(createHold(pool, birthday([]), NOW), { code: "invalid_request" });
+  await assert.rejects(createHold(pool, birthday([999]), NOW), { code: "invalid_request" });
+  await assert.rejects(createHold(pool, request({ optionIds: [1] }), NOW), { code: "invalid_request" });
+  await createHold(pool, birthday([3, 1, 3]), NOW);
+  const hold = await getActiveHold(pool, TOKEN, NOW);
+  assert.deepEqual(hold?.options, ["Programme standard : poneys et animaux", "Balade avec les alpagas"]);
+  assert.equal(hold?.expiresAt.getTime(), minutesLater(15).getTime());
+});
+
+test("a hold is visible to its browser until it is released or expires", async () => {
+  await createHold(pool, request(), NOW);
+  assert.equal((await getActiveHold(pool, TOKEN, NOW))?.slug, "visite");
+  assert.equal(await getActiveHold(pool, "b".repeat(64), NOW), null);
+  assert.equal(await getActiveHold(pool, TOKEN, minutesLater(15)), null);
+  await releaseHold(pool, TOKEN);
+  assert.equal(await getActiveHold(pool, TOKEN, NOW), null);
 });

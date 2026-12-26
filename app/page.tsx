@@ -1,69 +1,89 @@
 import Image from "next/image";
+import Link from "next/link";
+import { connection } from "next/server";
+import { listActivities, listOpeningDays } from "@/lib/content/activities";
+import type { ActivitySummary, OpeningDay } from "@/lib/content/activities";
+import { getPool } from "@/lib/db/pool";
+import { FARM } from "@/lib/farm";
 
-export default function Home() {
+// The content comes from the database on every visit, so admin changes show at once
+export const instant = false;
+
+/**
+ * Home page: purpose of the site, activities and opening hours.
+ *
+ * Return :
+ * The page (Promise<JSX.Element>)
+ */
+export default async function HomePage() {
+  await connection();
+  const activities: ActivitySummary[] = await listActivities(getPool());
+  const openingDays: OpeningDay[] = await listOpeningDays(getPool());
+
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <>
+      <section className="relative isolate -mt-24 bg-black px-4 pb-20 pt-44 text-center text-white">
+        <Image src={FARM.coverUrl} alt="" fill priority sizes="100vw" className="-z-10 object-cover opacity-45" />
+        <h1 className="text-4xl sm:text-6xl">Réservez votre activité</h1>
+        <p className="mx-auto mt-8 max-w-2xl text-lg sm:text-xl">
+          Choisissez une activité, un jour et une heure, puis payez en ligne. Votre créneau reste bloqué pendant que vous
+          terminez la réservation.
+        </p>
+        <a href="#activites" className="mt-10 inline-block rounded-md bg-bark px-8 py-4 text-lg hover:bg-bark-dark">
+          Voir les activités
+        </a>
+      </section>
+
+      <section id="activites" className="mx-auto max-w-6xl px-4 py-16">
+        <h2 className="sr-only">Activités</h2>
+        <ul className="grid gap-x-8 gap-y-14 sm:grid-cols-2 lg:grid-cols-3">
+          {activities.map((activity) => (
+            <li key={activity.id} className="flex flex-col items-center text-center">
+              {activity.photoUrl && (
+                <Image
+                  src={activity.photoUrl}
+                  alt=""
+                  width={520}
+                  height={520}
+                  className="size-56 rounded-full object-cover"
+                />
+              )}
+              <h3 className="mt-5 text-2xl font-semibold text-bark-dark">{activity.title}</h3>
+              <p className="mb-5 mt-2 max-w-xs">{activity.summary}</p>
+              <Link href={`/${activity.slug}`} className="mt-auto rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark">
+                Réserver<span className="sr-only"> : {activity.title}</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      </section>
+
+      <section className="mx-auto max-w-6xl px-4">
+        <div className="grid shadow-xl md:grid-cols-2">
+          <div className="bg-forest p-8 text-white sm:p-10">
+            <h2 className="text-2xl">Horaires</h2>
+            <dl className="mt-4 space-y-2">
+              {openingDays.map((day) => (
+                <div key={day.weekday}>
+                  <dt className="font-bold">{day.weekday}</dt>
+                  <dd>{day.hours}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="mt-4">Les horaires peuvent changer durant les vacances. Le calendrier de réservation est toujours à jour.</p>
+          </div>
+          <div className="bg-white p-8 sm:p-10">
+            <h2 className="text-2xl">Groupe ou événement spécial</h2>
+            <p className="mt-4">
+              Vous êtes 21 personnes ou plus, ou vous préparez un événement particulier ? Contactez-nous, nous
+              l&apos;organiserons avec vous.
+            </p>
+            <a href="#contact" className="mt-6 inline-block rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
+              Nous contacter
+            </a>
+          </div>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
-    </div>
+      </section>
+    </>
   );
 }

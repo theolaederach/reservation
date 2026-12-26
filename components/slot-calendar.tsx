@@ -1,0 +1,132 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { addMonths, datesOfMonth, isoWeekday } from "@/lib/booking/time";
+import { formatDate, formatTime } from "@/lib/format";
+
+type Props = {
+  slug: string;
+  durationMinutes: number;
+  today: string;
+  refreshKey: number;
+  date: string | null;
+  startMinute: number | null;
+  onSelect: (date: string | null, startMinute: number | null) => void;
+};
+
+type LoadedMonth = {
+  key: string;
+  days: Record<string, number[]> | null;
+};
+
+/**
+ * Month calendar with the free start times of the chosen day.
+ *
+ * Args :
+ * props (Props): activity, duration, current choice and change handler.
+ *
+ * Return :
+ * The calendar (JSX.Element)
+ */
+export function SlotCalendar({ slug, durationMinutes, today, refreshKey, date, startMinute, onSelect }: Props) {
+  const thisMonth: string = today.slice(0, 7);
+  const [month, setMonth] = useState<string>(thisMonth);
+  const [loaded, setLoaded] = useState<LoadedMonth | null>(null);
+  const key: string = `${slug}|${durationMinutes}|${month}|${refreshKey}`;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const query = new URLSearchParams({ slug, duration: String(durationMinutes), month });
+    fetch(`/api/availability?${query}`, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error(`Status ${response.status}`);
+        const body: { days: Record<string, number[]> } = await response.json();
+        setLoaded({ key, days: body.days });
+      })
+      .catch(() => {
+        // A cancelled request was replaced by a newer one
+        if (!controller.signal.aborted) setLoaded({ key, days: null });
+      });
+    return () => controller.abort();
+  }, [slug, durationMinutes, month, key]);
+
+  // Ignore the answer of a previous choice while the new one loads
+  const current: LoadedMonth | null = loaded?.key === key ? loaded : null;
+  const days: Record<string, number[]> = current?.days ?? {};
+  const dates: string[] = datesOfMonth(month);
+  const starts: number[] = date ? (days[date] ?? []) : [];
+  const monthLabel: string = new Intl.DateTimeFormat("fr-CH", { timeZone: "UTC", month: "long", year: "numeric" }).format(
+    new Date(`${month}-01T00:00:00Z`),
+  );
+
+  let status: string = "";
+  if (!current) status = "Chargement des disponibilités…";
+  else if (!current.days) status = "Les disponibilités n'ont pas pu être chargées. Rechargez la page.";
+  else if (Object.keys(days).length === 0) status = "Aucune disponibilité ce mois-ci. Essayez le mois suivant.";
+
+  const changeMonth = (offset: number): void => {
+    setMonth(addMonths(month, offset));
+    onSelect(null, null);
+  };
+  const arrowStyle: string = "size-11 rounded-md border border-bark text-xl disabled:opacity-30";
+
+  return (
+    <div>
+      <div className="flex items-center justify-between">
+        <button type="button" className={arrowStyle} aria-label="Mois précédent" disabled={month === thisMonth} onClick={() => changeMonth(-1)}>
+          ‹
+        </button>
+        <p className="text-lg font-bold first-letter:uppercase" aria-live="polite">{monthLabel}</p>
+        <button type="button" className={arrowStyle} aria-label="Mois suivant" disabled={month === addMonths(thisMonth, 12)} onClick={() => changeMonth(1)}>
+          ›
+        </button>
+      </div>
+      <div className="mt-3 grid grid-cols-7 gap-1 text-center">
+        {["Lu", "Ma", "Me", "Je", "Ve", "Sa", "Di"].map((weekday) => (
+          <span key={weekday} aria-hidden="true" className="py-1 text-sm font-bold">{weekday}</span>
+        ))}
+        {dates.map((day, index) => {
+          const isOpen: boolean = Boolean(days[day]);
+          const isSelected: boolean = day === date;
+          let style: string = "text-neutral-500";
+          if (isOpen) style = "bg-meadow-light font-bold hover:bg-meadow";
+          if (isSelected) style = "bg-bark font-bold text-white";
+          return (
+            <button
+              key={day}
+              type="button"
+              disabled={!isOpen}
+              aria-pressed={isSelected}
+              aria-label={formatDate(day)}
+              // The first day sits under its weekday, the others follow
+              style={index === 0 ? { gridColumnStart: isoWeekday(day) } : undefined}
+              className={`aspect-square max-h-12 w-full rounded-md ${style}`}
+              onClick={() => onSelect(day, null)}
+            >
+              {index + 1}
+            </button>
+          );
+        })}
+      </div>
+      <p role="status" className="mt-3 min-h-6 text-sm">{status}</p>
+      {date && starts.length > 0 && (
+        <fieldset className="mt-2">
+          <legend className="font-bold">Heure de début, {formatDate(date)}</legend>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {starts.map((start) => (
+              <button
+                key={start}
+                type="button"
+                aria-pressed={start === startMinute}
+                className={`rounded-md border border-bark px-4 py-2.5 ${start === startMinute ? "bg-bark text-white" : "hover:bg-meadow-light"}`}
+                onClick={() => onSelect(date, start)}
+              >
+                {formatTime(start)}
+              </button>
+            ))}
+          </div>
+        </fieldset>
+      )}
+    </div>
+  );
+}

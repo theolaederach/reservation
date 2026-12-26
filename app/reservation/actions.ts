@@ -1,0 +1,84 @@
+"use server";
+
+import { redirect } from "next/navigation";
+import { BookingError } from "@/lib/booking/errors";
+import type { Party } from "@/lib/booking/pricing";
+import { createHold, releaseHold } from "@/lib/booking/reservations";
+import { getPool } from "@/lib/db/pool";
+import { ensureHolderToken, readHolderToken } from "@/lib/holder-cookie";
+import { logger } from "@/lib/logger";
+
+export type SlotChoice = {
+  slug: string;
+  date: string;
+  startMinute: number;
+  durationMinutes: number;
+  party: Party;
+  optionIds: number[];
+};
+
+/**
+ * Check the shape of data sent by the browser, which can be anything.
+ *
+ * Args :
+ * value (unknown): received data.
+ *
+ * Return :
+ * True when every field has the expected type (boolean)
+ */
+function isSlotChoice(value: unknown): value is SlotChoice {
+  const choice = value as Partial<SlotChoice> | null;
+  const party = choice?.party as Partial<Party> | undefined | null;
+  return (
+    typeof choice?.slug === "string" &&
+    typeof choice.date === "string" &&
+    Number.isInteger(choice.startMinute) &&
+    Number.isInteger(choice.durationMinutes) &&
+    Array.isArray(choice.optionIds) &&
+    choice.optionIds.every(Number.isInteger) &&
+    typeof party === "object" &&
+    party !== null &&
+    [party.babies, party.children, party.teens, party.adults, party.seniors].every(Number.isInteger)
+  );
+}
+
+/**
+ * Hold the chosen slot, then open the reservation page.
+ *
+ * Args :
+ * choice (SlotChoice): activity, slot, group and programme.
+ *
+ * Return :
+ * A message for the customer when the slot could not be held (Promise<string>)
+ */
+export async function bookSlot(choice: SlotChoice): Promise<string> {
+  if (!isSlotChoice(choice)) return "Votre demande est incomplète. Rechargez la page et recommencez.";
+  try {
+    await createHold(getPool(), { ...choice, holderToken: await ensureHolderToken() });
+  } catch (error) {
+    if (error instanceof BookingError) {
+      return error.code === "slot_unavailable"
+        ? "Ce créneau vient d'être pris. Choisissez une autre heure."
+        : "Cette réservation n'est pas possible. Vérifiez votre groupe et la durée.";
+    }
+    logger.error("Hold creation failed", { error, slug: choice.slug, date: choice.date });
+    return "Le créneau n'a pas pu être bloqué. Réessayez dans quelques instants.";
+  }
+  redirect("/reservation");
+}
+
+/**
+ * Free the slot held by this browser, then go back to its activity.
+ *
+ * Args :
+ * slug (string): address of the activity.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function giveUpSlot(slug: string): Promise<void> {
+  const token: string | null = await readHolderToken();
+  if (token) await releaseHold(getPool(), token);
+  // Accept a plain slug only, never an outside address
+  redirect(/^[a-z0-9-]+$/.test(slug) ? `/${slug}` : "/");
+}
