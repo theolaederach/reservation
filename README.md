@@ -96,7 +96,7 @@ The admin password is not an environment variable: only its hash is stored, in t
 
 ### Test on a phone
 
-Connect the phone to the same network and open the `Network` address shown by `npm run dev`, such as `http://192.168.1.20:3000`. Restart `npm run dev` after changing network. Payment does not work this way: `APP_URL` and the fake Mollie server use this computer's local address.
+Connect the phone to the same network and open the `Network` address shown by `npm run dev`, such as `http://192.168.1.20:3000`. Restart `npm run dev` after changing network. To pay from the phone, set `APP_URL` in `.env.local` to that same address and run `npm run fake:mollie`. Then use this address on the computer too, because cookies are not shared with `localhost`. A firewall must allow TCP ports 3000 and 4010 from the local network.
 
 ### Customer area
 

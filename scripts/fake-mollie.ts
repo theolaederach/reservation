@@ -34,6 +34,20 @@ async function readBody(request: IncomingMessage): Promise<string> {
 }
 
 /**
+ * Build the address of the payment page, on the same host as the site.
+ *
+ * Args :
+ * payment (FakePayment): stored payment.
+ *
+ * Return :
+ * The complete address (string)
+ */
+function checkoutUrl(payment: FakePayment): string {
+  // Another device cannot open 127.0.0.1, but it can reach the host of the site
+  return `http://${new URL(payment.redirectUrl).hostname}:${PORT}/checkout/${payment.id}`;
+}
+
+/**
  * Describe a payment like the real API, limited to the fields used by the site.
  *
  * Args :
@@ -47,7 +61,7 @@ function toApi(payment: FakePayment): object {
   return {
     resource: "payment", id, mode: "test", status, amount, description,
     amountRefunded: { currency: "CHF", value: (payment.refundedCents / 100).toFixed(2) },
-    _links: status === "open" ? { checkout: { href: `${BASE}/checkout/${id}`, type: "text/html" } } : {},
+    _links: status === "open" ? { checkout: { href: checkoutUrl(payment), type: "text/html" } } : {},
   };
 }
 
@@ -58,6 +72,10 @@ createServer(async (request, response) => {
     response.writeHead(status, { "Content-Type": "application/hal+json" }).end(JSON.stringify(body));
   };
   try {
+    // Only the site on this computer uses the API, other devices only need the payment page
+    if (path.startsWith("/v2/") && request.socket.remoteAddress !== "127.0.0.1") {
+      return json(403, { status: 403, detail: "The API only answers this computer" });
+    }
     if (path.startsWith("/v2/") && !request.headers.authorization?.startsWith("Bearer test_")) {
       return json(401, { status: 401, detail: "Missing or invalid API key" });
     }
@@ -108,4 +126,4 @@ createServer(async (request, response) => {
     logger.error("Fake Mollie failed", { error });
     if (!response.headersSent) json(500, { status: 500, detail: "Fake server error" });
   }
-}).listen(PORT, "127.0.0.1", () => logger.info("Fake Mollie started", { url: BASE }));
+}).listen(PORT, "0.0.0.0", () => logger.info("Fake Mollie started", { url: BASE }));
