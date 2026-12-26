@@ -29,6 +29,9 @@ import {
 } from "../lib/booking/reservations.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
+import { createCalendarClient } from "../lib/farm-calendar/caldav.ts";
+import type { CalendarClient } from "../lib/farm-calendar/caldav.ts";
+import { syncCalendar } from "../lib/farm-calendar/sync.ts";
 import { getActivity } from "../lib/content/activities.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
@@ -96,7 +99,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 9);
+  assert.equal((await migrate(url, directory)).length, 10);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
@@ -716,4 +719,67 @@ test("hours and delays change the public calendar at once", async () => {
   await saveDelays(pool, { minNoticeHours: 200, moveNoticeHours, bufferMinutes, holdMinutes });
   assert.deepEqual(await getAvailableStarts(pool, 1, FRIDAY, 60, NOW), []);
   await saveDelays(pool, { minNoticeHours, moveNoticeHours, bufferMinutes, holdMinutes });
+});
+
+/**
+ * Keep calendar events in memory instead of calling a server.
+ *
+ * Return :
+ * The client and its events by name (object)
+ */
+function fakeCalendar(): { client: CalendarClient; events: Map<string, string> } {
+  const events: Map<string, string> = new Map();
+  return {
+    events,
+    client: {
+      put: async (name, ics) => { events.set(name, ics.replace(/\r\n /g, "")); },
+      remove: async (name) => { events.delete(name); },
+    },
+  };
+}
+
+test("the farm's calendar follows confirmations, moves and cancellations", async () => {
+  process.env.APP_URL = "https://reservation.example.com";
+  const { client, events } = fakeCalendar();
+  await verified({ startMinute: 810, holderToken: "b".repeat(64) });
+  const { publicId } = await confirmed();
+  // Only the confirmed reservation is copied, and only once
+  assert.deepEqual(await syncCalendar(pool, client, NOW), { written: 1, removed: 0, failed: 0 });
+  assert.deepEqual(await syncCalendar(pool, client, minutesLater(5)), { written: 0, removed: 0, failed: 0 });
+  const event = (): string => events.get(`${publicId}.ics`) ?? "";
+  assert.match(event(), /DTSTART:20270115T090000Z/);
+  assert.match(event(), /SUMMARY:.*Test \(4 pers\.\)/);
+  assert.match(event(), /0791234567/);
+  assert.doesNotMatch(event(), /METHOD/);
+
+  await moveByAdmin(pool, publicId, SATURDAY, 660, false, NOW);
+  assert.equal((await syncCalendar(pool, client, NOW)).written, 1);
+  assert.match(event(), /DTSTART:20270116T100000Z/);
+
+  await postponeByFarm(pool, publicId, NOW);
+  assert.deepEqual(await syncCalendar(pool, client, NOW), { written: 0, removed: 1, failed: 0 });
+  assert.equal(events.size, 0);
+  assert.equal((await syncCalendar(pool, client, NOW)).removed, 0);
+  await moveByAdmin(pool, publicId, FRIDAY, 660, false, NOW);
+  assert.equal((await syncCalendar(pool, client, NOW)).written, 1);
+});
+
+test("a calendar failure is repeated later, and past reservations are left alone", async () => {
+  process.env.APP_URL = "https://reservation.example.com";
+  const { client, events } = fakeCalendar();
+  await confirmed();
+  const broken: CalendarClient = { ...client, put: async () => { throw new Error("server down"); } };
+  assert.equal((await syncCalendar(pool, broken, NOW)).failed, 1);
+  assert.equal((await syncCalendar(pool, client, minutesLater(7 * 1440))).written, 0);
+  const results = await Promise.all([syncCalendar(pool, client, NOW), syncCalendar(pool, client, NOW)]);
+  assert.equal(results[0].written + results[1].written, 1);
+  assert.equal(events.size, 1);
+});
+
+test("the calendar settings are optional, complete and encrypted", () => {
+  const settings = { CALDAV_URL: "https://sync.example.com/calendars/a", CALDAV_USER: "a", CALDAV_PASSWORD: "b" };
+  assert.equal(createCalendarClient({}), null);
+  assert.ok(createCalendarClient(settings));
+  assert.throws(() => createCalendarClient({ ...settings, CALDAV_PASSWORD: "" }));
+  assert.throws(() => createCalendarClient({ ...settings, CALDAV_URL: "http://sync.example.com/calendars/a" }));
 });

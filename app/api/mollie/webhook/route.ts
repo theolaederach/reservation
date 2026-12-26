@@ -1,4 +1,5 @@
 import { getPool } from "@/lib/db/pool";
+import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
 import { mollie } from "@/lib/payments/mollie";
@@ -20,6 +21,7 @@ export async function POST(request: Request): Promise<Response> {
   const id: string = new URLSearchParams(await request.text()).get("id") ?? "";
   if (!/^tr_\w{1,60}$/.test(id)) return new Response(null, { status: 200 });
   try {
+    refreshCalendarLater();
     await syncPayment(getPool(), mollie, id, sendMail);
     return new Response(null, { status: 200 });
   } catch (error) {

@@ -83,26 +83,32 @@ export function buildGoogleCalendarUrl(reservation: Reservation): string {
   return `https://calendar.google.com/calendar/render?${query}`;
 }
 
+type EventSource = {
+  uid: string;
+  reservation: Reservation;
+  texts: EventTexts;
+  now: Date;
+  method?: string;
+};
+
 /**
- * Create the calendar file of a reservation.
+ * Write one event in the iCalendar format.
  *
  * Args :
- * reservation (Reservation): confirmed reservation.
- * now (Date): current instant.
+ * source (EventSource): identifier, reservation, texts and instant of writing. The method is only for files sent to people.
  *
  * Return :
  * The content of the .ics file (string)
  */
-export function buildIcs(reservation: Reservation, now: Date = new Date()): string {
-  const texts: EventTexts = getEventTexts(reservation);
+export function writeEvent({ uid, reservation, texts, now, method }: EventSource): string {
   const escape = (text: string): string => text.replace(/[\\;,]/g, "\\$&").replace(/\r?\n/g, "\\n");
   return [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Ferme Les Biolles//Reservation//FR",
-    "METHOD:PUBLISH",
+    ...(method ? [`METHOD:${method}`] : []),
     "BEGIN:VEVENT",
-    `UID:${reservation.publicId}@fermelesbiolles.ch`,
+    `UID:${uid}`,
     `DTSTAMP:${formatInstant(now)}`,
     // A higher number lets calendars replace the event after a move
     `SEQUENCE:${reservation.calendarSequence}`,
@@ -115,4 +121,19 @@ export function buildIcs(reservation: Reservation, now: Date = new Date()): stri
     "END:VCALENDAR",
     "",
   ].map(foldLine).join("\r\n");
+}
+
+/**
+ * Create the calendar file that a customer receives.
+ *
+ * Args :
+ * reservation (Reservation): confirmed reservation.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The content of the .ics file (string)
+ */
+export function buildIcs(reservation: Reservation, now: Date = new Date()): string {
+  const uid: string = `${reservation.publicId}@fermelesbiolles.ch`;
+  return writeEvent({ uid, reservation, texts: getEventTexts(reservation), now, method: "PUBLISH" });
 }

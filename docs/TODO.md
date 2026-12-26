@@ -15,7 +15,7 @@
 - [ ] Enter the closures (Christmas) and holiday hours: without them, those days can be booked
 - [ ] Replace the placeholder on `/conditions` with the validated texts
 - [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
-- [ ] Provide a private iCalendar feed for the farm
+- [ ] Create the "Réservations" calendar at Infomaniak and run `npm run calendar:check` on the server
 - [ ] Delete expired sessions, codes and holds from the recurring task
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`

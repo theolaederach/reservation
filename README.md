@@ -40,6 +40,7 @@ The site runs on <http://localhost:3000>. It needs the local database described 
 | `npm test` | Run the tests, with the local database started |
 | `npm run fake:mollie` | Start the local fake payment server |
 | `npm run db:migrate` | Apply database migrations |
+| `npm run calendar:check` | Add then remove a test event in the farm's calendar |
 | `npm run admin:set-password` | Set the admin panel password, which also closes open admin sessions |
 
 ### Local database and mailbox
@@ -67,6 +68,7 @@ The tests erase `reservation_test`, never the development database. `docker comp
 | `lib/auth/` | Login codes and sessions |
 | `lib/payments/` | Mollie calls and payment results |
 | `lib/mail/` | Email content and sending |
+| `lib/farm-calendar/` | Reservations copied to the farm's online calendar |
 | `lib/booking/` | Prices, available slots, holds, payment states and moves |
 | `lib/db/` | Database connection and migrations |
 | `tests/` | Unit tests, and booking tests against MariaDB |
@@ -85,6 +87,8 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `SMTP_USER`, `SMTP_PASSWORD` | `reservation@fermelesbiolles.ch` | Mailbox credentials |
 | `MAIL_FROM` | `reservation@fermelesbiolles.ch` | Sender address |
 | `MAIL_NOTIFY` | Farm mailbox | Receives booking notifications |
+| `CALDAV_URL` | Full address of one calendar | Optional: farm calendar that receives the reservations |
+| `CALDAV_USER`, `CALDAV_PASSWORD` | `AB12345` and an application password | Calendar credentials |
 | `SESSION_SECRET` | Output of `openssl rand -hex 32` | Protects sessions and login codes |
 | `CRON_SECRET` | Output of `openssl rand -hex 32` | Protects the scheduled task URL |
 
@@ -97,6 +101,18 @@ Connect the phone to the same network and open the `Network` address shown by `n
 ### Customer area
 
 At `/mes-reservations`, customers sign in with their email and a code. They can move a booking once, up to 4 hours before, or choose a new date after a cancellation by the farm. The answer is the same for an unknown address, so nobody can check who booked.
+
+### Farm calendar
+
+Each confirmed reservation is copied to an online calendar over CalDAV, with the customer's details. A move updates the event, a cancellation removes it. The copy happens right after each change, and the recurring task repeats what failed.
+
+1. In Infomaniak Calendar, create a calendar only for the reservations, such as "Réservations".
+2. Get its full CalDAV address, the user name (such as `AB12345`) and, with two-factor authentication, an application password. See [Infomaniak's guide](https://www.infomaniak.com/fr/support/faq/2046/synchroniser-contacts-calendriers-thunderbird-app-desktop-en-carddavcaldav).
+3. Set the three `CALDAV_` variables, run `npm run calendar:check`, then restart the application.
+
+Upcoming reservations are added at the next run of the recurring task. Then add the same Infomaniak calendar to Thunderbird or a phone.
+
+The copy goes one way: changing or deleting an event in the calendar does not change the reservation, and an event added by hand does not block a slot. Use the admin panel for both.
 
 ### Limits against abuse
 

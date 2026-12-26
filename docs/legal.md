@@ -79,7 +79,7 @@ La ferme ne reçoit ni n'enregistre les numéros complets des cartes bancaires. 
 
 ### 3. Prestataires
 
-- **Infomaniak** (Suisse) : hébergement, base de données et courriels.
+- **Infomaniak** (Suisse) : hébergement, base de données, courriels et agenda de la ferme.
 - **Mollie** (Pays-Bas) : paiements et remboursements.
 
 Les données ne sont pas vendues.

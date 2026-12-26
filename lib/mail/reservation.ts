@@ -33,7 +33,7 @@ function escapeHtml(text: string): string {
  * Return :
  * Pairs of label and value (string[][])
  */
-function listFacts(reservation: Reservation, amountLabel: string = "Montant payé"): string[][] {
+export function listFacts(reservation: Reservation, amountLabel: string = "Montant payé"): string[][] {
   const group: string = (Object.keys(PARTY_LABELS) as (keyof Party)[])
     .filter((band) => reservation.party[band] > 0)
     .map((band) => `${PARTY_LABELS[band]} : ${reservation.party[band]}`)
