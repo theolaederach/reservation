@@ -3,6 +3,12 @@ import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, RowDataPacket } from "mysql2/promise";
+import { addBlock, addClosure, countReservations, listEntries, removeEntry } from "../lib/admin/calendar.ts";
+import {
+  cancelReservation, createByAdmin, getPayment, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+} from "../lib/admin/reservations.ts";
+import type { ManualBooking, Payment } from "../lib/admin/reservations.ts";
+import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.ts";
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
 import { getAvailability, getAvailableStarts } from "../lib/booking/calendar.ts";
@@ -17,6 +23,7 @@ import { datesOfMonth } from "../lib/booking/time.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
+import { PaymentRefusedError } from "../lib/payments/mollie.ts";
 import type { PaymentProvider } from "../lib/payments/mollie.ts";
 import { processPendingPayments, startPayment, syncPayment } from "../lib/payments/payments.ts";
 
@@ -76,7 +83,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 5);
+  assert.equal((await migrate(url, directory)).length, 6);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
@@ -324,7 +331,7 @@ const PAYMENT_ID = "tr_test";
  */
 function providerWith(status: string): PaymentProvider {
   const payment = { id: PAYMENT_ID, isTest: true, refundedCents: 0, checkoutUrl: "https://pay.example.com" };
-  return { create: async () => ({ ...payment, status: "open" }), get: async () => ({ ...payment, status }) };
+  return { create: async () => ({ ...payment, status: "open" }), get: async () => ({ ...payment, status }), refund: async () => {} };
 }
 
 /**
@@ -406,4 +413,115 @@ test("money received for a freed slot is reported to the farm once", async () =>
   await syncPayment(pool, providerWith("paid"), PAYMENT_ID, send);
   assert.deepEqual(subjects, ["À traiter : paiement reçu sans réservation"]);
   assert.equal((await getReservation(pool, publicId))?.status, "released");
+});
+
+const MANUAL: ManualBooking = {
+  activityId: 1, date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, priceCents: null, isPaid: false,
+  allowClose: false, contact: { name: "Paul", email: "", phone: "0791234567", comment: "" },
+};
+const code = (expected: string) => (error: { code?: string }): boolean => error.code === expected;
+
+test("the admin password opens a session, locks after 10 failures and closes old sessions when changed", async () => {
+  assert.deepEqual(await loginAdmin(pool, "x", NOW), { error: "not_configured" });
+  await assert.rejects(setAdminPassword(pool, "too short"));
+  await setAdminPassword(pool, "correct horse battery");
+  const login = await loginAdmin(pool, "correct horse battery", NOW);
+  assert.ok("token" in login);
+  assert.equal(await isAdminSession(pool, login.token, NOW), true);
+  assert.equal(await isAdminSession(pool, login.token, minutesLater(8 * 1440)), false);
+  // Parallel guesses share the same limit
+  const guesses = await Promise.all(Array.from({ length: 12 }, () => loginAdmin(pool, "wrong", NOW)));
+  assert.equal(guesses.filter((guess) => "error" in guess && guess.error === "wrong_password").length, 10);
+  assert.deepEqual(await loginAdmin(pool, "correct horse battery", minutesLater(14)), { error: "locked" });
+  assert.ok("token" in (await loginAdmin(pool, "correct horse battery", minutesLater(16))));
+  await setAdminPassword(pool, "another long password");
+  assert.equal(await isAdminSession(pool, login.token, NOW), false);
+});
+
+test("a customer session never opens the panel", async () => {
+  const { userId } = await verified();
+  assert.equal(await isAdminSession(pool, await createCustomerSession(pool, userId, NOW), NOW), false);
+});
+
+test("the admin moves outside opening hours but never over another reservation", async () => {
+  const first = await confirmed();
+  await confirmed({ startMinute: 810, holderToken: "b".repeat(64) });
+  await assert.rejects(moveByAdmin(pool, first.publicId, FRIDAY, 840, true, NOW), code("slot_unavailable"));
+  await assert.rejects(moveByAdmin(pool, first.publicId, FRIDAY, 870, false, NOW), code("slot_too_close"));
+  await assert.rejects(moveByAdmin(pool, first.publicId, "2027-01-10", 600, true, NOW), code("invalid_request"));
+  await moveByAdmin(pool, first.publicId, FRIDAY, 870, true, NOW);
+  await moveByAdmin(pool, first.publicId, "2027-01-18", 420, false, NOW);
+  const moved = await getReservation(pool, first.publicId);
+  assert.deepEqual([moved?.date, moved?.startMinute, moved?.endMinute], ["2027-01-18", 420, 480]);
+  assert.deepEqual([moved?.customerMoves, moved?.calendarSequence], [0, 2]);
+});
+
+test("a cancellation by the farm frees the slot and gives 12 months", async () => {
+  const { publicId, userId } = await confirmed();
+  assert.equal(await postponeByFarm(pool, publicId, NOW), "2028-01-11");
+  await assert.rejects(postponeByFarm(pool, publicId, NOW), code("move_not_allowed"));
+  assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).includes(600));
+  assert.deepEqual((await listReservations(pool, "todo", "", NOW)).map((line) => line.publicId), [publicId]);
+  await moveByCustomer(pool, publicId, userId, SATURDAY, 600, NOW);
+  assert.equal((await getReservation(pool, publicId))?.customerMoves, 0);
+  assert.equal(await cancelReservation(pool, publicId), true);
+  assert.equal(await cancelReservation(pool, publicId), false);
+});
+
+test("the admin records bookings with the usual or a free price", async () => {
+  const id: string = await createByAdmin(pool, MANUAL, NOW);
+  const reservation = await getReservation(pool, id);
+  assert.deepEqual([reservation?.status, reservation?.priceCents, reservation?.contact?.email], ["confirmed", 8000, ""]);
+  await assert.rejects(createByAdmin(pool, MANUAL, NOW), code("slot_unavailable"));
+  const large: ManualBooking = { ...MANUAL, date: SATURDAY, party: { ...PARTY, adults: 40 } };
+  await assert.rejects(createByAdmin(pool, large, NOW), code("no_rate"));
+  await createByAdmin(pool, { ...large, priceCents: 30000, isPaid: true }, NOW);
+  await assert.rejects(createByAdmin(pool, { ...MANUAL, party: { ...PARTY, adults: NaN } }, NOW), code("invalid_request"));
+
+  const payment = (await getPayment(pool, reservation?.id ?? 0)) as Payment;
+  assert.equal(await refundPayment(pool, providerWith("paid"), payment, 100), "invalid_amount");
+  assert.equal(await markPaidOnSite(pool, payment.id), true);
+  assert.equal(await markPaidOnSite(pool, payment.id), false);
+  assert.equal(await refundPayment(pool, providerWith("paid"), payment, 8000), "done");
+});
+
+test("refunds never exceed the payment and a refusal gives the amount back", async () => {
+  delete process.env.MAIL_NOTIFY;
+  const publicId: string = await paying();
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  const id: number = (await getReservation(pool, publicId))?.id ?? 0;
+  const payment = (await getPayment(pool, id)) as Payment;
+  const failing = (error: Error): PaymentProvider => ({ ...providerWith("paid"), refund: async () => { throw error; } });
+  assert.equal(await refundPayment(pool, failing(new PaymentRefusedError("no balance")), payment, 8000), "refused");
+  assert.equal(await refundPayment(pool, failing(new Error("timeout")), payment, 8000), "unknown");
+  assert.equal((await getPayment(pool, id))?.refundedCents, 0);
+  let calls: number = 0;
+  const counting: PaymentProvider = { ...providerWith("paid"), refund: async () => { calls += 1; } };
+  const results = await Promise.all(Array.from({ length: 4 }, () => refundPayment(pool, counting, payment, 5000)));
+  assert.deepEqual([results.filter((result) => result === "done").length, calls], [1, 1]);
+  assert.equal((await getPayment(pool, id))?.refundedCents, 5000);
+  assert.equal(await refundPayment(pool, counting, payment, -1), "invalid_amount");
+});
+
+test("searches treat wildcards as plain text and hide abandoned holds", async () => {
+  await createByAdmin(pool, MANUAL, NOW);
+  await verified({ date: SATURDAY });
+  assert.equal((await listReservations(pool, "upcoming", "pau", NOW)).length, 1);
+  assert.equal((await listReservations(pool, "upcoming", "%", NOW)).length, 0);
+  assert.equal((await listReservations(pool, "upcoming", "Test", NOW)).length, 0);
+});
+
+test("blocks and closures change the public calendar until removed", async () => {
+  await createByAdmin(pool, MANUAL, NOW);
+  assert.equal(await countReservations(pool, FRIDAY, FRIDAY, 630, 700), 1);
+  assert.equal(await countReservations(pool, FRIDAY, FRIDAY, 660, 700), 0);
+  await addBlock(pool, SATURDAY, 600, 720, "Calendly");
+  assert.ok(!(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+  const [block] = await listEntries(pool, "blocks", "2027-01-11");
+  await removeEntry(pool, "blocks", block.id);
+  assert.ok((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+  await addClosure(pool, FRIDAY, "2027-01-20", "Vacances");
+  assert.deepEqual(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW), []);
+  assert.equal((await listEntries(pool, "closures", "2027-01-20")).length, 1);
+  assert.equal((await listEntries(pool, "closures", "2027-01-21")).length, 0);
 });

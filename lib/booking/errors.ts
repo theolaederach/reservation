@@ -2,6 +2,8 @@ export type BookingErrorCode =
   | "activity_not_found"
   | "invalid_request"
   | "slot_unavailable"
+  | "slot_too_close"
+  | "no_rate"
   | "hold_expired"
   | "reservation_not_found"
   | "move_not_allowed";

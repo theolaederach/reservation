@@ -27,11 +27,12 @@ function escapeHtml(text: string): string {
  *
  * Args :
  * reservation (Reservation): reservation to describe.
+ * amountLabel (string): label of the price.
  *
  * Return :
  * Pairs of label and value (string[][])
  */
-function listFacts(reservation: Reservation): string[][] {
+function listFacts(reservation: Reservation, amountLabel: string = "Montant payé"): string[][] {
   const group: string = (Object.keys(PARTY_LABELS) as (keyof Party)[])
     .filter((band) => reservation.party[band] > 0)
     .map((band) => `${PARTY_LABELS[band]} : ${reservation.party[band]}`)
@@ -44,7 +45,7 @@ function listFacts(reservation: Reservation): string[][] {
   ];
   if (reservation.options.length > 0) facts.push(["Programme", reservation.options.join(", ")]);
   if (reservation.contact?.comment) facts.push(["Message", reservation.contact.comment]);
-  facts.push(["Montant payé", formatPrice(reservation.priceCents)]);
+  facts.push([amountLabel, formatPrice(reservation.priceCents)]);
   return facts;
 }
 
@@ -81,26 +82,46 @@ function composeMail(to: string, subject: string, intro: string[], facts: string
 }
 
 /**
+ * Create the calendar file attached to an email.
+ *
+ * Args :
+ * reservation (Reservation): confirmed reservation.
+ *
+ * Return :
+ * The attachment (object)
+ */
+function calendarFile(reservation: Reservation): NonNullable<Mail["attachments"]>[number] {
+  return {
+    filename: "reservation.ics",
+    content: buildIcs(reservation),
+    contentType: "text/calendar; charset=utf-8; method=PUBLISH",
+  };
+}
+
+/**
  * Write the confirmation sent to the customer, with the calendar file.
  *
  * Args :
  * reservation (Reservation): confirmed reservation.
  * isTest (boolean): true when the payment was simulated.
+ * isDue (boolean): true when the customer pays at the farm.
  *
  * Return :
  * The email (Mail)
  */
-export function buildConfirmationMail(reservation: Reservation, isTest: boolean): Mail {
+export function buildConfirmationMail(reservation: Reservation, isTest: boolean, isDue: boolean = false): Mail {
   const intro: string[] = [
     `Bonjour ${reservation.contact?.name ?? ""},`,
-    "Votre paiement est validé et votre réservation est confirmée.",
+    isDue
+      ? "Votre réservation est confirmée. Vous payez sur place."
+      : "Votre paiement est validé et votre réservation est confirmée.",
   ];
   if (isTest) intro.push("MODE TEST : aucun montant n'a été débité.");
   const mail: Mail = composeMail(
     reservation.contact?.email ?? "",
     `${isTest ? "[TEST] " : ""}Réservation confirmée - ${reservation.title}, ${formatDate(reservation.date)}`,
     intro,
-    listFacts(reservation),
+    listFacts(reservation, isDue ? "À payer sur place" : undefined),
     [
       `Adresse : ${FARM.street}, ${FARM.city}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
@@ -109,7 +130,7 @@ export function buildConfirmationMail(reservation: Reservation, isTest: boolean)
       `${FARM.name}, ${FARM.owner}`,
     ],
   );
-  return { ...mail, attachments: [{ filename: "reservation.ics", content: buildIcs(reservation), contentType: "text/calendar; charset=utf-8; method=PUBLISH" }] };
+  return { ...mail, attachments: [calendarFile(reservation)] };
 }
 
 /**
@@ -153,4 +174,56 @@ export function buildOrphanPaymentMail(reservation: Reservation, to: string): Ma
     [["Client", reservation.contact?.name ?? ""], ["Courriel", reservation.contact?.email ?? ""], ["Téléphone", reservation.contact?.phone ?? ""], ...listFacts(reservation)],
     [],
   );
+}
+
+export type ChangeNotice =
+  | { kind: "moved" }
+  | { kind: "postponed"; until: string }
+  | { kind: "cancelled" }
+  | { kind: "refunded"; amountCents: number; isOnline: boolean; isCancelled: boolean };
+
+/**
+ * Tell the customer about a change made by the farm.
+ *
+ * Args :
+ * reservation (Reservation): reservation after the change.
+ * notice (ChangeNotice): what changed.
+ *
+ * Return :
+ * The email (Mail)
+ */
+export function buildChangeMail(reservation: Reservation, notice: ChangeNotice): Mail {
+  let title: string;
+  let message: string;
+  switch (notice.kind) {
+    case "moved":
+      title = "Réservation déplacée";
+      message = "La ferme a déplacé votre réservation. Voici la nouvelle date.";
+      break;
+    case "postponed":
+      title = "Activité à replacer";
+      message =
+        "Nous devons malheureusement annuler votre activité à la date ci-dessous. Votre réservation reste valable : " +
+        `contactez-nous pour choisir une autre date, jusqu'au ${formatDate(notice.until)}.`;
+      break;
+    case "cancelled":
+      title = "Réservation annulée";
+      message = "Votre réservation est annulée.";
+      break;
+    case "refunded":
+      title = "Remboursement";
+      message = notice.isOnline
+        ? `Nous avons demandé le remboursement de ${formatPrice(notice.amountCents)} sur votre moyen de paiement. Il peut prendre quelques jours.`
+        : `La ferme a enregistré un remboursement de ${formatPrice(notice.amountCents)}.`;
+      if (notice.isCancelled) message += " Votre réservation est annulée.";
+      break;
+  }
+  const mail: Mail = composeMail(
+    reservation.contact?.email ?? "",
+    `${title} - ${reservation.title}, ${formatDate(reservation.date)}`,
+    [`Bonjour ${reservation.contact?.name ?? ""},`, message],
+    listFacts(reservation, "Montant de la réservation"),
+    [`Pour toute question : ${FARM.phone} ou ${FARM.email}`, `${FARM.name}, ${FARM.owner}`],
+  );
+  return notice.kind === "moved" ? { ...mail, attachments: [calendarFile(reservation)] } : mail;
 }

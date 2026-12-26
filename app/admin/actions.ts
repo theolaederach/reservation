@@ -1,0 +1,387 @@
+"use server";
+
+import { refresh } from "next/cache";
+import { redirect } from "next/navigation";
+import {
+  addBlock, addClosure, addSpecialHours, countReservations, removeEntry,
+} from "@/lib/admin/calendar";
+import { readAmount, readCount, readText, readTime } from "@/lib/admin/forms";
+import type { ActionResult } from "@/lib/admin/forms";
+import {
+  cancelReservation, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+} from "@/lib/admin/reservations";
+import type { Payment } from "@/lib/admin/reservations";
+import { clearAdminToken, readAdminToken, requireAdmin, writeAdminToken } from "@/lib/admin-session";
+import { loginAdmin } from "@/lib/auth/admin";
+import type { LoginResult } from "@/lib/auth/admin";
+import { deleteSession } from "@/lib/auth/sessions";
+import { normaliseContact, validateContact } from "@/lib/booking/contact";
+import type { ContactFields } from "@/lib/booking/contact";
+import { BookingError } from "@/lib/booking/errors";
+import type { BookingErrorCode } from "@/lib/booking/errors";
+import { getReservation } from "@/lib/booking/reservations";
+import type { Reservation } from "@/lib/booking/reservations";
+import { farmToday, isValidDate } from "@/lib/booking/time";
+import { getPool } from "@/lib/db/pool";
+import { formatPrice } from "@/lib/format";
+import { logger } from "@/lib/logger";
+import { sendMail } from "@/lib/mail/mailer";
+import type { Mail } from "@/lib/mail/mailer";
+import { buildChangeMail, buildConfirmationMail } from "@/lib/mail/reservation";
+import type { ChangeNotice } from "@/lib/mail/reservation";
+import { mollie } from "@/lib/payments/mollie";
+
+const ERRORS: Partial<Record<BookingErrorCode, string>> = {
+  invalid_request: "Vérifiez la date, l'heure et le groupe. La date ne peut pas être passée.",
+  slot_unavailable: "Une autre réservation ou un blocage occupe déjà cette plage.",
+  slot_too_close: "Il manque la marge habituelle avec une autre réservation. Cochez la case pour l'accepter.",
+  no_rate: "Aucun tarif ne correspond à ce groupe et à cette durée. Indiquez un prix.",
+  move_not_allowed: "L'état de cette réservation ne le permet plus. Rechargez la page.",
+};
+const SERVER_ERROR: ActionResult = { isOk: false, message: "Une erreur est survenue. Rechargez la page pour vérifier l'état actuel." };
+
+const failure = (message: string): ActionResult => ({ isOk: false, message });
+
+/**
+ * Turn an error into a message for the admin.
+ *
+ * Args :
+ * error (unknown): caught error.
+ *
+ * Return :
+ * The result to display (ActionResult)
+ */
+function explain(error: unknown): ActionResult {
+  const known: string | undefined = error instanceof BookingError ? ERRORS[error.code] : undefined;
+  if (known) return failure(known);
+  logger.error("Admin action failed", { error });
+  return SERVER_ERROR;
+}
+
+/**
+ * Send an email after a change. A failure never undoes the change.
+ *
+ * Args :
+ * mail (Mail): email to send.
+ *
+ * Return :
+ * A sentence about the email, to add to the result (Promise<string>)
+ */
+async function notify(mail: Mail): Promise<string> {
+  if (!mail.to) return "Aucune adresse courriel : prévenez le client par téléphone.";
+  try {
+    await sendMail(mail);
+    return "Le client est prévenu par courriel.";
+  } catch (error) {
+    logger.error("Customer could not be notified", { error });
+    return "Attention : le courriel n'a pas pu être envoyé, prévenez le client.";
+  }
+}
+
+/**
+ * Tell the customer about a change of their reservation.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ * notice (ChangeNotice): what changed.
+ *
+ * Return :
+ * A sentence about the email (Promise<string>)
+ */
+async function notifyChange(publicId: string, notice: ChangeNotice): Promise<string> {
+  const reservation: Reservation | null = await getReservation(getPool(), publicId);
+  return reservation ? notify(buildChangeMail(reservation, notice)) : "";
+}
+
+/**
+ * Open the panel with the shared password.
+ *
+ * Args :
+ * form (FormData): submitted password.
+ *
+ * Return :
+ * The reason of a refusal (Promise<ActionResult>)
+ */
+export async function signInAdmin(form: FormData): Promise<ActionResult> {
+  try {
+    const password: FormDataEntryValue | null = form.get("password");
+    const result: LoginResult = await loginAdmin(getPool(), typeof password === "string" ? password : "");
+    if ("error" in result) {
+      const messages: Record<typeof result.error, string> = {
+        wrong_password: "Mot de passe incorrect.",
+        locked: "Trop d'essais. Attendez 15 minutes avant de recommencer.",
+        not_configured: "Aucun mot de passe n'est défini. Lancez « npm run admin:set-password » sur le serveur.",
+      };
+      if (result.error === "locked") logger.warn("Admin login locked");
+      return failure(messages[result.error]);
+    }
+    await writeAdminToken(result.token);
+  } catch (error) {
+    return explain(error);
+  }
+  redirect("/admin");
+}
+
+/**
+ * Close the admin session of this browser.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function signOutAdmin(): Promise<void> {
+  const token: string | null = await readAdminToken();
+  if (token) await deleteSession(getPool(), token);
+  await clearAdminToken();
+  redirect("/admin/connexion");
+}
+
+/**
+ * Move a reservation to another date or time.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ * form (FormData): new date and time.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function moveReservation(publicId: string, form: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const startMinute: number = readTime(form, "start");
+  if (Number.isNaN(startMinute)) return failure("Indiquez une heure.");
+  try {
+    await moveByAdmin(getPool(), publicId, readText(form, "date"), startMinute, form.has("allowClose"));
+    const mail: string = await notifyChange(publicId, { kind: "moved" });
+    refresh();
+    return { isOk: true, message: `Réservation déplacée. ${mail}` };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Cancel for the farm and ask the customer to agree on another date.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function postponeReservation(publicId: string): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    const until: string = await postponeByFarm(getPool(), publicId);
+    const mail: string = await notifyChange(publicId, { kind: "postponed", until });
+    refresh();
+    return { isOk: true, message: `Le créneau est libéré et la réservation est à replacer. ${mail}` };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Cancel a reservation for good, without a refund.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function cancelByAdmin(publicId: string): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    if (!(await cancelReservation(getPool(), publicId))) throw new BookingError("move_not_allowed");
+    const mail: string = await notifyChange(publicId, { kind: "cancelled" });
+    refresh();
+    return { isOk: true, message: `Réservation annulée. ${mail}` };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Refund a payment, and cancel the reservation when asked.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ * form (FormData): amount and cancellation choice.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function refundReservation(publicId: string, form: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    const reservation: Reservation | null = await getReservation(getPool(), publicId);
+    const payment: Payment | null = reservation ? await getPayment(getPool(), reservation.id) : null;
+    if (!payment) return failure("Cette réservation n'a pas de paiement.");
+    const amountCents: number = readAmount(form, "amount");
+    const result = await refundPayment(getPool(), mollie, payment, amountCents);
+    if (result === "invalid_amount") return failure("Le montant dépasse ce qui peut encore être remboursé.");
+    if (result === "refused") return failure("Mollie a refusé le remboursement. Vérifiez le solde et le paiement dans Mollie.");
+    if (result === "unknown") {
+      return failure("Mollie n'a pas répondu clairement. Vérifiez dans Mollie si le remboursement existe avant de réessayer.");
+    }
+    const isCancelled: boolean = form.has("cancel") && (await cancelReservation(getPool(), publicId));
+    const mail: string = await notifyChange(publicId, {
+      kind: "refunded", amountCents, isOnline: payment.providerId !== null, isCancelled,
+    });
+    refresh();
+    return {
+      isOk: true,
+      message: `${formatPrice(amountCents)} ${payment.providerId ? "en cours de remboursement par Mollie" : "enregistrés comme remboursés"}.${isCancelled ? " Réservation annulée." : ""} ${mail}`,
+    };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Record a payment received at the farm.
+ *
+ * Args :
+ * paymentId (number): payment to update.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function confirmOnSitePayment(paymentId: number): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    const isChanged: boolean = await markPaidOnSite(getPool(), Number(paymentId));
+    refresh();
+    return isChanged ? { isOk: true, message: "Paiement enregistré." } : failure("Ce paiement a déjà changé.");
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Record a booking taken by phone or on site.
+ *
+ * Args :
+ * form (FormData): details of the booking.
+ *
+ * Return :
+ * The reason of a refusal, a success opens the reservation (Promise<ActionResult>)
+ */
+export async function createReservation(form: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const contact: ContactFields = normaliseContact({
+    name: readText(form, "name"), email: readText(form, "email"), phone: readText(form, "phone"),
+    comment: readText(form, "comment"),
+  });
+  const errors = validateContact(contact);
+  // Someone who calls may have no email address
+  if (!contact.email) delete errors.email;
+  const firstError: string | undefined = Object.values(errors)[0];
+  if (firstError) return failure(firstError);
+
+  const startMinute: number = readTime(form, "start");
+  const priceCents: number | null = readText(form, "price") ? readAmount(form, "price") : null;
+  const activityId: number = readCount(form, "activity");
+  const durationMinutes: number = readCount(form, "duration");
+  if ([startMinute, activityId, durationMinutes].some(Number.isNaN)) return failure("Indiquez l'activité, l'heure et la durée.");
+  if (Number.isNaN(priceCents)) return failure("Indiquez un prix valable, par exemple 80 ou 82.50.");
+
+  const isPaid: boolean = form.has("isPaid");
+  let publicId: string;
+  try {
+    publicId = await createByAdmin(getPool(), {
+      activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, priceCents, isPaid,
+      allowClose: form.has("allowClose"),
+      party: {
+        babies: readCount(form, "babies"), children: readCount(form, "children"), teens: readCount(form, "teens"),
+        adults: readCount(form, "adults"), seniors: readCount(form, "seniors"),
+      },
+    });
+    const reservation: Reservation | null = await getReservation(getPool(), publicId);
+    if (reservation && contact.email) await notify(buildConfirmationMail(reservation, false, !isPaid));
+  } catch (error) {
+    return explain(error);
+  }
+  redirect(`/admin/reservations/${publicId}`);
+}
+
+/**
+ * Warn about reservations already present in a period.
+ *
+ * Args :
+ * count (number): number of reservations.
+ *
+ * Return :
+ * The warning, or an empty text (string)
+ */
+function warnAbout(count: number): string {
+  return count > 0 ? ` Attention : ${count} réservation(s) existent déjà sur cette période et restent valables.` : "";
+}
+
+/**
+ * Add a blocked slot, closed days or special hours.
+ *
+ * Args :
+ * kind (string): type of entry.
+ * form (FormData): dates, times and label.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function addCalendarEntry(
+  kind: "blocks" | "closures" | "special_hours", form: FormData,
+): Promise<ActionResult> {
+  await requireAdmin();
+  const date: string = readText(form, "date");
+  const label: string = readText(form, "label").slice(0, 120);
+  if (!isValidDate(date) || date < farmToday(new Date())) return failure("Indiquez une date à venir.");
+  try {
+    let warning: string = "";
+    if (kind === "closures") {
+      const dateTo: string = readText(form, "dateTo") || date;
+      if (!isValidDate(dateTo) || dateTo < date) return failure("La fin doit suivre le début.");
+      if (!label) return failure("Indiquez un motif, par exemple Noël.");
+      await addClosure(getPool(), date, dateTo, label);
+      warning = warnAbout(await countReservations(getPool(), date, dateTo));
+    } else {
+      const start: number = readTime(form, "start");
+      const end: number = readTime(form, "end");
+      if (!(start < end)) return failure("Indiquez une heure de fin après le début.");
+      if (kind === "blocks") {
+        await addBlock(getPool(), date, start, end, label);
+        warning = warnAbout(await countReservations(getPool(), date, date, start, end));
+      } else {
+        await addSpecialHours(getPool(), date, start, end);
+      }
+    }
+    refresh();
+    return { isOk: true, message: `Enregistré.${warning}` };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Remove an exception from the calendar.
+ *
+ * Args :
+ * kind (string): type of entry.
+ * id (number): entry to remove.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function deleteCalendarEntry(
+  kind: "blocks" | "closures" | "special_hours", id: number,
+): Promise<ActionResult> {
+  await requireAdmin();
+  // Arguments come from the browser, so their types prove nothing
+  if (!["blocks", "closures", "special_hours"].includes(kind) || !Number.isInteger(id)) return SERVER_ERROR;
+  try {
+    await removeEntry(getPool(), kind, id);
+    refresh();
+    return { isOk: true, message: "Supprimé." };
+  } catch (error) {
+    return explain(error);
+  }
+}

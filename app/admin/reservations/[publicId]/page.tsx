@@ -1,0 +1,111 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { connection } from "next/server";
+import { cancelByAdmin, confirmOnSitePayment, moveReservation, postponeReservation, refundReservation } from "@/app/admin/actions";
+import { AdminForm } from "@/components/admin/admin-form";
+import { AdminPage, Card } from "@/components/admin/admin-page";
+import { Checkbox, Field } from "@/components/admin/fields";
+import { ReservationSummary } from "@/components/reservation-summary";
+import { describePayment, STATUS_LABELS } from "@/lib/admin/labels";
+import { getPayment } from "@/lib/admin/reservations";
+import type { Payment } from "@/lib/admin/reservations";
+import { requireAdmin } from "@/lib/admin-session";
+import { getReservation } from "@/lib/booking/reservations";
+import type { Reservation } from "@/lib/booking/reservations";
+import { farmToday } from "@/lib/booking/time";
+import { listAgeBands } from "@/lib/content/activities";
+import { getPool } from "@/lib/db/pool";
+import { formatDate } from "@/lib/format";
+
+export const instant = false;
+export const metadata: Metadata = { title: "Réservation", robots: { index: false } };
+
+/**
+ * One reservation with the actions of the farm.
+ *
+ * Args :
+ * params (Promise): public identifier of the reservation.
+ *
+ * Return :
+ * The page (Promise<JSX.Element>)
+ */
+export default async function AdminReservationPage({ params }: PageProps<"/admin/reservations/[publicId]">) {
+  await connection();
+  await requireAdmin();
+  const { publicId } = await params;
+  const reservation: Reservation | null = await getReservation(getPool(), publicId);
+  if (!reservation) notFound();
+  const payment: Payment | null = await getPayment(getPool(), reservation.id);
+  const { contact, status } = reservation;
+  const isActive: boolean = status === "confirmed" || status === "to_reschedule";
+  const refundableCents: number = payment?.status === "paid" ? payment.amountCents - payment.refundedCents : 0;
+
+  return (
+    <AdminPage title={contact?.name || "Réservation"}>
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <Card title={STATUS_LABELS[status]}>
+          {status === "to_reschedule" && reservation.rescheduleUntil && (
+            <p className="mb-4 rounded-md bg-meadow-light p-3">Nouvelle date possible jusqu&apos;au {formatDate(reservation.rescheduleUntil)}.</p>
+          )}
+          <ReservationSummary reservation={reservation} ageBands={await listAgeBands(getPool())} />
+          <dl className="mt-2 space-y-2 border-t border-bark/20 pt-4">
+            <div><dt className="inline font-bold">Paiement : </dt><dd className="inline">{describePayment(payment)}</dd></div>
+            {contact?.email && <div><dt className="inline font-bold">Courriel : </dt><dd className="inline break-all"><a className="underline" href={`mailto:${contact.email}`}>{contact.email}</a></dd></div>}
+            {contact?.phone && <div><dt className="inline font-bold">Téléphone : </dt><dd className="inline"><a className="underline" href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`}>{contact.phone}</a></dd></div>}
+            {contact?.comment && <div><dt className="font-bold">Message</dt><dd className="whitespace-pre-line break-words">{contact.comment}</dd></div>}
+          </dl>
+        </Card>
+        <div className="space-y-6">
+          {payment?.status === "open" && !payment.providerId && isActive && (
+            <Card title="Paiement sur place">
+              <AdminForm action={confirmOnSitePayment.bind(null, payment.id)} submitLabel="Marquer comme payé" />
+            </Card>
+          )}
+          {isActive && (
+            <Card title={status === "to_reschedule" ? "Replacer" : "Déplacer"}>
+              <AdminForm action={moveReservation.bind(null, publicId)} submitLabel="Enregistrer la nouvelle date">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Date" name="date" type="date" min={farmToday(new Date())} required />
+                  <Field label="Heure de début" name="start" type="time" required />
+                </div>
+                <Checkbox name="allowClose">Accepter moins de 30 minutes de marge</Checkbox>
+                <p className="text-sm">Les horaires d&apos;ouverture ne sont pas vérifiés. Le client reçoit la nouvelle date par courriel.</p>
+              </AdminForm>
+            </Card>
+          )}
+          {refundableCents > 0 && (
+            <Card title="Rembourser">
+              <AdminForm
+                // The suggested amount follows each refund
+                key={refundableCents}
+                action={refundReservation.bind(null, publicId)}
+                submitLabel="Rembourser"
+                confirmation="Confirmer ce remboursement ? Il ne peut pas être annulé ici."
+              >
+                <Field label="Montant en CHF" name="amount" inputMode="decimal" defaultValue={(refundableCents / 100).toFixed(2)} required />
+                {isActive && <Checkbox name="cancel" isChecked>Annuler aussi la réservation et libérer le créneau</Checkbox>}
+                {!payment?.providerId && <p className="text-sm">Payé sur place : rendez l&apos;argent vous-même, le site ne fait que l&apos;enregistrer.</p>}
+              </AdminForm>
+            </Card>
+          )}
+          {isActive && (
+            <Card title="Annuler">
+              <div className="space-y-6">
+                {status === "confirmed" && (
+                  <div className="space-y-2">
+                    <p className="text-sm">La ferme ne peut pas assurer l&apos;activité : le client garde son paiement et a 12 mois pour choisir une autre date avec vous.</p>
+                    <AdminForm action={postponeReservation.bind(null, publicId)} submitLabel="Annuler et proposer une autre date" confirmation="Annuler cette date et prévenir le client ?" isDiscreet />
+                  </div>
+                )}
+                <div className="space-y-2">
+                  <p className="text-sm">Annulation définitive, sans remboursement.</p>
+                  <AdminForm action={cancelByAdmin.bind(null, publicId)} submitLabel="Annuler définitivement" confirmation="Annuler définitivement, sans remboursement ?" isDiscreet />
+                </div>
+              </div>
+            </Card>
+          )}
+        </div>
+      </div>
+    </AdminPage>
+  );
+}

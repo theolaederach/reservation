@@ -1,0 +1,357 @@
+import { randomUUID } from "node:crypto";
+import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { getBusyPeriods, getSettings, lockDate } from "../booking/calendar.ts";
+import type { Queryable, Settings } from "../booking/calendar.ts";
+import type { ContactFields } from "../booking/contact.ts";
+import { BookingError } from "../booking/errors.ts";
+import { getQuotes, isValidParty } from "../booking/pricing.ts";
+import type { Party } from "../booking/pricing.ts";
+import { getRates } from "../booking/reservations.ts";
+import type { ReservationStatus } from "../booking/reservations.ts";
+import { farmToday, isValidDate } from "../booking/time.ts";
+import { withTransaction } from "../db/pool.ts";
+import { logger } from "../logger.ts";
+import { PaymentRefusedError } from "../payments/mollie.ts";
+import type { PaymentProvider } from "../payments/mollie.ts";
+
+export type ListView = "upcoming" | "todo" | "past" | "cancelled";
+
+export type Payment = {
+  id: number;
+  providerId: string | null;
+  status: string;
+  amountCents: number;
+  refundedCents: number;
+  isTest: boolean;
+};
+
+export type ReservationLine = {
+  publicId: string;
+  status: ReservationStatus;
+  title: string;
+  date: string;
+  startMinute: number;
+  endMinute: number;
+  name: string;
+  phone: string;
+  people: number;
+  priceCents: number;
+  payment: Payment | null;
+};
+
+export type ManualBooking = {
+  activityId: number;
+  date: string;
+  startMinute: number;
+  durationMinutes: number;
+  party: Party;
+  contact: ContactFields;
+  priceCents: number | null;
+  isPaid: boolean;
+  allowClose: boolean;
+};
+
+const PAYMENT_COLUMNS = `p.id AS payment_id, p.mollie_id, p.status AS payment_status, p.amount_cents, p.refunded_cents, p.is_test`;
+const PAYMENT_JOIN = "LEFT JOIN payments p ON p.id = (SELECT MAX(id) FROM payments WHERE reservation_id = r.id)";
+
+/**
+ * Convert the payment columns of a row.
+ *
+ * Args :
+ * row (RowDataPacket): row that contains the payment columns.
+ *
+ * Return :
+ * The payment, or null when there is none (Payment | null)
+ */
+function toPayment(row: RowDataPacket): Payment | null {
+  if (row.payment_id === null) return null;
+  return {
+    id: row.payment_id, providerId: row.mollie_id, status: row.payment_status, amountCents: row.amount_cents,
+    refundedCents: row.refunded_cents, isTest: Boolean(row.is_test),
+  };
+}
+
+/**
+ * List reservations for the panel.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * view (ListView): group of reservations to show.
+ * search (string): name, email or phone, which searches every group when set.
+ * now (Date): current instant.
+ *
+ * Return :
+ * At most 200 reservations (Promise<ReservationLine[]>)
+ */
+export async function listReservations(
+  db: Queryable, view: ListView, search: string = "", now: Date = new Date(),
+): Promise<ReservationLine[]> {
+  const today: string = farmToday(now);
+  // Money received for a slot that is no longer reserved needs an answer
+  const orphan: string = "(r.status = 'released' AND p.status = 'paid' AND p.refunded_cents < p.amount_cents)";
+  const views: Record<ListView, [string, unknown[], string]> = {
+    upcoming: ["r.status IN ('confirmed', 'awaiting_payment') AND r.date >= ?", [today], "ASC"],
+    todo: [`r.status = 'to_reschedule' OR ${orphan}`, [], "ASC"],
+    past: ["r.status = 'confirmed' AND r.date < ?", [today], "DESC"],
+    cancelled: ["r.status = 'cancelled'", [], "DESC"],
+  };
+  let [condition, values, order] = views[view];
+  if (search) {
+    // Escape the wildcards, so they are searched as plain characters
+    const pattern: string = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
+    condition = `(r.status NOT IN ('hold', 'released') OR ${orphan})
+      AND (r.contact_name LIKE ? OR r.contact_email LIKE ? OR r.contact_phone LIKE ?)`;
+    values = [pattern, pattern, pattern];
+    order = "DESC";
+  }
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT r.*, a.title, ${PAYMENT_COLUMNS} FROM reservations r
+     JOIN activities a ON a.id = r.activity_id ${PAYMENT_JOIN}
+     WHERE ${condition} ORDER BY r.date ${order}, r.start_minute ${order} LIMIT 200`,
+    values,
+  );
+  return rows.map((row) => ({
+    publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
+    endMinute: row.end_minute, name: row.contact_name ?? "", phone: row.contact_phone ?? "",
+    people: row.babies + row.children + row.teens + row.adults + row.seniors, priceCents: row.price_cents,
+    payment: toPayment(row),
+  }));
+}
+
+/**
+ * Read the payment of a reservation.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * reservationId (number): reservation to read.
+ *
+ * Return :
+ * The payment, or null when there is none (Promise<Payment | null>)
+ */
+export async function getPayment(db: Queryable, reservationId: number): Promise<Payment | null> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT ${PAYMENT_COLUMNS} FROM reservations r ${PAYMENT_JOIN} WHERE r.id = ?`,
+    [reservationId],
+  );
+  return rows[0] ? toPayment(rows[0]) : null;
+}
+
+/**
+ * Check that the admin can use a period. Opening hours and closures do not apply.
+ *
+ * Args :
+ * connection (PoolConnection): connection that locked the date.
+ * date (string): local date as "YYYY-MM-DD".
+ * startMinute (number): start in minutes since midnight.
+ * endMinute (number): end in minutes since midnight.
+ * allowClose (boolean): true to accept less than the usual margin.
+ * now (Date): current instant.
+ * ignoredReservationId (number): reservation being moved, 0 for none.
+ *
+ * Return :
+ * Nothing, an error explains a refusal (Promise<void>)
+ */
+async function checkPeriod(
+  connection: PoolConnection, date: string, startMinute: number, endMinute: number, allowClose: boolean, now: Date,
+  ignoredReservationId: number = 0,
+): Promise<void> {
+  const settings: Settings = await getSettings(connection);
+  const busy = await getBusyPeriods(connection, [date, date], now, ignoredReservationId);
+  const touches = (margin: number): boolean =>
+    busy.some((period) => startMinute < period.end + margin && endMinute > period.start - margin);
+  if (touches(0)) throw new BookingError("slot_unavailable");
+  if (!allowClose && touches(settings.bufferMinutes)) throw new BookingError("slot_too_close");
+}
+
+/**
+ * Move a reservation from the panel. The customer keeps their own move.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * date (string): new local date as "YYYY-MM-DD".
+ * startMinute (number): new start in minutes since midnight.
+ * allowClose (boolean): true to accept less than the usual margin.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function moveByAdmin(
+  pool: Pool, publicId: string, date: string, startMinute: number, allowClose: boolean, now: Date = new Date(),
+): Promise<void> {
+  if (!isValidDate(date) || date < farmToday(now)) throw new BookingError("invalid_request");
+  await withTransaction(pool, async (connection) => {
+    await lockDate(connection, date);
+    const [rows] = await connection.query<RowDataPacket[]>(
+      "SELECT * FROM reservations WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule') FOR UPDATE",
+      [publicId],
+    );
+    const reservation: RowDataPacket | undefined = rows[0];
+    if (!reservation) throw new BookingError("move_not_allowed");
+    const endMinute: number = startMinute + reservation.end_minute - reservation.start_minute;
+    if (endMinute > 1440) throw new BookingError("invalid_request");
+    await checkPeriod(connection, date, startMinute, endMinute, allowClose, now, reservation.id);
+    await connection.query(
+      `UPDATE reservations SET date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+         calendar_sequence = calendar_sequence + 1, reschedule_until = NULL, reminder_sent_at = NULL WHERE id = ?`,
+      [date, startMinute, endMinute, reservation.id],
+    );
+  });
+}
+
+/**
+ * Cancel for the farm: the customer has 12 months to agree on another date.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The last possible date as "YYYY-MM-DD" (Promise<string>)
+ */
+export async function postponeByFarm(pool: Pool, publicId: string, now: Date = new Date()): Promise<string> {
+  const limit = new Date(`${farmToday(now)}T00:00:00Z`);
+  limit.setUTCFullYear(limit.getUTCFullYear() + 1);
+  const until: string = limit.toISOString().slice(0, 10);
+  const [result] = await pool.query<ResultSetHeader>(
+    "UPDATE reservations SET status = 'to_reschedule', reschedule_until = ? WHERE public_id = ? AND status = 'confirmed'",
+    [until, publicId],
+  );
+  if (result.affectedRows === 0) throw new BookingError("move_not_allowed");
+  return until;
+}
+
+/**
+ * Cancel for good and free the slot. Money is handled by a separate refund.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * True when the reservation changed (Promise<boolean>)
+ */
+export async function cancelReservation(pool: Pool, publicId: string): Promise<boolean> {
+  const [result] = await pool.query<ResultSetHeader>(
+    "UPDATE reservations SET status = 'cancelled' WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule')",
+    [publicId],
+  );
+  return result.affectedRows > 0;
+}
+
+/**
+ * Record a booking taken by the farm, paid on site.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * booking (ManualBooking): details typed by the admin.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The public identifier of the reservation (Promise<string>)
+ */
+export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Date = new Date()): Promise<string> {
+  const { party, contact, date, startMinute, durationMinutes } = booking;
+  const endMinute: number = startMinute + durationMinutes;
+  const people: number = party.children + party.teens + party.adults + party.seniors;
+  if (!isValidDate(date) || date < farmToday(now) || durationMinutes <= 0 || endMinute > 1440 || !isValidParty(party) || people === 0) {
+    throw new BookingError("invalid_request");
+  }
+  return withTransaction(pool, async (connection) => {
+    const priceCents: number | undefined =
+      booking.priceCents ??
+      getQuotes(await getRates(connection, booking.activityId), party).find(
+        (quote) => quote.durationMinutes === durationMinutes,
+      )?.priceCents;
+    if (priceCents === undefined) throw new BookingError("no_rate");
+    await lockDate(connection, date);
+    await checkPeriod(connection, date, startMinute, endMinute, booking.allowClose, now);
+
+    let userId: number | null = null;
+    if (contact.email) {
+      // Existing details stay: the customer typed them, and only a code gives access to the account
+      const [user] = await connection.query<ResultSetHeader>(
+        `INSERT INTO users (email, name, phone, created_at) VALUES (?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+        [contact.email, contact.name, contact.phone, now],
+      );
+      userId = user.insertId;
+    }
+    const publicId: string = randomUUID();
+    const [inserted] = await connection.query<ResultSetHeader>(
+      `INSERT INTO reservations
+         (public_id, activity_id, user_id, status, date, start_minute, end_minute, babies, children, teens, adults,
+          seniors, price_cents, contact_name, contact_email, contact_phone, comment, created_at)
+       VALUES (?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        publicId, booking.activityId, userId, date, startMinute, endMinute, party.babies, party.children, party.teens,
+        party.adults, party.seniors, priceCents, contact.name, contact.email || null, contact.phone,
+        contact.comment || null, now,
+      ],
+    );
+    await connection.query(
+      `INSERT INTO payments (reservation_id, mollie_id, status, amount_cents, is_test, created_at, updated_at)
+       VALUES (?, NULL, ?, ?, FALSE, ?, ?)`,
+      [inserted.insertId, booking.isPaid ? "paid" : "open", priceCents, now, now],
+    );
+    return publicId;
+  });
+}
+
+/**
+ * Record that a payment expected at the farm was received.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * paymentId (number): payment to update.
+ *
+ * Return :
+ * True when the payment changed (Promise<boolean>)
+ */
+export async function markPaidOnSite(pool: Pool, paymentId: number): Promise<boolean> {
+  // An online payment can only be confirmed by Mollie
+  const [result] = await pool.query<ResultSetHeader>(
+    "UPDATE payments SET status = 'paid', updated_at = UTC_TIMESTAMP() WHERE id = ? AND mollie_id IS NULL AND status = 'open'",
+    [paymentId],
+  );
+  return result.affectedRows > 0;
+}
+
+/**
+ * Refund all or part of a payment. A payment made on site is only recorded.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * provider (PaymentProvider): payment service.
+ * payment (Payment): payment to refund.
+ * amountCents (number): amount to give back.
+ *
+ * Return :
+ * "done", or why nothing is certain (Promise<"done" | "invalid_amount" | "refused" | "unknown">)
+ */
+export async function refundPayment(
+  pool: Pool, provider: PaymentProvider, payment: Payment, amountCents: number,
+): Promise<"done" | "invalid_amount" | "refused" | "unknown"> {
+  if (!Number.isSafeInteger(amountCents) || amountCents <= 0) return "invalid_amount";
+  // Reserve the amount first, so two clicks can never give back more than the payment
+  const [reserved] = await pool.query<ResultSetHeader>(
+    `UPDATE payments SET refunded_cents = refunded_cents + ?, updated_at = UTC_TIMESTAMP()
+     WHERE id = ? AND status = 'paid' AND refunded_cents + ? <= amount_cents`,
+    [amountCents, payment.id, amountCents],
+  );
+  if (reserved.affectedRows === 0) return "invalid_amount";
+  if (payment.providerId === null) return "done";
+  try {
+    await provider.refund(payment.providerId, amountCents);
+    return "done";
+  } catch (error) {
+    logger.error("Refund failed", { error, providerId: payment.providerId });
+    // If Mollie did accept it, its webhook will write the right amount again
+    await pool.query("UPDATE payments SET refunded_cents = GREATEST(refunded_cents, ?) - ? WHERE id = ?", [
+      amountCents, amountCents, payment.id,
+    ]);
+    return error instanceof PaymentRefusedError ? "refused" : "unknown";
+  }
+}

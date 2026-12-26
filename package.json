@@ -11,6 +11,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --env-file=.env.local --test tests/*.test.ts",
     "fake:mollie": "node scripts/fake-mollie.ts",
+    "admin:set-password": "node --env-file-if-exists=.env.production --env-file-if-exists=.env.local scripts/set-admin-password.ts",
     "db:migrate": "node --env-file-if-exists=.env.production --env-file-if-exists=.env.local scripts/migrate.ts"
   },
   "dependencies": {

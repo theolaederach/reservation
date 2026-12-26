@@ -16,6 +16,8 @@
 - [ ] Replace the placeholder on `/conditions` with the validated texts
 - [ ] Limit how many emails one visitor can trigger (each address is already limited to 5 codes per hour)
 - [ ] Limit how many slots one visitor can hold in a short time
+- [ ] Let customers choose a new date online: until then, the emails ask them to contact the farm
+- [ ] Edit activities, prices and usual hours in the admin panel
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité" on the main site
