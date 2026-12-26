@@ -7,6 +7,7 @@ import { formatDate, formatTime } from "../format.ts";
 import { logger } from "../logger.ts";
 import type { Mail } from "../mail/mailer.ts";
 import { buildConfirmationMail, buildFarmMail, buildOrphanPaymentMail } from "../mail/reservation.ts";
+import { sendOnce } from "../mail/send-once.ts";
 import type { PaymentProvider, ProviderPayment } from "./mollie.ts";
 
 type Send = (mail: Mail) => Promise<void>;
@@ -52,38 +53,6 @@ export async function startPayment(
   } catch (error) {
     // The customer never saw a payment page, so the slot becomes a normal hold again
     await unlockPayment(pool, publicId);
-    throw error;
-  }
-}
-
-/**
- * Send an email once, even when several requests try at the same time.
- *
- * Args :
- * pool (Pool): database pool.
- * reservationId (number): reservation concerned by the email.
- * column (string): column that records the sending.
- * send (function): sends the email.
- *
- * Return :
- * Nothing (Promise<void>)
- */
-async function sendOnce(
-  pool: Pool,
-  reservationId: number,
-  column: "confirmation_sent_at" | "farm_notified_at",
-  send: () => Promise<void>,
-): Promise<void> {
-  const [claimed] = await pool.query<ResultSetHeader>(
-    `UPDATE reservations SET ${column} = UTC_TIMESTAMP() WHERE id = ? AND ${column} IS NULL`,
-    [reservationId],
-  );
-  if (claimed.affectedRows === 0) return;
-  try {
-    await send();
-  } catch (error) {
-    // Give the claim back, so the next attempt can send it
-    await pool.query(`UPDATE reservations SET ${column} = NULL WHERE id = ?`, [reservationId]);
     throw error;
   }
 }

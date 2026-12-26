@@ -2,7 +2,7 @@
 
 Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
 
-> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds, the calendar, activity pages, prices, hours and delays. Customers can see and move their bookings. Reminders do not exist yet. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
+> **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds, the calendar, activity pages, prices, hours and delays. Customers can see and move their bookings. A reminder leaves 48 hours before the activity. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
 Related documents:
 
@@ -53,7 +53,7 @@ npm run db:migrate
 npm test
 ```
 
-No email is really sent during development: read them on <http://localhost:8025>.
+Without `SMTP_HOST`, no email is really sent: they go to the local fake server (Mailpit). Read them on <http://localhost:8025>.
 
 The tests erase `reservation_test`, never the development database. `docker compose down` stops the database and keeps its data.
 
@@ -81,7 +81,7 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `DATABASE_URL` | `mysql://user:password@host:3306/reservation` | MariaDB connection. URL-encode special characters in the password |
 | `MOLLIE_API_KEY` | `test_...` or `live_...` | The prefix selects test or live mode |
 | `MOLLIE_API_URL` | Leave unset | Local fake server only, refused with a live key |
-| `SMTP_HOST`, `SMTP_PORT` | From the Infomaniak Manager | Mail server |
+| `SMTP_HOST`, `SMTP_PORT` | From the Infomaniak Manager | Mail server. Required in production: without `SMTP_HOST`, emails go to the fake server on `127.0.0.1:1025` |
 | `SMTP_USER`, `SMTP_PASSWORD` | `reservation@fermelesbiolles.ch` | Mailbox credentials |
 | `MAIL_FROM` | `reservation@fermelesbiolles.ch` | Sender address |
 | `MAIL_NOTIFY` | Farm mailbox | Receives booking notifications |
@@ -174,7 +174,7 @@ In the Manager, open **Outils avancés** > **Planificateur de tâches** and call
 https://reservation.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
-It checks payments whose webhook was lost and sends missing confirmations. The 48-hour reminders are _(planned)_. Slot availability does not depend on it: expired holds are ignored on each request.
+It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Slot availability does not depend on it: expired holds are ignored on each request.
 
 ### 7. Check, then go live _(planned)_
 

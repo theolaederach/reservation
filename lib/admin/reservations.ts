@@ -6,7 +6,7 @@ import type { ContactFields } from "../booking/contact.ts";
 import { BookingError } from "../booking/errors.ts";
 import { getQuotes, isValidParty } from "../booking/pricing.ts";
 import type { Party } from "../booking/pricing.ts";
-import { getRates } from "../booking/reservations.ts";
+import { getReminderAfterMove, getRates } from "../booking/reservations.ts";
 import type { ReservationStatus } from "../booking/reservations.ts";
 import { farmToday, isValidDate } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
@@ -194,8 +194,8 @@ export async function moveByAdmin(
     await checkPeriod(connection, date, startMinute, endMinute, allowClose, now, reservation.id);
     await connection.query(
       `UPDATE reservations SET date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
-         calendar_sequence = calendar_sequence + 1, reschedule_until = NULL, reminder_sent_at = NULL WHERE id = ?`,
-      [date, startMinute, endMinute, reservation.id],
+         calendar_sequence = calendar_sequence + 1, reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
+      [date, startMinute, endMinute, getReminderAfterMove(date, startMinute, now), reservation.id],
     );
   });
 }

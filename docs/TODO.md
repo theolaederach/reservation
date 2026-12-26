@@ -16,7 +16,6 @@
 - [ ] Replace the placeholder on `/conditions` with the validated texts
 - [ ] Limit how many emails one visitor can trigger (each address is already limited to 5 codes per hour)
 - [ ] Limit how many slots one visitor can hold in a short time
-- [ ] Send the 48-hour reminder from the recurring task
 - [ ] Provide a private iCalendar feed for the farm
 - [ ] Delete expired sessions, codes and holds from the recurring task
 - [ ] Block existing Calendly appointments by hand in the admin panel
