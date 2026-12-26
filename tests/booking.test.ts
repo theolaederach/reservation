@@ -1,0 +1,61 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { getQuotes } from "../lib/booking/pricing.ts";
+import type { Party, Rate } from "../lib/booking/pricing.ts";
+import { getStartTimes } from "../lib/booking/slots.ts";
+import type { SlotRules } from "../lib/booking/slots.ts";
+import { isoWeekday, isValidDate, toInstant } from "../lib/booking/time.ts";
+
+const NOBODY: Party = { babies: 0, children: 0, teens: 0, adults: 0, seniors: 0 };
+const RATE: Rate = {
+  durationMinutes: 60, minPeople: 1, maxPeople: 20, maxChildren: null, baseCents: 0, minimumCents: 0,
+  includedChildren: 0, includedAdults: 0, extraChildCents: 0, extraAdultCents: 0, isDefault: true, notice: null,
+};
+const MORNING = [{ start: 600, end: 720 }];
+const AFTERNOON = [{ start: 810, end: 1110 }];
+const rules = (durationMinutes: number): SlotRules => ({
+  durationMinutes, shortestMinutes: 60, bufferMinutes: 30, stepMinutes: 30,
+});
+
+test("a morning visit starts at 10:00 or 11:00, never 10:30", () => {
+  assert.deepEqual(getStartTimes(MORNING, [], rules(60)), [600, 660]);
+});
+
+test("an activity longer than the window is not offered", () => {
+  assert.deepEqual(getStartTimes(MORNING, [], rules(180)), []);
+});
+
+test("middle starts keep a useful gap on both sides", () => {
+  // Gaps of at least 90 minutes are required before and after
+  assert.deepEqual(getStartTimes(AFTERNOON, [], rules(60)), [810, 900, 930, 960, 1050]);
+});
+
+test("a booking keeps 30 free minutes on each side", () => {
+  const starts: number[] = getStartTimes(AFTERNOON, [{ start: 930, end: 990 }], rules(60));
+  assert.deepEqual(starts, [810, 840, 1020, 1050]);
+});
+
+test("babies are free and per-person prices respect the minimum", () => {
+  const rate: Rate = { ...RATE, extraChildCents: 800, minimumCents: 16000 };
+  assert.deepEqual(getQuotes([rate], { ...NOBODY, babies: 2 }), []);
+  assert.equal(getQuotes([rate], { ...NOBODY, children: 5, babies: 2 })[0].priceCents, 16000);
+  assert.equal(getQuotes([rate], { ...NOBODY, children: 20 })[0].priceCents, 16000);
+});
+
+test("invalid group sizes give no quote", () => {
+  assert.deepEqual(getQuotes([RATE], { ...NOBODY, children: 5, adults: -1 }), []);
+  assert.deepEqual(getQuotes([RATE], { ...NOBODY, children: 1.5 }), []);
+});
+
+test("local time follows daylight saving time", () => {
+  assert.equal(toInstant("2027-01-15", 600).toISOString(), "2027-01-15T09:00:00.000Z");
+  assert.equal(toInstant("2027-07-16", 600).toISOString(), "2027-07-16T08:00:00.000Z");
+  assert.equal(toInstant("2027-03-28", 600).toISOString(), "2027-03-28T08:00:00.000Z");
+});
+
+test("dates are validated", () => {
+  assert.equal(isValidDate("2027-02-29"), false);
+  assert.equal(isValidDate("2028-02-29"), true);
+  assert.equal(isValidDate("tomorrow"), false);
+  assert.equal(isoWeekday("2027-01-17"), 7);
+});

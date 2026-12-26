@@ -1,0 +1,21 @@
+# Local development database only
+services:
+  db:
+    image: mariadb:11
+    ports:
+      - "127.0.0.1:3306:3306"
+    environment:
+      MARIADB_DATABASE: reservation
+      MARIADB_USER: reservation
+      MARIADB_PASSWORD: local-only
+      MARIADB_RANDOM_ROOT_PASSWORD: "1"
+    volumes:
+      - db-data:/var/lib/mysql
+      - ./docker/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 2s
+      retries: 30
+
+volumes:
+  db-data:

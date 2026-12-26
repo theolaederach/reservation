@@ -1,0 +1,114 @@
+# Conditions et confidentialité
+
+> **Brouillon à valider par la ferme, non publié.** Ce texte n'est pas un avis juridique. Les points marqués **[À VALIDER]** demandent une décision ou une vérification.
+
+## Conditions de réservation
+
+### 1. Exploitant
+
+Ferme les Biolles, Alexandra Läderach
+Les Biolles 7, 1580 Oleyres, Suisse
+alex.l@fermelesbiolles.ch, +41 76 822 97 09
+
+### 2. Réservation
+
+- La réservation se fait en ligne, au moins 24 heures avant l'activité.
+- Le créneau choisi est bloqué pendant 15 minutes, le temps de vérifier l'adresse courriel et de lancer le paiement.
+- La réservation est confirmée dès que le paiement est validé. Une confirmation est envoyée par courriel.
+- Pour un groupe dès 21 personnes ou un événement spécial, il faut contacter la ferme.
+
+### 3. Prix et paiement
+
+- Les prix sont indiqués en francs suisses (CHF). Le total est affiché avant le paiement.
+- La ferme n'est pas assujettie à la TVA. Aucune TVA n'est facturée.
+- Le montant complet est payé en ligne, par l'intermédiaire de Mollie.
+
+### 4. Nombre de participants
+
+- Les adultes comptent dans la taille du groupe, car ils participent aussi à l'activité. Les enfants de moins de 1 an ne sont pas comptés.
+- Pour les balades équestres et les anniversaires, 2 adultes sont compris dans le forfait. Les adultes supplémentaires paient le supplément affiché.
+- Le nombre annoncé doit être exact. **[À VALIDER : que se passe-t-il si le groupe est plus grand que prévu ?]**
+
+### 5. Déplacement par le client
+
+- Le client peut déplacer sa réservation une fois, jusqu'à 24 heures avant l'activité.
+- L'activité, la durée et le groupe restent identiques.
+- Le site ne propose pas de remboursement automatique. Toute demande doit être adressée à la ferme.
+
+### 6. Absence ou empêchement tardif
+
+À moins de 24 heures de l'activité, ou en cas d'absence, le montant payé reste dû. La ferme peut accorder une exception. **[À VALIDER : maladie ou accident avec certificat ?]**
+
+### 7. Annulation par la ferme
+
+- Si la ferme doit annuler, par exemple à cause de la météo ou d'une maladie, elle prévient le client par courriel.
+- Le client peut choisir une nouvelle date pendant 12 mois. Ce report ne compte pas comme son déplacement.
+- S'il préfère un remboursement, il contacte la ferme. **[À VALIDER : préciser que la ferme rembourse alors le montant complet. Refuser ce remboursement pourrait être contestable.]**
+
+### 8. Sécurité
+
+- Des chaussures fermées et des vêtements adaptés à la météo sont obligatoires.
+- Les participants respectent les consignes de la ferme et les animaux.
+- Les enfants restent sous la responsabilité des adultes qui les accompagnent.
+- Chaque participant doit être couvert par une assurance accident. **[À VALIDER, ainsi que l'assurance responsabilité civile de la ferme.]**
+
+### 9. Droit applicable
+
+Le droit suisse s'applique. Les fors impératifs prévus par la loi sont réservés. **[À VALIDER : for souhaité.]**
+
+## Politique de confidentialité
+
+### 1. Responsable du traitement
+
+Ferme les Biolles, à l'adresse indiquée ci-dessus.
+
+### 2. Données collectées
+
+| Données | Utilisation |
+| --- | --- |
+| Nom, courriel, téléphone | Gérer la réservation et contacter le client |
+| Activité, date, nombre de personnes et tranches d'âge | Préparer l'activité et calculer le prix |
+| Commentaire facultatif | Adapter l'activité |
+| État et référence du paiement | Confirmer, comptabiliser ou rembourser |
+| Données de connexion et journaux techniques | Sécuriser le site |
+| Inscription à la newsletter, facultative | Envoyer des nouvelles de la ferme |
+
+Le client ne doit indiquer dans le commentaire que les informations de santé nécessaires à l'accueil des participants.
+
+La ferme ne reçoit ni n'enregistre les numéros complets des cartes bancaires. Le paiement est traité par Mollie.
+
+### 3. Prestataires
+
+- **Infomaniak** (Suisse) : hébergement, base de données et courriels.
+- **Mollie** (Pays-Bas) : paiements et remboursements.
+
+Les données ne sont pas vendues.
+
+### 4. Durée de conservation
+
+| Données | Durée |
+| --- | --- |
+| Réservations et pièces comptables | 10 ans |
+| Réservations non payées | 30 jours **[À VALIDER]** |
+| Codes de connexion | 10 minutes |
+| Commentaires | 12 mois après l'activité **[À VALIDER]** |
+| Newsletter | Jusqu'à la désinscription |
+
+### 5. Cookies
+
+Le site utilise uniquement les cookies nécessaires à la connexion et à la réservation. Il n'utilise ni publicité ni suivi statistique.
+
+### 6. Droits
+
+Chacun peut demander l'accès à ses données, leur correction ou leur suppression, dans les limites des obligations légales de conservation. La demande se fait à alex.l@fermelesbiolles.ch. Il est aussi possible de s'adresser au Préposé fédéral à la protection des données et à la transparence (PFPDT).
+
+### 7. Newsletter
+
+L'inscription est facultative et séparée de l'acceptation des conditions. Elle peut être retirée à tout moment.
+
+## Cases à cocher lors de la réservation
+
+- **Obligatoire :** « J'accepte les conditions de réservation et j'ai lu la politique de confidentialité. »
+- **Facultative, non cochée par défaut :** « Je souhaite recevoir la newsletter de la ferme. »
+
+Dernière mise à jour : **[DATE DE VALIDATION]**
