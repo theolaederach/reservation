@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
-import type { Rate } from "../booking/pricing.ts";
-import { getRates } from "../booking/reservations.ts";
+import type { AgeCode, Rate } from "../booking/pricing.ts";
+import { AGE_CODES } from "../booking/pricing.ts";
+import { getRates, toExcludedAges } from "../booking/reservations.ts";
 import { withTransaction } from "../db/pool.ts";
 import { formatDuration } from "../format.ts";
 import { AdminError } from "./forms.ts";
@@ -28,6 +29,8 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
   isPackage: boolean;
   rates: Rate[];
   optionLabels: string[];
+  excludedAges: AgeCode[];
+  advisedAge: number | null;
 };
 
 // Addresses used by the site itself, which would hide an activity with the same one
@@ -74,6 +77,8 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
     isActive: Boolean(row.is_active), isPackage: row.pricing_model !== "grid",
     rates: rates.sort((a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes),
     optionLabels: options.map((option) => option.label),
+    excludedAges: toExcludedAges(row),
+    advisedAge: row.advised_age,
   };
 }
 
@@ -308,6 +313,33 @@ export async function saveRates(pool: Pool, id: number, isPackage: boolean, rate
         rate.includedChildren, rate.includedAdults, rate.extraChildCents, rate.extraAdultCents, rate.isDefault, rate.notice,
       ])],
     );
+  });
+}
+
+/**
+ * Choose the age bands that cannot book an activity online, and the advised minimum age.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * id (number): activity to change.
+ * excludedAges (AgeCode[]): refused age bands, empty to accept everybody.
+ * advisedAge (number | null): age under which the activity is advised against, null for no advice.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveAges(
+  pool: Pool, id: number, excludedAges: AgeCode[], advisedAge: number | null,
+): Promise<void> {
+  // Babies never count, so a group needs at least one other age band
+  if (AGE_CODES.every((code) => code === "babies" || excludedAges.includes(code))) {
+    throw new AdminError("Gardez au moins une tranche d'âge dès 1 an. Pour fermer l'activité, masquez sa page.");
+  }
+  await withTransaction(pool, async (connection) => {
+    await lockActivity(connection, id);
+    await connection.query("UPDATE activities SET excluded_ages = ?, advised_age = ? WHERE id = ?", [
+      excludedAges.join(","), advisedAge, id,
+    ]);
   });
 }
 

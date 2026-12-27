@@ -7,8 +7,8 @@ import { getAvailableStarts, getSettings, lockDate } from "./calendar.ts";
 import type { Queryable, Settings } from "./calendar.ts";
 import type { ContactFields } from "./contact.ts";
 import { BookingError } from "./errors.ts";
-import { getQuotes } from "./pricing.ts";
-import type { Party, Quote, Rate } from "./pricing.ts";
+import { getQuotes, isPartyAllowed } from "./pricing.ts";
+import type { AgeCode, Party, Quote, Rate } from "./pricing.ts";
 import { farmToday, isValidDate, toInstant } from "./time.ts";
 
 const MAX_ACTIVE_HOLDS_PER_VISITOR = 3;
@@ -90,6 +90,20 @@ export async function getRates(db: Queryable, activityId: number): Promise<Rate[
 }
 
 /**
+ * Read the age bands refused by an activity.
+ *
+ * Args :
+ * row (RowDataPacket): row of the activities table.
+ *
+ * Return :
+ * The refused age bands (AgeCode[])
+ */
+export function toExcludedAges(row: RowDataPacket): AgeCode[] {
+  // The driver returns a SET column as text separated by commas
+  return row.excluded_ages ? row.excluded_ages.split(",") : [];
+}
+
+/**
  * Refuse a hold when the visitor blocks too many slots, even with several browsers.
  *
  * Args :
@@ -131,11 +145,12 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
 
   return withTransaction(pool, async (connection) => {
     const [activities] = await connection.query<RowDataPacket[]>(
-      "SELECT id FROM activities WHERE slug = ? AND is_active",
+      "SELECT id, excluded_ages FROM activities WHERE slug = ? AND is_active",
       [request.slug],
     );
     if (!activities[0]) throw new BookingError("activity_not_found");
     const activityId: number = activities[0].id;
+    if (!isPartyAllowed(request.party, toExcludedAges(activities[0]))) throw new BookingError("invalid_request");
 
     // The price always comes from the database, never from the browser
     const quotes: Quote[] = getQuotes(await getRates(connection, activityId), request.party);
@@ -172,15 +187,15 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     const settings: Settings = await getSettings(connection);
     const publicId: string = randomUUID();
     const expiresAt: Date = new Date(now.getTime() + settings.holdMinutes * 60_000);
-    const { babies, children, teens, adults, seniors } = request.party;
+    const { babies, children, juniors, teens, adults } = request.party;
     const [inserted] = await connection.query<ResultSetHeader>(
       `INSERT INTO reservations
          (public_id, activity_id, status, date, start_minute, end_minute, holder_hash, visitor_hash, hold_expires_at,
-          babies, children, teens, adults, seniors, price_cents, created_at)
+          babies, children, juniors, teens, adults, price_cents, created_at)
        VALUES (?, ?, 'hold', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         publicId, activityId, request.date, request.startMinute, request.startMinute + request.durationMinutes,
-        holderHash, request.visitorHash, expiresAt, babies, children, teens, adults, seniors, quote.priceCents, now,
+        holderHash, request.visitorHash, expiresAt, babies, children, juniors, teens, adults, quote.priceCents, now,
       ],
     );
     if (optionIds.length > 0) {
@@ -231,7 +246,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     startMinute: row.start_minute,
     endMinute: row.end_minute,
     party: {
-      babies: row.babies, children: row.children, teens: row.teens, adults: row.adults, seniors: row.seniors,
+      babies: row.babies, children: row.children, juniors: row.juniors, teens: row.teens, adults: row.adults,
     },
     options: options.map((option) => option.label),
     contact:

@@ -96,7 +96,7 @@ The admin password is not an environment variable: only its hash is stored, in t
 
 ### Test on a phone
 
-Connect the phone to the same network and open the `Network` address shown by `npm run dev`, such as `http://192.168.1.20:3000`. Restart `npm run dev` after changing network. Payment does not work this way: `APP_URL` and the fake Mollie server use this computer's local address.
+Connect the phone to the same network and open the `Network` address shown by `npm run dev`, such as `http://192.168.1.20:3000`. Restart `npm run dev` after changing network. To pay from the phone, set `APP_URL` in `.env.local` to that same address and run `npm run fake:mollie`. Then use this address on the computer too, because cookies are not shared with `localhost`. A firewall must allow TCP ports 3000 and 4010 from the local network.
 
 ### Customer area
 
@@ -127,7 +127,8 @@ A visitor is recognised by the last address of the `X-Forwarded-For` header, wri
 
 Set the password with `npm run admin:set-password`, then open `/admin`. After 10 wrong passwords, login is blocked for 15 minutes for everyone, but open sessions keep working. Running the command again removes the block.
 
-- **Activités** (`/admin/activites`): texts, address, photo, prices, durations, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
+- **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
+- **Agenda** (`/admin/agenda`): blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
 - **Réglages** (`/admin/reglages`): usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
 
 Uploaded photos are resized, stripped of their metadata and stored in the database, so its backups include them. When adding a page folder under `app/`, add its name to `RESERVED_SLUGS` in `lib/admin/activities.ts`: a test checks it.
@@ -244,3 +245,9 @@ Backups contain customer data. Store them outside the web folder, restrict acces
 - [Infomaniak: configure a Node.js site](https://www.infomaniak.com/fr/support/faq/2535/web-hosting-nodejs-modify-a-sites-configuration-in-manager)
 - [Infomaniak: task scheduler](https://www.infomaniak.com/en/support/faq/2161/schedule-tasks-on-your-web-hosting)
 - [Mollie: testing](https://docs.mollie.com/docs/testing)
+
+## License
+
+Copyright © 2026 Théo Laederach. All rights reserved.
+
+The code is public for reference only. The name, logo, texts and photos belong to Ferme Les Biolles.

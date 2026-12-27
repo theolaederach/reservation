@@ -11,7 +11,7 @@ import type { SlotRules } from "../lib/booking/slots.ts";
 import { formatDate, formatDuration, formatPrice, formatTime, parseDuration } from "../lib/format.ts";
 import { addMonths, datesOfMonth, farmToday, isoWeekday, isValidDate, toInstant } from "../lib/booking/time.ts";
 
-const NOBODY: Party = { babies: 0, children: 0, teens: 0, adults: 0, seniors: 0 };
+const NOBODY: Party = { babies: 0, children: 0, juniors: 0, teens: 0, adults: 0 };
 const RATE: Rate = {
   durationMinutes: 60, minPeople: 1, maxPeople: 20, maxChildren: null, baseCents: 0, minimumCents: 0,
   includedChildren: 0, includedAdults: 0, extraChildCents: 0, extraAdultCents: 0, isDefault: true, notice: null,

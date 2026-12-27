@@ -1,10 +1,15 @@
 export type Party = {
   babies: number;
   children: number;
+  juniors: number;
   teens: number;
   adults: number;
-  seniors: number;
 };
+
+export type AgeCode = keyof Party;
+
+// Youngest first
+export const AGE_CODES: AgeCode[] = ["babies", "children", "juniors", "teens", "adults"];
 
 export type Rate = {
   durationMinutes: number;
@@ -38,9 +43,36 @@ export type Quote = {
  * True when the group is usable (boolean)
  */
 export function isValidParty(party: Party): boolean {
-  return [party.babies, party.children, party.teens, party.adults, party.seniors].every(
+  return AGE_CODES.map((code) => party[code]).every(
     (count) => Number.isSafeInteger(count) && count >= 0 && count <= 1000,
   );
+}
+
+/**
+ * Count the people who pay. Babies under one year old never count.
+ *
+ * Args :
+ * party (Party): number of people per age band.
+ *
+ * Return :
+ * The size of the group (number)
+ */
+export function countPeople(party: Party): number {
+  return party.children + party.juniors + party.teens + party.adults;
+}
+
+/**
+ * Check that nobody in a group belongs to an age band refused by the activity.
+ *
+ * Args :
+ * party (Party): number of people per age band.
+ * excludedAges (AgeCode[]): age bands that cannot book the activity.
+ *
+ * Return :
+ * True when everybody can take part (boolean)
+ */
+export function isPartyAllowed(party: Party, excludedAges: AgeCode[]): boolean {
+  return excludedAges.every((code) => party[code] === 0);
 }
 
 /**
@@ -55,10 +87,9 @@ export function isValidParty(party: Party): boolean {
  */
 export function getQuotes(rates: Rate[], party: Party): Quote[] {
   if (!isValidParty(party)) return [];
-  // Babies under one year old never count
-  const children: number = party.children + party.teens;
-  const adults: number = party.adults + party.seniors;
-  const people: number = children + adults;
+  const people: number = countPeople(party);
+  const adults: number = party.adults;
+  const children: number = people - adults;
 
   return rates
     .filter((rate) => people >= rate.minPeople && people <= rate.maxPeople)

@@ -3,13 +3,15 @@
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import {
-  createActivity, deleteActivity, saveOptions, savePhoto, saveRates, setActivityVisibility, updateActivityTexts,
+  createActivity, deleteActivity, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility, updateActivityTexts,
 } from "@/lib/admin/activities";
 import type { ActivityTexts } from "@/lib/admin/activities";
 import { AdminError, readLimitedCount, readLimitedText, readRates, readText, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import { preparePhoto } from "@/lib/admin/images";
 import { saveAdultsInfo, saveDelays, saveWeek } from "@/lib/admin/settings";
+import { AGE_CODES } from "@/lib/booking/pricing";
+import type { AgeCode } from "@/lib/booking/pricing";
 import { requireAdmin } from "@/lib/admin-session";
 import { getPool } from "@/lib/db/pool";
 import { logger } from "@/lib/logger";
@@ -195,6 +197,27 @@ export async function saveActivityOptions(id: number, form: FormData): Promise<A
     const labels: string[] = readText(form, "options").split(/\r\n?|\n/).map((label) => label.trim()).filter(Boolean);
     await saveOptions(getPool(), Number(id), labels);
     return "Programme enregistré.";
+  });
+}
+
+/**
+ * Save the age bands that can book an activity and the advised minimum age.
+ *
+ * Args :
+ * id (number): activity to change.
+ * form (FormData): one ticked box per accepted age band, and the advised age.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveActivityAges(id: number, form: FormData): Promise<ActionResult> {
+  return run(async () => {
+    const excludedAges: AgeCode[] = AGE_CODES.filter((code) => !form.has(`age-${code}`));
+    const advisedAge: number | null = readText(form, "advisedAge")
+      ? readLimitedCount(form, "advisedAge", "Âge conseillé", [1, 99])
+      : null;
+    await saveAges(getPool(), Number(id), excludedAges, advisedAge);
+    return "Âges enregistrés. Les réservations existantes restent valables.";
   });
 }
 

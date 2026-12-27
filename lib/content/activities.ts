@@ -1,7 +1,8 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
-import type { Party, Rate } from "../booking/pricing.ts";
-import { getRates } from "../booking/reservations.ts";
+import type { AgeCode, Rate } from "../booking/pricing.ts";
+import { getRates, toExcludedAges } from "../booking/reservations.ts";
+import type { Interval } from "../booking/slots.ts";
 import { formatTime } from "../format.ts";
 
 export type ActivitySummary = {
@@ -22,10 +23,13 @@ export type Activity = ActivitySummary & {
   priceNote: string | null;
   rates: Rate[];
   options: ActivityOption[];
+  excludedAges: AgeCode[];
+  // Younger children are advised against, not refused. Null for no advice.
+  advisedAge: number | null;
 };
 
 export type AgeBand = {
-  code: keyof Party;
+  code: AgeCode;
   label: string;
   ages: string;
 };
@@ -88,6 +92,8 @@ export async function getActivity(db: Queryable, slug: string): Promise<Activity
     priceNote: row.price_note,
     rates: await getRates(db, row.id),
     options: options.map((option) => ({ id: option.id, label: option.label })),
+    excludedAges: toExcludedAges(row),
+    advisedAge: row.advised_age,
   };
 }
 
@@ -126,6 +132,23 @@ export async function getAdultsInfo(db: Queryable): Promise<string> {
 }
 
 /**
+ * Describe the open days of a week.
+ *
+ * Args :
+ * week (Interval[][]): periods of each day, Monday first.
+ *
+ * Return :
+ * One entry per open weekday (OpeningDay[])
+ */
+export function describeWeek(week: Interval[][]): OpeningDay[] {
+  return week.flatMap((periods, index) => {
+    if (periods.length === 0) return [];
+    const hours: string = periods.map((period) => `${formatTime(period.start)} - ${formatTime(period.end)}`).join(", ");
+    return [{ weekday: WEEKDAYS[index], hours }];
+  });
+}
+
+/**
  * List the usual opening hours of the farm.
  *
  * Args :
@@ -138,10 +161,7 @@ export async function listOpeningDays(db: Queryable): Promise<OpeningDay[]> {
   const [rows] = await db.query<RowDataPacket[]>(
     "SELECT * FROM opening_hours WHERE activity_id IS NULL ORDER BY weekday, start_minute",
   );
-  const days: Map<number, string[]> = new Map();
-  for (const row of rows) {
-    const period: string = `${formatTime(row.start_minute)} - ${formatTime(row.end_minute)}`;
-    days.set(row.weekday, [...(days.get(row.weekday) ?? []), period]);
-  }
-  return [...days].map(([weekday, periods]) => ({ weekday: WEEKDAYS[weekday - 1], hours: periods.join(", ") }));
+  return describeWeek(WEEKDAYS.map((_, index) =>
+    rows.filter((row) => row.weekday === index + 1).map((row) => ({ start: row.start_minute, end: row.end_minute })),
+  ));
 }

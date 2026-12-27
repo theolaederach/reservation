@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { BookingError } from "@/lib/booking/errors";
+import { AGE_CODES } from "@/lib/booking/pricing";
 import type { Party } from "@/lib/booking/pricing";
 import { createHold, releaseHold } from "@/lib/booking/reservations";
 import { getVisitorHash } from "@/lib/current-visitor";
@@ -40,7 +41,7 @@ function isSlotChoice(value: unknown): value is SlotChoice {
     choice.optionIds.every(Number.isInteger) &&
     typeof party === "object" &&
     party !== null &&
-    [party.babies, party.children, party.teens, party.adults, party.seniors].every(Number.isInteger)
+    AGE_CODES.every((code) => Number.isInteger(party[code]))
   );
 }
 

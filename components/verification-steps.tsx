@@ -11,7 +11,7 @@ import { FARM } from "@/lib/farm";
 import { formatPrice } from "@/lib/format";
 
 const INPUT_STYLE = "mt-1 w-full rounded-md border border-bark bg-white px-3 py-2.5 aria-invalid:border-red-800";
-const BUTTON_STYLE = "w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40";
+const BUTTON_STYLE = "w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:cursor-not-allowed disabled:bg-neutral-500 disabled:opacity-60";
 const LINK_STYLE = "text-bark underline disabled:opacity-40";
 
 /**
@@ -64,6 +64,7 @@ function ContactForm({
     },
     { errors: {}, message: "", values: { ...initial, newsletter: false, terms: false } },
   );
+  const [hasAccepted, setHasAccepted] = useState<boolean>(false);
   const { errors, values } = state;
   const errorProps = (id: keyof ContactState["errors"]) =>
     errors[id] ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {};
@@ -96,7 +97,7 @@ function ContactForm({
 
       <div className="space-y-3">
         <label className="flex gap-3">
-          <input type="checkbox" name="terms" defaultChecked={values.terms} className="mt-0.5 size-5 shrink-0 accent-bark" {...errorProps("terms")} />
+          <input type="checkbox" name="terms" autoComplete="off" defaultChecked={values.terms} onChange={(event) => setHasAccepted(event.target.checked)} className="mt-0.5 size-5 shrink-0 accent-bark" {...errorProps("terms")} />
           <span>
             J&apos;accepte les conditions de réservation et j&apos;ai lu la politique de confidentialité (
             <Link href="/conditions" target="_blank" className="underline">lire les textes</Link>).
@@ -110,7 +111,10 @@ function ContactForm({
       </div>
 
       {state.message && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{state.message}</p>}
-      <button type="submit" disabled={isPending} className={BUTTON_STYLE}>{isPending ? "Envoi…" : "Continuer"}</button>
+      {!hasAccepted && <p id="terms-hint" className="text-sm">Acceptez les conditions de réservation pour continuer.</p>}
+      <button type="submit" disabled={isPending || !hasAccepted} aria-describedby={hasAccepted ? undefined : "terms-hint"} className={BUTTON_STYLE}>
+        {isPending ? "Envoi…" : "Continuer"}
+      </button>
     </form>
   );
 }

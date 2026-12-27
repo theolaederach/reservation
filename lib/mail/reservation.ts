@@ -7,7 +7,7 @@ import { formatDate, formatPrice, formatTime } from "../format.ts";
 import type { Mail } from "./mailer.ts";
 
 const PARTY_LABELS: Record<keyof Party, string> = {
-  babies: "moins de 1 an", children: "enfants", teens: "adolescents", adults: "adultes", seniors: "seniors",
+  babies: "moins de 1 an", children: "enfants", juniors: "jeunes", teens: "adolescents", adults: "adultes",
 };
 
 /**
