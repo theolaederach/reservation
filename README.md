@@ -85,8 +85,8 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `MOLLIE_API_KEY` | `test_...` or `live_...` | The prefix selects test or live mode |
 | `MOLLIE_API_URL` | Leave unset | Local fake server only, refused with a live key |
 | `SMTP_HOST`, `SMTP_PORT` | From the Infomaniak Manager | Mail server. Required in production: without `SMTP_HOST`, emails go to the fake server on `127.0.0.1:1025` |
-| `SMTP_USER`, `SMTP_PASSWORD` | `reservation@fermelesbiolles.ch` | Mailbox credentials |
-| `MAIL_FROM` | `reservation@fermelesbiolles.ch` | Sender address |
+| `SMTP_USER`, `SMTP_PASSWORD` | `noreply@fermelesbiolles.ch` | Mailbox credentials |
+| `MAIL_FROM` | `noreply@fermelesbiolles.ch` | Sender address. Answers go to the farm's own address |
 | `MAIL_NOTIFY` | Farm mailbox | Receives booking notifications |
 | `NEWSLETTER_DAILY_LIMIT` | `100` | Optional: most newsletter emails in 24 hours, 100 by default |
 | `CALDAV_URL` | Full address of one calendar | Optional: farm calendar that receives the reservations and blocks slots |
@@ -173,7 +173,7 @@ Two ways to test payments locally:
 ### 2. Create the database and mailbox _(planned)_
 
 1. Create a MariaDB database and a user limited to that database.
-2. Create the `reservation@fermelesbiolles.ch` mailbox.
+2. Create the `noreply@fermelesbiolles.ch` mailbox.
 3. Check that SPF and DKIM are active for the domain, otherwise emails may land in spam.
 
 ### 3. Add the configuration _(planned)_
