@@ -42,6 +42,7 @@ import type { CalendarClient } from "../lib/farm-calendar/caldav.ts";
 import { importBlocks } from "../lib/farm-calendar/import.ts";
 import { syncCalendar } from "../lib/farm-calendar/sync.ts";
 import { getActivity } from "../lib/content/activities.ts";
+import { deleteExpiredData } from "../lib/db/cleanup.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
@@ -549,6 +550,39 @@ test("the recurring task recovers lost webhooks and interrupted payments", async
   await lockForPayment(pool, publicId, "b".repeat(64), NOW);
   assert.equal((await processPendingPayments(pool, providerWith("open"), async () => {}, minutesLater(14))).freed, 0);
   assert.equal((await processPendingPayments(pool, providerWith("open"), async () => {}, minutesLater(15))).freed, 1);
+});
+
+test("expired sessions and old codes are deleted, valid ones stay", async () => {
+  const { userId } = await verified();
+  const token: string = await createCustomerSession(pool, userId, NOW);
+  await requestLoginCode(pool, "old@example.com", null, async () => {}, NOW);
+  const early = await deleteExpiredData(pool, minutesLater(60));
+  assert.deepEqual([early.sessions, early.codes], [0, 0]);
+  assert.ok(await getSessionCustomer(pool, token, minutesLater(60)));
+  const late = await deleteExpiredData(pool, minutesLater(30 * 24 * 60));
+  assert.deepEqual([late.sessions, late.codes], [1, 1]);
+});
+
+test("unpaid reservations are deleted after 30 days, never those that received money", async () => {
+  const month: number = 30 * 24 * 60;
+  const failed: string = await paying();
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
+  const abandoned = await createHold(pool, request(), NOW);
+  const { publicId: kept } = await confirmed({ startMinute: 810, holderToken: "b".repeat(64) });
+  assert.equal((await deleteExpiredData(pool, minutesLater(month))).reservations, 0);
+  assert.equal((await deleteExpiredData(pool, minutesLater(month + 1))).reservations, 2);
+  assert.equal(await getReservation(pool, failed), null);
+  assert.equal(await getReservation(pool, abandoned.publicId), null);
+  assert.equal((await getReservation(pool, kept))?.status, "confirmed");
+});
+
+test("a released reservation whose money arrived late is kept", async () => {
+  delete process.env.MAIL_NOTIFY;
+  const publicId: string = await paying();
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  assert.equal((await deleteExpiredData(pool, minutesLater(60 * 24 * 60))).reservations, 0);
+  assert.equal((await getReservation(pool, publicId))?.status, "released");
 });
 
 test("money received for a freed slot is reported to the farm once", async () => {

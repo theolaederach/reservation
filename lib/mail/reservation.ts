@@ -80,14 +80,14 @@ function customerLink(reservation: Reservation, label: string): MailLink {
  * Return :
  * The email (Mail)
  */
-function composeMail(
+export function composeMail(
   to: string, subject: string, intro: string[], facts: string[][], outro: string[], link?: MailLink,
 ): Mail {
   const paragraph = (text: string): string => `<p>${escapeHtml(text)}</p>`;
   const rows: string = facts
     .map(
       ([label, value]) =>
-        `<tr><th style="text-align:left;vertical-align:top;padding:6px 16px 6px 0">${label}</th>` +
+        `<tr><th style="text-align:left;vertical-align:top;padding:6px 16px 6px 0">${escapeHtml(label)}</th>` +
         `<td style="padding:6px 0;white-space:pre-line">${escapeHtml(value)}</td></tr>`,
     )
     .join("");

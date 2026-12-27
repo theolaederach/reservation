@@ -39,6 +39,20 @@ export function isValidEmail(email: string): boolean {
 }
 
 /**
+ * Check the form of a phone number, Swiss or foreign.
+ *
+ * Args :
+ * phone (string): normalised number.
+ *
+ * Return :
+ * True for a complete number (boolean)
+ */
+export function isValidPhone(phone: string): boolean {
+  const digits: number = phone.replace(/\D/g, "").length;
+  return /^\+?[\d ()./-]{1,29}$/.test(phone) && digits >= 9 && digits <= 15;
+}
+
+/**
  * Check the details of a customer.
  *
  * Args :
@@ -54,8 +68,7 @@ export function validateContact(fields: ContactFields): ContactErrors {
   if (!isValidEmail(fields.email)) {
     errors.email = "Indiquez une adresse complète, par exemple nom@exemple.ch.";
   }
-  const digits: number = fields.phone.replace(/\D/g, "").length;
-  if (!/^\+?[\d ()./-]{1,29}$/.test(fields.phone) || digits < 9 || digits > 15) {
+  if (!isValidPhone(fields.phone)) {
     errors.phone = "Indiquez un numéro complet, par exemple 079 123 45 67.";
   }
   if (fields.comment.length > 1000) errors.comment = "Limitez votre message à 1000 caractères.";

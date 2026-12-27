@@ -1,6 +1,5 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { signOutAdmin } from "@/app/admin/actions";
+import { AdminSidebar } from "@/components/admin/admin-sidebar";
 
 /**
  * Frame of the panel pages: navigation, title and content.
@@ -13,23 +12,14 @@ import { signOutAdmin } from "@/app/admin/actions";
  * The frame (JSX.Element)
  */
 export function AdminPage({ title, children }: { title: string; children: ReactNode }) {
-  const linkStyle: string = "rounded px-3 py-2 hover:bg-meadow-light";
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8">
-      <nav aria-label="Administration" className="flex flex-wrap items-center gap-1 rounded-lg bg-white p-2 text-sm font-bold shadow">
-        <Link href="/admin" className={linkStyle}>Réservations</Link>
-        <Link href="/admin/reservations/nouvelle" className={linkStyle}>Nouvelle réservation</Link>
-        <Link href="/admin/agenda" className={linkStyle}>Agenda</Link>
-        <Link href="/admin/annulation" className={linkStyle}>Annulation</Link>
-        <Link href="/admin/activites" className={linkStyle}>Activités</Link>
-        <Link href="/admin/newsletter" className={linkStyle}>Newsletter</Link>
-        <Link href="/admin/reglages" className={linkStyle}>Réglages</Link>
-        <form action={signOutAdmin} className="ml-auto">
-          <button type="submit" className={linkStyle}>Se déconnecter</button>
-        </form>
-      </nav>
-      <h1 className="mt-8 text-4xl font-semibold text-bark-dark">{title}</h1>
-      <div className="mt-6 space-y-6">{children}</div>
+    <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
+      <aside><AdminSidebar /></aside>
+      {/* Without a minimum of 0, wide content would push the page on small screens */}
+      <div className="min-w-0">
+        <h1 className="break-words text-4xl font-semibold text-bark-dark">{title}</h1>
+        <div className="mt-6 space-y-6">{children}</div>
+      </div>
     </div>
   );
 }

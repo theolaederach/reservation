@@ -1,5 +1,6 @@
 import nodemailer from "nodemailer";
 import type { Transporter } from "nodemailer";
+import { FARM } from "../farm.ts";
 import { logger } from "../logger.ts";
 
 export type Mail = {
@@ -36,7 +37,7 @@ export function readMailConfig(env: Record<string, string | undefined>): MailCon
   if (!host) {
     // Real credentials without a host are a mistake, not a wish to use the fake server
     if (user || pass) throw new Error("SMTP_HOST must be set with SMTP_USER and SMTP_PASSWORD");
-    return { host: "127.0.0.1", port: 1025, from: from || "reservation@fermelesbiolles.ch", isFake: true };
+    return { host: "127.0.0.1", port: 1025, from: from || "noreply@fermelesbiolles.ch", isFake: true };
   }
   if (!from) throw new Error("MAIL_FROM must be set with SMTP_HOST");
   if (Boolean(user) !== Boolean(pass)) throw new Error("SMTP_USER and SMTP_PASSWORD must be set together");
@@ -82,5 +83,6 @@ function getConnection(): { transporter: Transporter; from: string } {
  */
 export async function sendMail(mail: Mail): Promise<void> {
   const { transporter, from } = getConnection();
-  await transporter.sendMail({ from: { name: "Ferme Les Biolles", address: from }, ...mail });
+  // Nobody reads the sender address, so answers go to the farm unless the email names someone else
+  await transporter.sendMail({ from: { name: "Ferme Les Biolles", address: from }, ...mail, replyTo: mail.replyTo || FARM.email });
 }

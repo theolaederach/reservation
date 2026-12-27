@@ -26,9 +26,10 @@ export function uniqueEmails(emails: string[]): string[] {
  * The mailto link (string)
  */
 export function buildMailto({ to, bcc, subject, body }: Draft): string {
+  const hidden: string[] = uniqueEmails(bcc);
   const fields: string[] = [
     // Addresses are encoded one by one: the comma between them must stay readable
-    `bcc=${uniqueEmails(bcc).map(encodeURIComponent).join(",")}`,
+    ...(hidden.length > 0 ? [`bcc=${hidden.map(encodeURIComponent).join(",")}`] : []),
     `subject=${encodeURIComponent(subject)}`,
     // The mailto format asks for CRLF line breaks
     `body=${encodeURIComponent(body.replace(/\r\n?|\n/g, "\r\n"))}`,

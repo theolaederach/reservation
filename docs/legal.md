@@ -72,6 +72,7 @@ Ferme les Biolles, à l'adresse indiquée ci-dessus.
 | État et référence du paiement | Confirmer, comptabiliser ou rembourser |
 | Données de connexion et journaux techniques | Sécuriser le site |
 | Inscription à la newsletter, facultative | Envoyer des nouvelles de la ferme |
+| Candidature de stage : identité, naissance, adresse, nationalité, langue, situation, réponses, dates et CV facultatif | Examiner la candidature et contacter le candidat |
 
 Le client ne doit indiquer dans le commentaire que les informations de santé nécessaires à l'accueil des participants.
 
@@ -80,6 +81,7 @@ La ferme ne reçoit ni n'enregistre les numéros complets des cartes bancaires. 
 ### 3. Prestataires
 
 - **Infomaniak** (Suisse) : hébergement, base de données, courriels et agenda de la ferme.
+  Les candidatures de stage et les CV y sont aussi conservés. Seule la ferme les consulte.
 - **Mollie** (Pays-Bas) : paiements et remboursements.
 
 Les données ne sont pas vendues.
@@ -90,8 +92,9 @@ Les données ne sont pas vendues.
 | --- | --- |
 | Réservations et pièces comptables | 10 ans |
 | Réservations non payées | 30 jours **[À VALIDER]** |
-| Codes de connexion | 10 minutes |
+| Codes de connexion (valables 10 minutes) | 1 heure |
 | Empreinte de l'adresse IP, contre les abus | 24 heures |
+| Candidatures de stage et CV | **[À VALIDER : durée après un refus et après un stage]** |
 | Commentaires | 12 mois après l'activité **[À VALIDER]** |
 | Newsletter | Jusqu'à la désinscription |
 
@@ -106,6 +109,10 @@ Chacun peut demander l'accès à ses données, leur correction ou leur suppressi
 ### 7. Newsletter
 
 L'inscription est facultative et séparée de l'acceptation des conditions. Elle se fait lors d'une réservation ou sur la page `/newsletter`, après vérification de l'adresse par un code. Elle peut être retirée à tout moment, sur cette page ou par le lien présent dans chaque envoi.
+
+## Case à cocher lors d'une candidature de stage
+
+- **Obligatoire :** « J'accepte que mes données personnelles soient conservées par la Ferme Les Biolles dans le cadre de ma candidature, conformément à la Loi fédérale sur la protection des données (LPD). Ces données ne seront pas transmises à des tiers. » **[À VALIDER : l'hébergeur Infomaniak traite aussi ces données. Âge minimal de 14 ans : accord des parents pour les mineurs ?]**
 
 ## Cases à cocher lors de la réservation
 
