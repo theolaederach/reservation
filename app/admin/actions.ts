@@ -329,7 +329,7 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
  * The warning, or an empty text (string)
  */
 function warnAbout(count: number): string {
-  return count > 0 ? ` Attention : ${count} réservation(s) existent déjà sur cette période et restent valables.` : "";
+  return count > 0 ? ` Attention : ${count} réservation(s) existent déjà sur cette période et restent valables. Pour les annuler, utilisez la page Annulation.` : "";
 }
 
 /**

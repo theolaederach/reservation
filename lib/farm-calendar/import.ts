@@ -8,7 +8,7 @@ import { buildCalendarConflictMail } from "../mail/reservation.ts";
 import type { CalendarConflict } from "../mail/reservation.ts";
 import type { CalendarClient } from "./caldav.ts";
 import { isSiteEvent } from "./event.ts";
-import { withCalendarLock } from "./lock.ts";
+import { withLock } from "../db/lock.ts";
 import { parseEvents } from "./parse.ts";
 import type { DayPeriod } from "./parse.ts";
 
@@ -36,7 +36,7 @@ type SavedBlock = Block & { id: number };
 export async function importBlocks(
   pool: Pool, client: CalendarClient, send: (mail: Mail) => Promise<void>, now: Date = new Date(),
 ): Promise<ImportResult | null> {
-  return withCalendarLock(pool, async () => {
+  return withLock(pool, "calendar", async () => {
     const today: string = farmToday(now);
     const lastDate: string = `${addMonths(today.slice(0, 7), MONTHS_READ)}-01`;
     const files: string[] = await client.list(toInstant(today, 0), toInstant(addDays(lastDate, 1), 0));

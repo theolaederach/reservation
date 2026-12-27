@@ -11,7 +11,9 @@ import {
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
 import { AdminError } from "../lib/admin/forms.ts";
-import { getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
+import { cancelPeriod, listAffected } from "../lib/admin/cancellation.ts";
+import type { CancelledPeriod } from "../lib/admin/cancellation.ts";
+import { getCancellationTemplate, getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
 import {
   addBlock, addClosure, countReservations, getLastCalendarRead, listEntries, listOnlineBlocks, removeEntry, saveSpecialPeriod,
 } from "../lib/admin/calendar.ts";
@@ -45,6 +47,11 @@ import { createPool } from "../lib/db/pool.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
 import { PaymentRefusedError } from "../lib/payments/mollie.ts";
 import type { PaymentProvider } from "../lib/payments/mollie.ts";
+import {
+  createNewsletter, deleteNewsletter, getNewsletter, queueNewsletter, stopNewsletter, updateNewsletter,
+} from "../lib/newsletter/newsletters.ts";
+import { sendNewsletters } from "../lib/newsletter/send.ts";
+import { countSubscribers, ensureCustomer, isSubscribed, setSubscription } from "../lib/newsletter/subscription.ts";
 import { processPendingPayments, startPayment, syncPayment } from "../lib/payments/payments.ts";
 
 const url: string = process.env.TEST_DATABASE_URL ?? "";
@@ -118,13 +125,13 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 13);
+  assert.equal((await migrate(url, directory)).length, 14);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
+  for (const table of ["newsletters", "payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -982,4 +989,122 @@ test("the calendar is read with one request, and a refusal is an error", async (
   } finally {
     server.close();
   }
+});
+
+test("cancelling a period frees the chosen reservations, blocks the slots and can be repeated", async () => {
+  const inside = await verified();
+  await lockForPayment(pool, inside.publicId, TOKEN, NOW);
+  await settlePayment(pool, inside.publicId, true);
+  const later = await verified({ startMinute: 810, holderToken: "b".repeat(64) });
+  await lockForPayment(pool, later.publicId, "b".repeat(64), NOW);
+  await settlePayment(pool, later.publicId, true);
+  const { publicId: heldId } = await createHold(pool, request({ date: SATURDAY, holderToken: "c".repeat(64) }), NOW);
+
+  const period: CancelledPeriod = { dateFrom: FRIDAY, dateTo: SATURDAY, startMinute: 540, endMinute: 720 };
+  assert.deepEqual((await listAffected(pool, period, NOW)).map((item) => item.publicId), [inside.publicId]);
+  // An unticked reservation stays, and one outside the hours is refused even when asked for
+  assert.equal(await cancelPeriod(pool, period, [later.publicId], "", NOW), 0);
+  assert.equal((await getReservation(pool, inside.publicId))?.status, "confirmed");
+  assert.equal((await getReservation(pool, heldId))?.status, "released");
+
+  assert.equal(await cancelPeriod(pool, period, [inside.publicId, later.publicId], "Malade", NOW), 1);
+  const cancelled = await getReservation(pool, inside.publicId);
+  assert.equal(cancelled?.status, "to_reschedule");
+  assert.equal(cancelled?.rescheduleUntil, "2028-01-11");
+  assert.equal((await getReservation(pool, later.publicId))?.status, "confirmed");
+  assert.equal((await listEntries(pool, "blocks", FRIDAY)).length, 2);
+  await assert.rejects(createHold(pool, request(), NOW));
+
+  // The customer stays in the list until they choose another date
+  assert.equal((await listAffected(pool, period, NOW))[0].status, "to_reschedule");
+  await moveByCustomer(pool, inside.publicId, inside.userId, "2027-01-20", 600, NOW);
+  assert.deepEqual(await listAffected(pool, period, NOW), []);
+});
+
+test("the cancellation email has a default text with its variables", async () => {
+  const { subject, body } = await getCancellationTemplate(pool);
+  assert.match(subject, /annulée/);
+  for (const name of ["{date}", "{heures}", "{lien}"]) assert.ok(body.includes(name), name);
+});
+
+/**
+ * Create subscribers and a newsletter ready to leave.
+ *
+ * Args :
+ * count (number): number of subscribers.
+ *
+ * Return :
+ * The identifiers of the newsletter and subscribers (Promise<{ id: number; userIds: number[] }>)
+ */
+async function queued(count: number): Promise<{ id: number; userIds: number[] }> {
+  const userIds: number[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const userId: number = await ensureCustomer(pool, `reader${index}@example.com`, NOW);
+    await setSubscription(pool, userId, true, NOW);
+    userIds.push(userId);
+  }
+  const id: number = await createNewsletter(pool, { subject: "Nouvelles", body: "Bonjour", buttonLabel: null, buttonUrl: null }, NOW);
+  assert.equal(await queueNewsletter(pool, id, NOW), count);
+  return { id, userIds };
+}
+
+test("each subscriber gets a newsletter once, even in parallel", async () => {
+  await ensureCustomer(pool, "other@example.com", NOW);
+  const { id } = await queued(4);
+  const sent: string[] = [];
+  const send = async (mail: Mail): Promise<void> => void sent.push(mail.to);
+  await Promise.all([sendNewsletters(pool, send, 100, NOW), sendNewsletters(pool, send, 100, NOW)]);
+  assert.deepEqual(sent.sort(), [0, 1, 2, 3].map((index) => `reader${index}@example.com`));
+  const newsletter = await getNewsletter(pool, id);
+  assert.deepEqual([newsletter?.total, newsletter?.sent, newsletter?.pending], [4, 4, 0]);
+  await assert.rejects(updateNewsletter(pool, id, { subject: "x", body: "x", buttonLabel: null, buttonUrl: null }), AdminError);
+  await assert.rejects(deleteNewsletter(pool, id), AdminError);
+});
+
+test("newsletters respect the limit of 24 hours", async () => {
+  await queued(3);
+  const send = async (): Promise<void> => {};
+  assert.equal((await sendNewsletters(pool, send, 2, NOW)).sent, 2);
+  assert.equal((await sendNewsletters(pool, send, 2, minutesLater(60))).sent, 0);
+  assert.equal((await sendNewsletters(pool, send, 2, minutesLater(24 * 60 + 1))).sent, 1);
+});
+
+test("someone who unsubscribes while emails leave gets nothing", async () => {
+  const { userIds } = await queued(3);
+  await setSubscription(pool, userIds[0], false);
+  const sent: string[] = [];
+  await sendNewsletters(pool, async (mail) => {
+    sent.push(mail.to);
+    await setSubscription(pool, userIds[2], false);
+  }, 100, NOW);
+  assert.deepEqual(sent, ["reader1@example.com"]);
+});
+
+test("a failing address is tried 3 times, a server failure stops the run", async () => {
+  await queued(1);
+  const fail = async (): Promise<void> => { throw new Error("refused"); };
+  for (const expected of [1, 1, 1, 0]) assert.equal((await sendNewsletters(pool, fail, 100, NOW)).failed, expected);
+  await pool.query("DELETE FROM newsletters");
+  await queued(5);
+  assert.equal((await sendNewsletters(pool, fail, 100, NOW)).failed, 3);
+});
+
+test("a stopped newsletter that nobody received becomes a draft again", async () => {
+  const { id } = await queued(2);
+  assert.equal(await stopNewsletter(pool, id), 2);
+  assert.equal((await getNewsletter(pool, id))?.isDraft, true);
+  await queueNewsletter(pool, id, NOW);
+  await sendNewsletters(pool, async () => {}, 1, NOW);
+  assert.equal(await stopNewsletter(pool, id), 1);
+  assert.equal((await getNewsletter(pool, id))?.isDraft, false);
+});
+
+test("a new address gets one account, subscribed only on request", async () => {
+  const userId: number = await ensureCustomer(pool, "new@example.com", NOW);
+  assert.equal(await ensureCustomer(pool, "new@example.com", NOW), userId);
+  assert.equal(await isSubscribed(pool, userId), false);
+  const otherId: number = await ensureCustomer(pool, "second@example.com", NOW);
+  await setSubscription(pool, userId, true, NOW);
+  assert.deepEqual([await isSubscribed(pool, userId), await isSubscribed(pool, otherId)], [true, false]);
+  assert.equal(await countSubscribers(pool), 1);
 });

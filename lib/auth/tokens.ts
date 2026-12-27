@@ -65,6 +65,19 @@ export function hashVisitor(address: string): string {
 }
 
 /**
+ * Sign the unsubscribe link of a subscriber, so nobody can guess the link of someone else.
+ *
+ * Args :
+ * userId (number): subscriber.
+ *
+ * Return :
+ * The HMAC in hexadecimal (string)
+ */
+export function signUnsubscribe(userId: number): string {
+  return signText(`unsubscribe:${userId}`);
+}
+
+/**
  * Hash a text with the server's secret.
  *
  * Args :

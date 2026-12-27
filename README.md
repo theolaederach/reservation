@@ -68,6 +68,7 @@ The tests erase `reservation_test`, never the development database. `docker comp
 | `lib/auth/` | Login codes and sessions |
 | `lib/payments/` | Mollie calls and payment results |
 | `lib/mail/` | Email content and sending |
+| `lib/newsletter/` | Subscriptions, drafts and sending of the newsletters |
 | `lib/farm-calendar/` | Reservations copied to the farm's online calendar |
 | `lib/booking/` | Prices, available slots, holds, payment states and moves |
 | `lib/db/` | Database connection and migrations |
@@ -87,6 +88,7 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `SMTP_USER`, `SMTP_PASSWORD` | `reservation@fermelesbiolles.ch` | Mailbox credentials |
 | `MAIL_FROM` | `reservation@fermelesbiolles.ch` | Sender address |
 | `MAIL_NOTIFY` | Farm mailbox | Receives booking notifications |
+| `NEWSLETTER_DAILY_LIMIT` | `100` | Optional: most newsletter emails in 24 hours, 100 by default |
 | `CALDAV_URL` | Full address of one calendar | Optional: farm calendar that receives the reservations and blocks slots |
 | `CALDAV_USER`, `CALDAV_PASSWORD` | `AB12345` and an application password | Calendar credentials |
 | `SESSION_SECRET` | Output of `openssl rand -hex 32` | Protects sessions and login codes |
@@ -122,6 +124,12 @@ The recurring task reads the calendar over the next 13 months, and **Synchronise
 
 Reservations only go one way: changing or deleting a copied event does not change the reservation. Use the admin panel.
 
+### Newsletter
+
+Customers subscribe with the optional box of a booking, or at `/newsletter`, linked in the footer. That page asks for an email and a code, and also accepts people who never booked. Every newsletter contains a signed unsubscribe link. Changing `SESSION_SECRET` breaks the links of newsletters already sent.
+
+The recurring task sends 25 newsletter emails at most per run, and `NEWSLETTER_DAILY_LIMIT` in 24 hours. Infomaniak limits each mailbox, depending on the mail plan ([limits](https://www.infomaniak.com/fr/support/faq/2065/comprendre-les-limites-de-mails-sortants)). Confirmations and login codes use the same mailbox, so keep a margin. A failed email is tried 3 times.
+
 ### Limits against abuse
 
 | Limit | Per visitor | Per email address |
@@ -137,7 +145,9 @@ Set the password with `npm run admin:set-password`, then open `/admin`. After 10
 
 - **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
 - **Agenda** (`/admin/agenda`): events of the online calendar, blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
-- **Réglages** (`/admin/reglages`): usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
+- **Annulation** (`/admin/annulation`): blocks a period, for example when the farmer is ill, and lets the ticked customers choose another date within 12 months. The site sends no email: a button opens the mail app of the device with the text ready and the customers in Bcc.
+- **Newsletter** (`/admin/newsletter`): drafts with a text, a photo and a button, preview, test and sending to subscribers.
+- **Réglages** (`/admin/reglages`): text of the cancellation email, usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
 
 Uploaded photos are resized, stripped of their metadata and stored in the database, so its backups include them. When adding a page folder under `app/`, add its name to `RESERVED_SLUGS` in `lib/admin/activities.ts`: a test checks it.
 
@@ -208,7 +218,7 @@ In the Manager, open **Outils avancés** > **Planificateur de tâches** and call
 https://reservation.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
-It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Slot availability does not depend on it: expired holds are ignored on each request.
+It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. Slot availability does not depend on it: expired holds are ignored on each request.
 
 ### 7. Check, then go live _(planned)_
 

@@ -201,6 +201,21 @@ export async function moveByAdmin(
 }
 
 /**
+ * Find the last date a customer can choose after a cancellation by the farm.
+ *
+ * Args :
+ * now (Date): current instant.
+ *
+ * Return :
+ * The date in 12 months as "YYYY-MM-DD" (string)
+ */
+export function getRescheduleLimit(now: Date): string {
+  const limit = new Date(`${farmToday(now)}T00:00:00Z`);
+  limit.setUTCFullYear(limit.getUTCFullYear() + 1);
+  return limit.toISOString().slice(0, 10);
+}
+
+/**
  * Cancel for the farm: the customer has 12 months to agree on another date.
  *
  * Args :
@@ -212,9 +227,7 @@ export async function moveByAdmin(
  * The last possible date as "YYYY-MM-DD" (Promise<string>)
  */
 export async function postponeByFarm(pool: Pool, publicId: string, now: Date = new Date()): Promise<string> {
-  const limit = new Date(`${farmToday(now)}T00:00:00Z`);
-  limit.setUTCFullYear(limit.getUTCFullYear() + 1);
-  const until: string = limit.toISOString().slice(0, 10);
+  const until: string = getRescheduleLimit(now);
   const [result] = await pool.query<ResultSetHeader>(
     "UPDATE reservations SET status = 'to_reschedule', reschedule_until = ? WHERE public_id = ? AND status = 'confirmed'",
     [until, publicId],

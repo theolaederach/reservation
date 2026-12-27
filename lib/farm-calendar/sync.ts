@@ -6,7 +6,7 @@ import { farmToday } from "../booking/time.ts";
 import { logger } from "../logger.ts";
 import type { CalendarClient } from "./caldav.ts";
 import { buildFarmEvent } from "./event.ts";
-import { withCalendarLock } from "./lock.ts";
+import { withLock } from "../db/lock.ts";
 
 const MAX_FAILURES = 3;
 // A fixed date, so the hash only changes with the content of the event
@@ -29,7 +29,7 @@ export type CalendarResult = { written: number; removed: number; failed: number 
  */
 export async function syncCalendar(pool: Pool, client: CalendarClient, now: Date = new Date()): Promise<CalendarResult> {
   const result: CalendarResult = { written: 0, removed: 0, failed: 0 };
-  await withCalendarLock(pool, (connection) => syncEvents(connection, client, now, result));
+  await withLock(pool, "calendar", (connection) => syncEvents(connection, client, now, result));
   return result;
 }
 

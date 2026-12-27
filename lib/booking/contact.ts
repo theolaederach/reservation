@@ -26,6 +26,19 @@ export function normaliseContact(fields: ContactFields): ContactFields {
 }
 
 /**
+ * Check the form of an email address. Only a code sent to it proves that it exists.
+ *
+ * Args :
+ * email (string): normalised address.
+ *
+ * Return :
+ * True for exactly one complete address (boolean)
+ */
+export function isValidEmail(email: string): boolean {
+  return email.length <= 254 && /^[^\s@,;<>"()]+@[^\s@,;<>"()]+\.[^\s@,;<>"()]{2,}$/.test(email);
+}
+
+/**
  * Check the details of a customer.
  *
  * Args :
@@ -38,7 +51,7 @@ export function validateContact(fields: ContactFields): ContactErrors {
   const errors: ContactErrors = {};
   if (fields.name.length < 2 || fields.name.length > 120) errors.name = "Indiquez votre prénom et votre nom.";
   // The code sent to the address is the real check, this only catches typing mistakes
-  if (fields.email.length > 254 || !/^[^\s@,;<>"()]+@[^\s@,;<>"()]+\.[^\s@,;<>"()]{2,}$/.test(fields.email)) {
+  if (!isValidEmail(fields.email)) {
     errors.email = "Indiquez une adresse complète, par exemple nom@exemple.ch.";
   }
   const digits: number = fields.phone.replace(/\D/g, "").length;

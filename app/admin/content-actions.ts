@@ -1,6 +1,5 @@
 "use server";
 
-import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   createActivity, deleteActivity, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility, updateActivityTexts,
@@ -9,34 +8,11 @@ import type { ActivityTexts } from "@/lib/admin/activities";
 import { AdminError, readLimitedCount, readLimitedText, readRates, readText, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import { preparePhoto } from "@/lib/admin/images";
-import { saveAdultsInfo, saveDelays, saveWeek } from "@/lib/admin/settings";
+import { runAction } from "@/lib/admin/run-action";
+import { saveAdultsInfo, saveCancellationTemplate, saveDelays, saveWeek } from "@/lib/admin/settings";
 import { AGE_CODES } from "@/lib/booking/pricing";
 import type { AgeCode } from "@/lib/booking/pricing";
-import { requireAdmin } from "@/lib/admin-session";
 import { getPool } from "@/lib/db/pool";
-import { logger } from "@/lib/logger";
-
-/**
- * Run a change, then describe its result to the admin.
- *
- * Args :
- * work (function): change to run, which returns the success message.
- *
- * Return :
- * The result to display (Promise<ActionResult>)
- */
-async function run(work: () => Promise<string>): Promise<ActionResult> {
-  await requireAdmin();
-  try {
-    const message: string = await work();
-    refresh();
-    return { isOk: true, message };
-  } catch (error) {
-    if (error instanceof AdminError) return { isOk: false, message: error.message };
-    logger.error("Content change failed", { error });
-    return { isOk: false, message: "Une erreur est survenue. Rechargez la page pour vérifier l'état actuel." };
-  }
-}
 
 /**
  * Read the texts and address of an activity.
@@ -68,7 +44,7 @@ function readTexts(form: FormData): ActivityTexts {
  */
 export async function addActivity(form: FormData): Promise<ActionResult> {
   let id: number = 0;
-  const result: ActionResult = await run(async () => {
+  const result: ActionResult = await runAction(async () => {
     id = await createActivity(getPool(), readTexts(form));
     return "Page créée.";
   });
@@ -87,7 +63,7 @@ export async function addActivity(form: FormData): Promise<ActionResult> {
  * The result to display (Promise<ActionResult>)
  */
 export async function saveActivityTexts(id: number, form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     const position: number = readLimitedCount(form, "position", "Position", [0, 999]);
     await updateActivityTexts(getPool(), Number(id), readTexts(form), position);
     return "Textes enregistrés.";
@@ -105,7 +81,7 @@ export async function saveActivityTexts(id: number, form: FormData): Promise<Act
  * The result to display (Promise<ActionResult>)
  */
 export async function changeVisibility(id: number, isActive: boolean): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     await setActivityVisibility(getPool(), Number(id), isActive === true);
     return isActive === true ? "La page est en ligne." : "La page est masquée. Les réservations existantes restent valables.";
   });
@@ -121,7 +97,7 @@ export async function changeVisibility(id: number, isActive: boolean): Promise<A
  * The reason of a refusal (Promise<ActionResult>)
  */
 export async function removeActivity(id: number): Promise<ActionResult> {
-  const result: ActionResult = await run(async () => {
+  const result: ActionResult = await runAction(async () => {
     await deleteActivity(getPool(), Number(id));
     return "Page supprimée.";
   });
@@ -140,7 +116,7 @@ export async function removeActivity(id: number): Promise<ActionResult> {
  * The result to display (Promise<ActionResult>)
  */
 export async function uploadPhoto(id: number, form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     const file: FormDataEntryValue | null = form.get("photo");
     if (!(file instanceof File) || file.size === 0) throw new AdminError("Choisissez une photo.");
     await savePhoto(getPool(), Number(id), await preparePhoto(new Uint8Array(await file.arrayBuffer())));
@@ -158,7 +134,7 @@ export async function uploadPhoto(id: number, form: FormData): Promise<ActionRes
  * The result to display (Promise<ActionResult>)
  */
 export async function removePhoto(id: number): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     await savePhoto(getPool(), Number(id), null);
     return "Photo retirée.";
   });
@@ -175,7 +151,7 @@ export async function removePhoto(id: number): Promise<ActionResult> {
  * The result to display (Promise<ActionResult>)
  */
 export async function saveActivityRates(id: number, form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     const isPackage: boolean = form.has("isPackage");
     await saveRates(getPool(), Number(id), isPackage, readRates(form, isPackage));
     return "Tarifs enregistrés. Les réservations existantes gardent leur prix.";
@@ -193,7 +169,7 @@ export async function saveActivityRates(id: number, form: FormData): Promise<Act
  * The result to display (Promise<ActionResult>)
  */
 export async function saveActivityOptions(id: number, form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     const labels: string[] = readText(form, "options").split(/\r\n?|\n/).map((label) => label.trim()).filter(Boolean);
     await saveOptions(getPool(), Number(id), labels);
     return "Programme enregistré.";
@@ -211,7 +187,7 @@ export async function saveActivityOptions(id: number, form: FormData): Promise<A
  * The result to display (Promise<ActionResult>)
  */
 export async function saveActivityAges(id: number, form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     const excludedAges: AgeCode[] = AGE_CODES.filter((code) => !form.has(`age-${code}`));
     const advisedAge: number | null = readText(form, "advisedAge")
       ? readLimitedCount(form, "advisedAge", "Âge conseillé", [1, 99])
@@ -232,7 +208,7 @@ export async function saveActivityAges(id: number, form: FormData): Promise<Acti
  * The result to display (Promise<ActionResult>)
  */
 export async function saveActivityHours(id: number, form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     const hasOwnHours: boolean = form.has("hasOwnHours");
     await saveWeek(getPool(), Number(id), hasOwnHours ? readWeek(form) : null);
     return hasOwnHours ? "Horaires de l'activité enregistrés." : "L'activité suit les horaires habituels de la ferme.";
@@ -249,7 +225,7 @@ export async function saveActivityHours(id: number, form: FormData): Promise<Act
  * The result to display (Promise<ActionResult>)
  */
 export async function saveFarmHours(form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     await saveWeek(getPool(), null, readWeek(form));
     return "Horaires enregistrés. Les réservations existantes restent valables.";
   });
@@ -265,7 +241,7 @@ export async function saveFarmHours(form: FormData): Promise<ActionResult> {
  * The result to display (Promise<ActionResult>)
  */
 export async function saveBookingDelays(form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     await saveDelays(getPool(), {
       minNoticeHours: readLimitedCount(form, "minNoticeHours", "Délai pour réserver", [0, 720]),
       moveNoticeHours: readLimitedCount(form, "moveNoticeHours", "Délai pour déplacer", [1, 720]),
@@ -286,8 +262,26 @@ export async function saveBookingDelays(form: FormData): Promise<ActionResult> {
  * The result to display (Promise<ActionResult>)
  */
 export async function saveAdultsText(form: FormData): Promise<ActionResult> {
-  return run(async () => {
+  return runAction(async () => {
     await saveAdultsInfo(getPool(), readLimitedText(form, "adultsInfo", "Texte", 1000));
     return "Texte enregistré.";
+  });
+}
+
+/**
+ * Save the email prepared when the farm cancels a period.
+ *
+ * Args :
+ * form (FormData): subject and text.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveCancellationText(form: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    await saveCancellationTemplate(getPool(), {
+      subject: readLimitedText(form, "subject", "Objet", 150), body: readLimitedText(form, "body", "Message", 3000),
+    });
+    return "Modèle enregistré.";
   });
 }
