@@ -34,7 +34,7 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
 };
 
 // Addresses used by the site itself, which would hide an activity with the same one
-export const RESERVED_SLUGS: string[] = ["admin", "api", "conditions", "mes-reservations", "newsletter", "photos", "reservation"];
+export const RESERVED_SLUGS: string[] = ["admin", "api", "conditions", "mes-reservations", "newsletter", "photos", "reservation", "stages"];
 export const MAX_DURATION_MINUTES = 720;
 const MAX_PEOPLE = 999;
 

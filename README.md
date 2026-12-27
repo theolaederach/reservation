@@ -1,6 +1,6 @@
 # Ferme Les Biolles: booking site
 
-Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
+Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French. The site also receives the internship applications, at `/stages`.
 
 > **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds, the calendar, activity pages, prices, hours and delays. Customers can see and move their bookings. A reminder leaves 48 hours before the activity. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
@@ -56,7 +56,9 @@ npm test
 
 Without `SMTP_HOST`, no email is really sent: they go to the local fake server (Mailpit). Read them on <http://localhost:8025>.
 
-The tests erase `reservation_test`, never the development database. `docker compose down` stops the database and keeps its data.
+The databases `stages` and `stages_test` hold the internships. They are created with the volume: if yours is older, run `docker/init.sql` once with the root account of the container, whose generated password is in `docker compose logs db`.
+
+The tests erase `reservation_test` and `stages_test`, never the development databases. `docker compose down` stops the database and keeps its data.
 
 ### Code layout
 
@@ -64,6 +66,8 @@ The tests erase `reservation_test`, never the development database. `docker comp
 | --- | --- |
 | `app/`, `components/` | Pages, booking form and availability API |
 | `db/migrations/` | SQL files, applied once in name order. Never edit one that has been deployed |
+| `db/stages-migrations/` | Same, for the internship database |
+| `lib/stages/` | Internship applications: form rules, periods, CVs and email templates |
 | `lib/admin/` | Admin panel: reservations, calendar, activities, photos and settings |
 | `lib/auth/` | Login codes and sessions |
 | `lib/payments/` | Mollie calls and payment results |
@@ -91,6 +95,9 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `NEWSLETTER_DAILY_LIMIT` | `100` | Optional: most newsletter emails in 24 hours, 100 by default |
 | `CALDAV_URL` | Full address of one calendar | Optional: farm calendar that receives the reservations and blocks slots |
 | `CALDAV_USER`, `CALDAV_PASSWORD` | `AB12345` and an application password | Calendar credentials |
+| `STAGES_DB_USER`, `STAGES_DB_PASSWORD`, `STAGES_DB_NAME` | From the Infomaniak Manager | Internship database, separate from the reservations. Write the password as it is, between single quotes if it contains `#`, `$` or spaces |
+| `STAGES_DB_HOST` | `host` or `host:3306` | Optional: same server as `DATABASE_URL` by default |
+| `STAGES_CV_DIR` | `/full/path/stages-cv` | Private folder for the CVs, outside the code and the web folder. Without it, an application with a CV is refused |
 | `SESSION_SECRET` | Output of `openssl rand -hex 32` | Protects sessions and login codes |
 | `CRON_SECRET` | Output of `openssl rand -hex 32` | Protects the scheduled task URL |
 
@@ -130,12 +137,21 @@ Customers subscribe with the optional box of a booking, or at `/newsletter`, lin
 
 The recurring task sends 25 newsletter emails at most per run, and `NEWSLETTER_DAILY_LIMIT` in 24 hours. Infomaniak limits each mailbox, depending on the mail plan ([limits](https://www.infomaniak.com/fr/support/faq/2065/comprendre-les-limites-de-mails-sortants)). Confirmations and login codes use the same mailbox, so keep a margin. A failed email is tried 3 times.
 
+### Internships
+
+Candidates apply at `/stages`, in 5 steps. The rules in `lib/stages/validation.ts` run in the browser and again on the server. The farm receives a notification at `MAIL_NOTIFY` and the candidate a confirmation.
+
+Applications live in their own database, which the former site `stages.fermelesbiolles.ch` also used. If it is down, `/stages` shows the farm's contact details and the reservations keep working. `npm run db:migrate` updates both databases, and leaves out the internships when no `STAGES_DB_` variable is set.
+
+CVs are files in `STAGES_CV_DIR`, and only the admin can download them. The database holds their names only.
+
 ### Limits against abuse
 
 | Limit | Per visitor | Per email address |
 | --- | --- | --- |
 | Login codes | 10 per hour | 1 per minute, 5 per hour |
 | Held slots | 3 at once, 10 per hour | |
+| Internship applications | 5 per hour | |
 
 A visitor is recognised by the last address of the `X-Forwarded-For` header, written by the hosting proxy. Only a keyed hash is stored, and the recurring task erases it after 24 hours. Without a public address, as in local development, the limits per visitor do not apply.
 
@@ -146,6 +162,7 @@ Set the password with `npm run admin:set-password`, then open `/admin`. After 10
 - **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
 - **Agenda** (`/admin/agenda`): events of the online calendar, blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
 - **Annulation** (`/admin/annulation`): blocks a period, for example when the farmer is ill, and lets the ticked customers choose another date within 12 months. The site sends no email: a button opens the mail app of the device with the text ready and the customers in Bcc.
+- **Stages** (`/admin/stages`): internship applications, CVs, notes and status. Accepting one that overlaps another period asks for a second confirmation. Accepting or refusing sends no email: a button opens the mail app with the template ready. `/admin/stages/periodes` blocks periods for internships only, with a label that everyone can see, `/admin/stages/questions` edits, adds, orders and deletes the questions of the form, and `/admin/stages/modeles` edits the templates. Each application keeps the questions as the candidate read them.
 - **Newsletter** (`/admin/newsletter`): drafts with a text, a photo and a button, preview, test and sending to subscribers.
 - **Réglages** (`/admin/reglages`): text of the cancellation email, usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
 
@@ -231,7 +248,7 @@ It checks payments whose webhook was lost and sends missing confirmations. It al
 
 ## Updating
 
-1. Back up the database.
+1. Back up both databases and the CV folder.
 2. Set the build command to `git pull && npm ci --include=dev && npm run build` if the site was imported from Git, or upload the new files.
 3. Run the build from the Manager.
 4. Run `npm run db:migrate`.
@@ -245,7 +262,9 @@ To roll back, check out the previous commit, rebuild and restart. Restore the ba
 mariadb-dump --single-transaction -h <host> -u <user> -p <database> > backup.sql
 ```
 
-Backups contain customer data. Store them outside the web folder, restrict access and test a restore before launch.
+Run it for both databases, `reservation` and `stages`, and copy the `STAGES_CV_DIR` folder: the CVs are not in the database.
+
+Backups contain customer and candidate data. Store them outside the web folder, restrict access and test a restore before launch.
 
 ## Troubleshooting
 

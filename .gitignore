@@ -44,3 +44,6 @@ next-env.d.ts
 # personal files
 /prompt.md
 .claude/settings.local.json
+
+# CVs received in development
+/.data/
