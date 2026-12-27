@@ -1,17 +1,19 @@
-import { networkInterfaces } from "node:os";
+import { hostname, networkInterfaces } from "node:os";
 import type { NextConfig } from "next";
 
 /**
- * List the network addresses of this computer.
+ * List the names and network addresses of this computer.
  *
  * Return :
- * The IPv4 addresses (string[])
+ * The host names and IPv4 addresses (string[])
  */
-function listLocalAddresses(): string[] {
-  return Object.values(networkInterfaces())
+function listLocalHosts(): string[] {
+  const addresses: string[] = Object.values(networkInterfaces())
     .flatMap((addresses) => addresses ?? [])
     .filter((address) => address.family === "IPv4" && !address.internal)
     .map((address) => address.address);
+  // Tailscale gives this computer a short name and a full one, such as name.tailnet.ts.net
+  return [hostname(), `${hostname()}.*.ts.net`, ...addresses];
 }
 
 const nextConfig: NextConfig = {
@@ -21,8 +23,8 @@ const nextConfig: NextConfig = {
     // Photos sent from the admin panel weigh up to 10 MB
     serverActions: { bodySizeLimit: "11mb" },
   },
-  // Development only: lets a phone on the same network run the pages
-  allowedDevOrigins: listLocalAddresses(),
+  // Development only: lets a device on the same network or on Tailscale run the pages
+  allowedDevOrigins: listLocalHosts(),
   images: {
     // Photos uploaded in the admin panel
     localPatterns: [{ pathname: "/photos/**", search: "" }],
