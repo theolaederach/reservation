@@ -8,6 +8,7 @@ export type Mail = {
   text: string;
   html: string;
   replyTo?: string;
+  headers?: Record<string, string>;
   attachments?: { filename: string; content: string; contentType: string }[];
 };
 

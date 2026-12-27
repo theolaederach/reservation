@@ -78,8 +78,10 @@ export async function getBusyPeriods(
      WHERE date BETWEEN ? AND ? AND id <> ?
        AND (status IN ('awaiting_payment', 'confirmed') OR (status = 'hold' AND hold_expires_at > ?))
      UNION ALL
-     SELECT date, start_minute, end_minute FROM blocks WHERE date BETWEEN ? AND ?`,
-    [...range, ignoredReservationId, now, ...range],
+     SELECT date, start_minute, end_minute FROM blocks WHERE date BETWEEN ? AND ?
+     UNION ALL
+     SELECT date, start_minute, end_minute FROM calendar_blocks WHERE date BETWEEN ? AND ? AND start_minute IS NOT NULL`,
+    [...range, ignoredReservationId, now, ...range, ...range],
   );
   return busy;
 }
@@ -111,8 +113,10 @@ export async function getAvailability(
   const settings: Settings = await getSettings(db);
 
   const [closures] = await db.query<RowDataPacket[]>(
-    "SELECT date_from, date_to FROM closures WHERE date_from <= ? AND date_to >= ?",
-    [range[1], range[0]],
+    `SELECT date_from, date_to FROM closures WHERE date_from <= ? AND date_to >= ?
+     UNION ALL
+     SELECT date, date FROM calendar_blocks WHERE date BETWEEN ? AND ? AND start_minute IS NULL`,
+    [range[1], range[0], ...range],
   );
   const special: SpecialPeriod[] = await listSpecialPeriods(db, ...range);
   // An activity with its own hours ignores the farm defaults

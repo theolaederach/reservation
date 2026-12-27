@@ -12,11 +12,12 @@ const INPUT_STYLE = "mt-1 w-full rounded-md border border-bark bg-white px-3 py-
  *
  * Args :
  * nextId (string | null): reservation to open after the login.
+ * isForNewsletter (boolean): true to accept new addresses and open the newsletter page after the login.
  *
  * Return :
  * The form (JSX.Element)
  */
-export function LoginForm({ nextId }: { nextId: string | null }) {
+export function LoginForm({ nextId, isForNewsletter = false }: { nextId: string | null; isForNewsletter?: boolean }) {
   const [state, setState] = useState<LoginState>({ email: "", message: "", isError: false });
   const [isPending, startTransition] = useTransition();
   const hasEmail: boolean = state.email !== "";
@@ -25,7 +26,7 @@ export function LoginForm({ nextId }: { nextId: string | null }) {
     event.preventDefault();
     const value: string = String(new FormData(event.currentTarget).get(hasEmail ? "code" : "email") ?? "");
     startTransition(async () => {
-      setState(hasEmail ? await signInWithCode(state.email, value, nextId) : await askLoginCode(value));
+      setState(hasEmail ? await signInWithCode(state.email, value, nextId, isForNewsletter) : await askLoginCode(value, isForNewsletter));
     });
   };
 
@@ -38,7 +39,7 @@ export function LoginForm({ nextId }: { nextId: string | null }) {
         </label>
       ) : (
         <label key="email" className="block font-bold">
-          Adresse courriel de la réservation
+          {isForNewsletter ? "Adresse courriel" : "Adresse courriel de la réservation"}
           <input name="email" type="email" autoComplete="email" maxLength={254} className={`${INPUT_STYLE} font-normal`} />
         </label>
       )}
@@ -48,7 +49,7 @@ export function LoginForm({ nextId }: { nextId: string | null }) {
       </button>
       {hasEmail && (
         <div className="flex flex-wrap justify-between gap-3 text-bark">
-          <button type="button" disabled={isPending} className="underline" onClick={() => startTransition(async () => setState(await askLoginCode(state.email)))}>
+          <button type="button" disabled={isPending} className="underline" onClick={() => startTransition(async () => setState(await askLoginCode(state.email, isForNewsletter)))}>
             Renvoyer un code (après une minute)
           </button>
           <button type="button" className="underline" onClick={() => setState({ email: "", message: "", isError: false })}>Changer d&apos;adresse</button>

@@ -20,7 +20,9 @@ export function AdminPage({ title, children }: { title: string; children: ReactN
         <Link href="/admin" className={linkStyle}>Réservations</Link>
         <Link href="/admin/reservations/nouvelle" className={linkStyle}>Nouvelle réservation</Link>
         <Link href="/admin/agenda" className={linkStyle}>Agenda</Link>
+        <Link href="/admin/annulation" className={linkStyle}>Annulation</Link>
         <Link href="/admin/activites" className={linkStyle}>Activités</Link>
+        <Link href="/admin/newsletter" className={linkStyle}>Newsletter</Link>
         <Link href="/admin/reglages" className={linkStyle}>Réglages</Link>
         <form action={signOutAdmin} className="ml-auto">
           <button type="submit" className={linkStyle}>Se déconnecter</button>

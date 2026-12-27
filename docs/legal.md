@@ -105,7 +105,7 @@ Chacun peut demander l'accès à ses données, leur correction ou leur suppressi
 
 ### 7. Newsletter
 
-L'inscription est facultative et séparée de l'acceptation des conditions. Elle peut être retirée à tout moment.
+L'inscription est facultative et séparée de l'acceptation des conditions. Elle se fait lors d'une réservation ou sur la page `/newsletter`, après vérification de l'adresse par un code. Elle peut être retirée à tout moment, sur cette page ou par le lien présent dans chaque envoi.
 
 ## Cases à cocher lors de la réservation
 

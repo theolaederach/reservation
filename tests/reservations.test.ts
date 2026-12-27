@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
@@ -9,8 +11,12 @@ import {
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
 import { AdminError } from "../lib/admin/forms.ts";
-import { getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
-import { addBlock, addClosure, countReservations, listEntries, removeEntry, saveSpecialPeriod } from "../lib/admin/calendar.ts";
+import { cancelPeriod, listAffected } from "../lib/admin/cancellation.ts";
+import type { CancelledPeriod } from "../lib/admin/cancellation.ts";
+import { getCancellationTemplate, getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
+import {
+  addBlock, addClosure, countReservations, getLastCalendarRead, listEntries, listOnlineBlocks, removeEntry, saveSpecialPeriod,
+} from "../lib/admin/calendar.ts";
 import {
   cancelReservation, createByAdmin, getPayment, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "../lib/admin/reservations.ts";
@@ -33,6 +39,7 @@ import { listSpecialPeriods } from "../lib/booking/special-periods.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
 import { createCalendarClient } from "../lib/farm-calendar/caldav.ts";
 import type { CalendarClient } from "../lib/farm-calendar/caldav.ts";
+import { importBlocks } from "../lib/farm-calendar/import.ts";
 import { syncCalendar } from "../lib/farm-calendar/sync.ts";
 import { getActivity } from "../lib/content/activities.ts";
 import { migrate } from "../lib/db/migrate.ts";
@@ -40,6 +47,11 @@ import { createPool } from "../lib/db/pool.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
 import { PaymentRefusedError } from "../lib/payments/mollie.ts";
 import type { PaymentProvider } from "../lib/payments/mollie.ts";
+import {
+  createNewsletter, deleteNewsletter, getNewsletter, queueNewsletter, stopNewsletter, updateNewsletter,
+} from "../lib/newsletter/newsletters.ts";
+import { sendNewsletters } from "../lib/newsletter/send.ts";
+import { countSubscribers, ensureCustomer, isSubscribed, setSubscription } from "../lib/newsletter/subscription.ts";
 import { processPendingPayments, startPayment, syncPayment } from "../lib/payments/payments.ts";
 
 const url: string = process.env.TEST_DATABASE_URL ?? "";
@@ -113,13 +125,13 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 12);
+  assert.equal((await migrate(url, directory)).length, 14);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods"]) {
+  for (const table of ["newsletters", "payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -805,6 +817,7 @@ function fakeCalendar(): { client: CalendarClient; events: Map<string, string> }
   return {
     events,
     client: {
+      list: async () => [...events.values()],
       put: async (name, ics) => { events.set(name, ics.replace(/\r\n /g, "")); },
       remove: async (name) => { events.delete(name); },
     },
@@ -855,4 +868,243 @@ test("the calendar settings are optional, complete and encrypted", () => {
   assert.ok(createCalendarClient(settings));
   assert.throws(() => createCalendarClient({ ...settings, CALDAV_PASSWORD: "" }));
   assert.throws(() => createCalendarClient({ ...settings, CALDAV_URL: "http://sync.example.com/calendars/a" }));
+});
+
+/**
+ * Write an event as an online calendar gives it back.
+ *
+ * Args :
+ * uid (string): identifier of the event.
+ * lines (string[]): other properties, such as the start and the end.
+ *
+ * Return :
+ * The content of the file (string)
+ */
+const onlineEvent = (uid: string, ...lines: string[]): string =>
+  ["BEGIN:VCALENDAR", "BEGIN:VEVENT", `UID:${uid}`, ...lines, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+const FRIDAY_MORNING: string[] = ["SUMMARY:Vétérinaire", "DTSTART:20270115T090000Z", "DTEND:20270115T100000Z"];
+const FRIDAY_CLOSED: string[] = ["SUMMARY:Vacances", "DTSTART;VALUE=DATE:20270115", "DTEND;VALUE=DATE:20270116"];
+const noMail = async (): Promise<void> => assert.fail("no email expected");
+
+test("an event added by hand blocks the site until it is moved or deleted", async () => {
+  const { client, events } = fakeCalendar();
+  events.set("a", onlineEvent("a", ...FRIDAY_MORNING));
+  events.set("site", onlineEvent("ferme-1@fermelesbiolles.ch", "DTSTART:20270116T090000Z", "DTEND:20270116T100000Z"));
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 1, removed: 0, failed: 0 });
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 0, removed: 0, failed: 0 });
+  // Busy from 10:00 to 11:00, and the margin removes 11:00
+  assert.ok(!(await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).some((start) => start < 690));
+  await assert.rejects(createHold(pool, request(), NOW), code("slot_unavailable"));
+  await assert.rejects(createByAdmin(pool, { ...MANUAL, date: FRIDAY, startMinute: 600 }, NOW), code("slot_unavailable"));
+  assert.ok((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+  assert.deepEqual(await getLastCalendarRead(pool), NOW);
+
+  events.set("a", onlineEvent("a", "DTSTART:20270116T090000Z", "DTEND:20270116T100000Z"));
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 1, removed: 1, failed: 0 });
+  assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).includes(600));
+  assert.ok(!(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+  events.delete("a");
+  assert.equal((await importBlocks(pool, client, noMail, NOW))?.removed, 1);
+  assert.ok((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+});
+
+test("an all-day event closes the day to customers, not to the admin", async () => {
+  const { client, events } = fakeCalendar();
+  events.set("a", onlineEvent("a", "SUMMARY:Vacances", "TRANSP:TRANSPARENT", "DTSTART;VALUE=DATE:20270115", "DTEND;VALUE=DATE:20270117"));
+  await importBlocks(pool, client, noMail, NOW);
+  assert.deepEqual(await getAvailableStarts(pool, 1, FRIDAY, 60, NOW), []);
+  assert.deepEqual(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW), []);
+  await createByAdmin(pool, { ...MANUAL, date: FRIDAY }, NOW);
+  const [block, ...others] = await listOnlineBlocks(pool, "2027-01-11");
+  assert.equal(others.length, 0);
+  assert.deepEqual(
+    { date: block.date, dateTo: block.dateTo, startMinute: block.startMinute, label: block.label, conflicts: block.conflicts },
+    { date: FRIDAY, dateTo: SATURDAY, startMinute: null, label: "Vacances", conflicts: 1 },
+  );
+  // The admin chose this reservation knowingly
+  await importBlocks(pool, client, noMail, NOW);
+});
+
+test("a calendar that cannot be read keeps the known blocks", async () => {
+  const { client, events } = fakeCalendar();
+  events.set("a", onlineEvent("a", ...FRIDAY_MORNING));
+  await importBlocks(pool, client, noMail, NOW);
+  const broken: CalendarClient = { ...client, list: async () => { throw new Error("server down"); } };
+  await assert.rejects(importBlocks(pool, broken, noMail, NOW));
+  events.clear();
+  events.set("b", onlineEvent("b", "DTSTART:tomorrow"));
+  events.set("c", onlineEvent("c", "DTSTART:20270116T090000Z", "DTEND:20270116T100000Z"));
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 1, removed: 0, failed: 1 });
+  assert.equal((await listOnlineBlocks(pool, "2027-01-11")).length, 2);
+});
+
+test("the farm receives one email about a reservation overlapped by an event", async () => {
+  process.env.APP_URL = "https://reservation.example.com";
+  process.env.MAIL_NOTIFY = "farm@example.com";
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  const { client, events } = fakeCalendar();
+  const { publicId } = await verified();
+  events.set("a", onlineEvent("a", ...FRIDAY_CLOSED));
+  // The customer may still pay, so the alert waits
+  await importBlocks(pool, client, send, NOW);
+  assert.equal(mails.length, 0);
+  await lockForPayment(pool, publicId, TOKEN, NOW);
+  await settlePayment(pool, publicId, true);
+
+  const refuse = async (): Promise<void> => { throw new Error("mail server down"); };
+  assert.equal((await importBlocks(pool, client, refuse, NOW))?.failed, 1);
+  await importBlocks(pool, client, send, NOW);
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, "farm@example.com");
+  assert.match(mails[0].text, /Vacances/);
+  assert.ok(mails[0].text.includes(`/admin/reservations/${publicId}`));
+  // A new title is not a new conflict
+  events.set("a", onlineEvent("a", "SUMMARY:Fermé", ...FRIDAY_CLOSED.slice(1)));
+  await importBlocks(pool, client, send, NOW);
+  assert.equal(mails.length, 1);
+  assert.equal((await listOnlineBlocks(pool, "2027-01-11"))[0].label, "Fermé");
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+});
+
+test("the calendar is read with one request, and a refusal is an error", async () => {
+  const received: { method?: string; depth?: unknown; body: string }[] = [];
+  let status: number = 207;
+  const server = createServer(async (incoming, response) => {
+    let body: string = "";
+    for await (const chunk of incoming) body += chunk;
+    received.push({ method: incoming.method, depth: incoming.headers.depth, body });
+    response.writeHead(status).end('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>');
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const client = createCalendarClient({ CALDAV_URL: `http://127.0.0.1:${port}/farm`, CALDAV_USER: "a", CALDAV_PASSWORD: "b" });
+    assert.deepEqual(await client?.list(NOW, minutesLater(60)), []);
+    assert.equal(received[0].method, "REPORT");
+    assert.equal(received[0].depth, "1");
+    assert.match(received[0].body, /<c:expand start="20270111T090000Z" end="20270111T100000Z"\/>/);
+    status = 200;
+    await assert.rejects(async () => client?.list(NOW, minutesLater(60)));
+  } finally {
+    server.close();
+  }
+});
+
+test("cancelling a period frees the chosen reservations, blocks the slots and can be repeated", async () => {
+  const inside = await verified();
+  await lockForPayment(pool, inside.publicId, TOKEN, NOW);
+  await settlePayment(pool, inside.publicId, true);
+  const later = await verified({ startMinute: 810, holderToken: "b".repeat(64) });
+  await lockForPayment(pool, later.publicId, "b".repeat(64), NOW);
+  await settlePayment(pool, later.publicId, true);
+  const { publicId: heldId } = await createHold(pool, request({ date: SATURDAY, holderToken: "c".repeat(64) }), NOW);
+
+  const period: CancelledPeriod = { dateFrom: FRIDAY, dateTo: SATURDAY, startMinute: 540, endMinute: 720 };
+  assert.deepEqual((await listAffected(pool, period, NOW)).map((item) => item.publicId), [inside.publicId]);
+  // An unticked reservation stays, and one outside the hours is refused even when asked for
+  assert.equal(await cancelPeriod(pool, period, [later.publicId], "", NOW), 0);
+  assert.equal((await getReservation(pool, inside.publicId))?.status, "confirmed");
+  assert.equal((await getReservation(pool, heldId))?.status, "released");
+
+  assert.equal(await cancelPeriod(pool, period, [inside.publicId, later.publicId], "Malade", NOW), 1);
+  const cancelled = await getReservation(pool, inside.publicId);
+  assert.equal(cancelled?.status, "to_reschedule");
+  assert.equal(cancelled?.rescheduleUntil, "2028-01-11");
+  assert.equal((await getReservation(pool, later.publicId))?.status, "confirmed");
+  assert.equal((await listEntries(pool, "blocks", FRIDAY)).length, 2);
+  await assert.rejects(createHold(pool, request(), NOW));
+
+  // The customer stays in the list until they choose another date
+  assert.equal((await listAffected(pool, period, NOW))[0].status, "to_reschedule");
+  await moveByCustomer(pool, inside.publicId, inside.userId, "2027-01-20", 600, NOW);
+  assert.deepEqual(await listAffected(pool, period, NOW), []);
+});
+
+test("the cancellation email has a default text with its variables", async () => {
+  const { subject, body } = await getCancellationTemplate(pool);
+  assert.match(subject, /annulée/);
+  for (const name of ["{date}", "{heures}", "{lien}"]) assert.ok(body.includes(name), name);
+});
+
+/**
+ * Create subscribers and a newsletter ready to leave.
+ *
+ * Args :
+ * count (number): number of subscribers.
+ *
+ * Return :
+ * The identifiers of the newsletter and subscribers (Promise<{ id: number; userIds: number[] }>)
+ */
+async function queued(count: number): Promise<{ id: number; userIds: number[] }> {
+  const userIds: number[] = [];
+  for (let index = 0; index < count; index += 1) {
+    const userId: number = await ensureCustomer(pool, `reader${index}@example.com`, NOW);
+    await setSubscription(pool, userId, true, NOW);
+    userIds.push(userId);
+  }
+  const id: number = await createNewsletter(pool, { subject: "Nouvelles", body: "Bonjour", buttonLabel: null, buttonUrl: null }, NOW);
+  assert.equal(await queueNewsletter(pool, id, NOW), count);
+  return { id, userIds };
+}
+
+test("each subscriber gets a newsletter once, even in parallel", async () => {
+  await ensureCustomer(pool, "other@example.com", NOW);
+  const { id } = await queued(4);
+  const sent: string[] = [];
+  const send = async (mail: Mail): Promise<void> => void sent.push(mail.to);
+  await Promise.all([sendNewsletters(pool, send, 100, NOW), sendNewsletters(pool, send, 100, NOW)]);
+  assert.deepEqual(sent.sort(), [0, 1, 2, 3].map((index) => `reader${index}@example.com`));
+  const newsletter = await getNewsletter(pool, id);
+  assert.deepEqual([newsletter?.total, newsletter?.sent, newsletter?.pending], [4, 4, 0]);
+  await assert.rejects(updateNewsletter(pool, id, { subject: "x", body: "x", buttonLabel: null, buttonUrl: null }), AdminError);
+  await assert.rejects(deleteNewsletter(pool, id), AdminError);
+});
+
+test("newsletters respect the limit of 24 hours", async () => {
+  await queued(3);
+  const send = async (): Promise<void> => {};
+  assert.equal((await sendNewsletters(pool, send, 2, NOW)).sent, 2);
+  assert.equal((await sendNewsletters(pool, send, 2, minutesLater(60))).sent, 0);
+  assert.equal((await sendNewsletters(pool, send, 2, minutesLater(24 * 60 + 1))).sent, 1);
+});
+
+test("someone who unsubscribes while emails leave gets nothing", async () => {
+  const { userIds } = await queued(3);
+  await setSubscription(pool, userIds[0], false);
+  const sent: string[] = [];
+  await sendNewsletters(pool, async (mail) => {
+    sent.push(mail.to);
+    await setSubscription(pool, userIds[2], false);
+  }, 100, NOW);
+  assert.deepEqual(sent, ["reader1@example.com"]);
+});
+
+test("a failing address is tried 3 times, a server failure stops the run", async () => {
+  await queued(1);
+  const fail = async (): Promise<void> => { throw new Error("refused"); };
+  for (const expected of [1, 1, 1, 0]) assert.equal((await sendNewsletters(pool, fail, 100, NOW)).failed, expected);
+  await pool.query("DELETE FROM newsletters");
+  await queued(5);
+  assert.equal((await sendNewsletters(pool, fail, 100, NOW)).failed, 3);
+});
+
+test("a stopped newsletter that nobody received becomes a draft again", async () => {
+  const { id } = await queued(2);
+  assert.equal(await stopNewsletter(pool, id), 2);
+  assert.equal((await getNewsletter(pool, id))?.isDraft, true);
+  await queueNewsletter(pool, id, NOW);
+  await sendNewsletters(pool, async () => {}, 1, NOW);
+  assert.equal(await stopNewsletter(pool, id), 1);
+  assert.equal((await getNewsletter(pool, id))?.isDraft, false);
+});
+
+test("a new address gets one account, subscribed only on request", async () => {
+  const userId: number = await ensureCustomer(pool, "new@example.com", NOW);
+  assert.equal(await ensureCustomer(pool, "new@example.com", NOW), userId);
+  assert.equal(await isSubscribed(pool, userId), false);
+  const otherId: number = await ensureCustomer(pool, "second@example.com", NOW);
+  await setSubscription(pool, userId, true, NOW);
+  assert.deepEqual([await isSubscribed(pool, userId), await isSubscribed(pool, otherId)], [true, false]);
+  assert.equal(await countSubscribers(pool), 1);
 });

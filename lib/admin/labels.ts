@@ -25,3 +25,21 @@ export function describePayment(payment: Payment | null): string {
   if (payment.refundedCents > 0) text += `, ${formatPrice(payment.refundedCents)} remboursés`;
   return payment.isTest ? `${text} (test)` : text;
 }
+
+/**
+ * Describe the state of a newsletter.
+ *
+ * Args :
+ * newsletter (object): progress of the sending.
+ *
+ * Return :
+ * The description, such as "En cours, 25 sur 80" (string)
+ */
+export function describeSending(
+  { isDraft, total, sent, pending }: { isDraft: boolean; total: number; sent: number; pending: number },
+): string {
+  if (isDraft) return "Brouillon";
+  if (pending > 0) return `En cours, ${sent} sur ${total}`;
+  const missing: number = total - sent;
+  return `Envoyée à ${sent}${missing > 0 ? `, non confirmée pour ${missing}` : ""}`;
+}

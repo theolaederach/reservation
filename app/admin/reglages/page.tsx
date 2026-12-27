@@ -1,11 +1,12 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { saveAdultsText, saveBookingDelays, saveFarmHours } from "@/app/admin/content-actions";
+import { saveAdultsText, saveBookingDelays, saveCancellationText, saveFarmHours } from "@/app/admin/content-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Field, TextArea } from "@/components/admin/fields";
 import { WeekFields } from "@/components/admin/week-fields";
-import { getWeek } from "@/lib/admin/settings";
+import { getCancellationTemplate, getWeek } from "@/lib/admin/settings";
+import type { MailTemplate } from "@/lib/admin/settings";
 import { requireAdmin } from "@/lib/admin-session";
 import { getSettings } from "@/lib/booking/calendar";
 import type { Settings } from "@/lib/booking/calendar";
@@ -16,7 +17,7 @@ export const instant = false;
 export const metadata: Metadata = { title: "Réglages", robots: { index: false } };
 
 /**
- * Settings of the whole site: usual hours, delays and shared text.
+ * Settings of the whole site: usual hours, delays and shared texts.
  *
  * Return :
  * The page (Promise<JSX.Element>)
@@ -25,6 +26,7 @@ export default async function AdminSettingsPage() {
   await connection();
   await requireAdmin();
   const settings: Settings = await getSettings(getPool());
+  const template: MailTemplate = await getCancellationTemplate(getPool());
 
   return (
     <AdminPage title="Réglages">
@@ -50,6 +52,16 @@ export default async function AdminSettingsPage() {
       <Card title="Texte sur les adultes">
         <AdminForm action={saveAdultsText} submitLabel="Enregistrer le texte" keepsValues>
           <TextArea label="Affiché sous « Plus d'infos », sauf pour les forfaits qui comprennent des adultes" name="adultsInfo" rows={3} defaultValue={await getAdultsInfo(getPool())} maxLength={1000} required />
+        </AdminForm>
+      </Card>
+      <Card title="Mail d'annulation">
+        <p className="mb-4 text-sm">
+          Modèle du mail préparé par la page Annulation. Le site remplace {"{date}"}, {"{heures}"} et {"{lien}"}, qui mène à
+          « Mes réservations ». Le même message part à tous les clients : n&apos;y mettez pas de nom.
+        </p>
+        <AdminForm action={saveCancellationText} submitLabel="Enregistrer le modèle" keepsValues>
+          <Field label="Objet" name="subject" defaultValue={template.subject} maxLength={150} required />
+          <TextArea label="Message" name="body" rows={14} defaultValue={template.body} maxLength={3000} required />
         </AdminForm>
       </Card>
     </AdminPage>

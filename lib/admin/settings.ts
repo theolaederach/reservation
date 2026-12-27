@@ -111,3 +111,36 @@ export async function saveDelays(pool: Pool, delays: Delays): Promise<void> {
 export async function saveAdultsInfo(pool: Pool, text: string): Promise<void> {
   await pool.query("UPDATE settings SET adults_info = ? WHERE id = 1", [text]);
 }
+
+export type MailTemplate = { subject: string; body: string };
+
+/**
+ * Read the email prepared when the farm cancels a period.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ *
+ * Return :
+ * The subject and text, with their variables (Promise<MailTemplate>)
+ */
+export async function getCancellationTemplate(db: Queryable): Promise<MailTemplate> {
+  const [rows] = await db.query<RowDataPacket[]>("SELECT cancellation_subject, cancellation_body FROM settings WHERE id = 1");
+  if (!rows[0]) throw new Error("The settings row is missing");
+  return { subject: rows[0].cancellation_subject, body: rows[0].cancellation_body };
+}
+
+/**
+ * Change the email prepared when the farm cancels a period.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * template (MailTemplate): new subject and text.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveCancellationTemplate(pool: Pool, template: MailTemplate): Promise<void> {
+  await pool.query("UPDATE settings SET cancellation_subject = ?, cancellation_body = ? WHERE id = 1", [
+    template.subject, template.body,
+  ]);
+}

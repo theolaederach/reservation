@@ -7,6 +7,8 @@
 - [ ] In Mollie, add `reservation.fermelesbiolles.ch` as an additional domain, otherwise payments may be blocked
 - [ ] Try a payment with Mollie's real test mode, then the webhook on a public address
 - [ ] Create the `reservation@fermelesbiolles.ch` mailbox
+- [ ] Check the 24-hour sending limit of the mail plan, then set `NEWSLETTER_DAILY_LIMIT` well below it
+- [ ] Try the cancellation email in the farm's own mail app: sender, Bcc and line breaks
 - [ ] Create the `reservation.fermelesbiolles.ch` subdomain
 - [ ] Validate [`legal.md`](legal.md) with the farm
 - [ ] Confirm the supplement for extra adults on the riding tour (CHF 20 by default) and its limit of 8 people
@@ -43,11 +45,6 @@ The V1 database schema must allow for vouchers, without any visible feature.
 - [ ] School trips and school at the farm
 - [ ] After-school groups and holiday passes
 - [ ] Bachelor and bachelorette parties
-
-### Newsletter
-
-- [ ] Send campaigns to subscribers from the admin panel
-- [ ] Add an unsubscribe link to every campaign
 
 ## Not retained
 

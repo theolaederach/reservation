@@ -1,7 +1,8 @@
+import Link from "next/link";
 import { FARM } from "@/lib/farm";
 
 /**
- * Footer with the farm's contact details.
+ * Footer with the farm's contact details and the newsletter.
  *
  * Return :
  * The footer (JSX.Element)
@@ -20,6 +21,11 @@ export function SiteFooter() {
           <br />
           <a className="underline" href={FARM.phoneLink}>{FARM.phone}</a>
         </p>
+        <section aria-labelledby="newsletter-title" className="max-w-xs leading-7">
+          <h2 id="newsletter-title" className="font-bold">Newsletter</h2>
+          <p>Recevez les nouvelles de la ferme par courriel.</p>
+          <Link className="underline" href="/newsletter">Activer ou désactiver la newsletter</Link>
+        </section>
       </div>
     </footer>
   );
