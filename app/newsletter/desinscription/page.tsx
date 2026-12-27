@@ -32,7 +32,7 @@ export default async function UnsubscribePage({ searchParams }: PageProps<"/news
             <input type="hidden" name="u" value={String(u)} />
             <input type="hidden" name="s" value={String(s)} />
             <p>Voulez-vous ne plus recevoir la newsletter de la ferme ?</p>
-            <button type="submit" className="w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark">Me désinscrire</button>
+            <button type="submit" className="w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark">Me désinscrire</button>
           </form>
         ) : (
           <p>

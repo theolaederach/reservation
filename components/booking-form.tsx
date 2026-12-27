@@ -78,8 +78,8 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
     });
   };
 
-  const stepStyle: string = "size-11 rounded-md border border-bark text-xl disabled:opacity-30";
-  const titleStyle: string = "font-heading text-xl font-semibold";
+  const stepStyle: string = "pressable size-11 rounded-md border border-bark text-xl disabled:opacity-30";
+  const titleStyle: string = "font-heading text-xl font-semibold tracking-[-0.03em]";
 
   return (
     <section aria-label="Réservation" className="space-y-8 rounded-lg bg-white p-6 shadow-xl sm:p-8">
@@ -129,7 +129,7 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
       </fieldset>
 
       {people > 0 && quotes.length === 0 && (
-        <p role="alert" className="rounded-md bg-meadow-light p-4">
+        <p role="alert" className="appear rounded-md bg-meadow-light p-4">
           Ce groupe est trop grand pour une réservation en ligne. Contactez-nous au{" "}
           <a className="font-bold underline" href={FARM.phoneLink}>{FARM.phone}</a> ou à{" "}
           <a className="font-bold underline" href={`mailto:${FARM.email}`}>{FARM.email}</a>.
@@ -145,11 +145,11 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
 
       {quote && (
         <>
-          <fieldset>
+          <fieldset className="appear">
             <legend className={titleStyle}>2. La durée</legend>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               {quotes.map((item) => (
-                <label key={item.durationMinutes} className="flex cursor-pointer items-center gap-3 rounded-md border border-bark px-4 py-3 has-checked:bg-bark has-checked:text-white">
+                <label key={item.durationMinutes} className="pressable flex cursor-pointer items-center gap-3 rounded-md border border-bark px-4 py-3 has-checked:bg-bark has-checked:text-white">
                   <input
                     type="radio"
                     name="duration"
@@ -172,7 +172,7 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
           </fieldset>
 
           {options.length > 0 && (
-            <fieldset>
+            <fieldset className="appear">
               <legend className={titleStyle}>Votre programme</legend>
               <p className="mt-1 text-sm">Choisissez une ou plusieurs activités. Elles se partagent la durée choisie, sans supplément.</p>
               <div className="mt-3 space-y-2">
@@ -195,7 +195,7 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
             </fieldset>
           )}
 
-          <div>
+          <div className="appear">
             <h2 className={titleStyle}>3. Le jour et l&apos;heure</h2>
             <div className="mt-3">
               <SlotCalendar
@@ -213,7 +213,7 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
             </div>
           </div>
 
-          <div className="border-t-2 border-bark pt-5">
+          <div className="appear border-t-2 border-bark pt-5">
             <p className="flex flex-wrap items-baseline justify-between gap-2">
               <span>
                 {slot.date && slot.start !== null
@@ -223,12 +223,12 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
               <strong className="text-2xl">{formatPrice(quote.priceCents)}</strong>
             </p>
             {needsOption && slot.start !== null && <p className="mt-2 text-sm">Choisissez au moins une activité dans votre programme.</p>}
-            {message && <p role="alert" className="mt-3 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
+            {message && <p role="alert" className="mt-3 appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
             <button
               type="button"
               disabled={!isReady || isPending}
               onClick={submit}
-              className="mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40"
+              className="mt-4 w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40"
             >
               {isPending ? "Réservation du créneau…" : "Réserver ce créneau"}
             </button>

@@ -13,7 +13,7 @@ import { signOutAdmin } from "@/app/admin/actions";
  * The frame (JSX.Element)
  */
 export function AdminPage({ title, children }: { title: string; children: ReactNode }) {
-  const linkStyle: string = "rounded px-3 py-2 hover:bg-meadow-light";
+  const linkStyle: string = "pressable rounded px-3 py-2 hover:bg-meadow-light";
   return (
     <div className="mx-auto max-w-6xl px-4 py-8">
       <nav aria-label="Administration" className="flex flex-wrap items-center gap-1 rounded-lg bg-white p-2 text-sm font-bold shadow">

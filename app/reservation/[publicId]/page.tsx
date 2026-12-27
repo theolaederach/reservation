@@ -74,7 +74,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
         <p className="mt-4">
           Vous êtes peut-être connecté avec une autre adresse que celle de la réservation.
         </p>
-        <Link href="/mes-reservations" className="mt-8 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+        <Link href="/mes-reservations" className="mt-8 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
           Mes réservations
         </Link>
       </div>
@@ -130,7 +130,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
         <ReservationSummary reservation={reservation} ageBands={await listAgeBands(getPool())} />
         <div className="flex flex-wrap gap-3">
           {refusal === null && (
-            <Link href={`/reservation/${publicId}/deplacer`} className="rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+            <Link href={`/reservation/${publicId}/deplacer`} className="pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
               {isConfirmed ? "Déplacer ma réservation" : "Choisir une nouvelle date"}
             </Link>
           )}
@@ -140,11 +140,11 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
                 href={buildGoogleCalendarUrl(reservation)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white"
+                className="pressable rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white"
               >
                 Ajouter à Google Agenda
               </a>
-              <a href={`/reservation/${publicId}/agenda.ics`} className="rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white">
+              <a href={`/reservation/${publicId}/agenda.ics`} className="pressable rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white">
                 Autre agenda (Apple, Outlook…)
               </a>
             </>
@@ -155,7 +155,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
           <p className="text-sm">{MOVE_REFUSALS[refusal]} Pour toute question : {FARM.phone}.</p>
         )}
         {reservation.status === "released" && (
-          <Link href={`/${reservation.slug}`} className="inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+          <Link href={`/${reservation.slug}`} className="inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
             Choisir un créneau
           </Link>
         )}

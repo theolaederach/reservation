@@ -44,7 +44,7 @@ export function LoginForm({ nextId, isForNewsletter = false }: { nextId: string 
         </label>
       )}
       <p role="status" className={state.isError ? "text-red-900" : ""}>{state.message}</p>
-      <button type="submit" disabled={isPending} className="w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
+      <button type="submit" disabled={isPending} className="w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
         {isPending ? "Un instant…" : hasEmail ? "Se connecter" : "Recevoir un code"}
       </button>
       {hasEmail && (

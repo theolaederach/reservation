@@ -49,9 +49,9 @@ export function MoveForm({ publicId, slug, durationMinutes, today }: { publicId:
           setSlot({ date: newDate, start: newStart });
         }}
       />
-      {message && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
+      {message && <p role="alert" className="appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
       {date !== null && start !== null && <p>Nouvelle date : <strong>{formatDate(date)} à {formatTime(start)}</strong></p>}
-      <button type="button" disabled={isPending || date === null || start === null} onClick={submit} className="w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
+      <button type="button" disabled={isPending || date === null || start === null} onClick={submit} className="w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
         {isPending ? "Enregistrement…" : "Confirmer la nouvelle date"}
       </button>
     </div>

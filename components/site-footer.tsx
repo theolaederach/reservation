@@ -22,7 +22,7 @@ export function SiteFooter() {
           <a className="underline" href={FARM.phoneLink}>{FARM.phone}</a>
         </p>
         <section aria-labelledby="newsletter-title" className="max-w-xs leading-7">
-          <h2 id="newsletter-title" className="font-bold">Newsletter</h2>
+          <h2 id="newsletter-title" className="tracking-normal font-bold">Newsletter</h2>
           <p>Recevez les nouvelles de la ferme par courriel.</p>
           <Link className="underline" href="/newsletter">Activer ou désactiver la newsletter</Link>
         </section>

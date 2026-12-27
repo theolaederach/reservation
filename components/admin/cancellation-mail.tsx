@@ -27,7 +27,7 @@ export function CancellationMail({ to, recipients, subject, body }: {
     recipients.filter(({ publicId }) => !excludedIds.includes(publicId)).map(({ email }) => email),
   );
   const link: string = buildMailto({ to, bcc: emails, subject, body });
-  const buttonStyle: string = "rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white disabled:opacity-60";
+  const buttonStyle: string = "pressable rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white disabled:opacity-60";
 
   const toggle = (publicId: string): void =>
     setExcludedIds((ids) => (ids.includes(publicId) ? ids.filter((id) => id !== publicId) : [...ids, publicId]));
@@ -61,7 +61,7 @@ export function CancellationMail({ to, recipients, subject, body }: {
       )}
       <div className="flex flex-wrap items-center gap-3">
         {emails.length > 0 && (
-          <a href={link} className="rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark">
+          <a href={link} className="pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark">
             Ouvrir le mail ({emails.length})
           </a>
         )}
