@@ -6,6 +6,7 @@ import { farmToday } from "../booking/time.ts";
 import { logger } from "../logger.ts";
 import type { CalendarClient } from "./caldav.ts";
 import { buildFarmEvent } from "./event.ts";
+import { withCalendarLock } from "./lock.ts";
 
 const MAX_FAILURES = 3;
 // A fixed date, so the hash only changes with the content of the event
@@ -28,20 +29,7 @@ export type CalendarResult = { written: number; removed: number; failed: number 
  */
 export async function syncCalendar(pool: Pool, client: CalendarClient, now: Date = new Date()): Promise<CalendarResult> {
   const result: CalendarResult = { written: 0, removed: 0, failed: 0 };
-  const connection: PoolConnection = await pool.getConnection();
-  try {
-    // One run at a time, otherwise an old version could replace a newer one
-    const [locks] = await connection.query<RowDataPacket[]>("SELECT GET_LOCK(CONCAT(DATABASE(), '.calendar'), 5) AS locked");
-    // The recurring task will do the work later
-    if (locks[0].locked !== 1) return result;
-    try {
-      await syncEvents(connection, client, now, result);
-    } finally {
-      await connection.query("SELECT RELEASE_LOCK(CONCAT(DATABASE(), '.calendar'))");
-    }
-  } finally {
-    connection.release();
-  }
+  await withCalendarLock(pool, (connection) => syncEvents(connection, client, now, result));
   return result;
 }
 

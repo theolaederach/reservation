@@ -1,20 +1,21 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { addCalendarEntry, deleteCalendarEntry } from "@/app/admin/actions";
+import { addCalendarEntry, deleteCalendarEntry, syncCalendarNow } from "@/app/admin/actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Field } from "@/components/admin/fields";
 import { SpecialPeriodForm } from "@/components/admin/special-period-form";
 import { listAllActivities } from "@/lib/admin/activities";
 import type { ActivityLine } from "@/lib/admin/activities";
-import { listEntries } from "@/lib/admin/calendar";
-import type { CalendarEntry, EntryKind } from "@/lib/admin/calendar";
+import { getLastCalendarRead, listEntries, listOnlineBlocks } from "@/lib/admin/calendar";
+import type { CalendarEntry, EntryKind, OnlineBlock } from "@/lib/admin/calendar";
 import { getWeek } from "@/lib/admin/settings";
 import { requireAdmin } from "@/lib/admin-session";
 import type { Interval } from "@/lib/booking/slots";
 import { listSpecialPeriods } from "@/lib/booking/special-periods";
 import type { SpecialPeriod } from "@/lib/booking/special-periods";
-import { farmToday } from "@/lib/booking/time";
+import { farmToday, toFarmTime } from "@/lib/booking/time";
+import type { FarmTime } from "@/lib/booking/time";
 import { describeWeek } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { formatDate, formatTime } from "@/lib/format";
@@ -46,6 +47,22 @@ function describe(entry: CalendarEntry): string {
 }
 
 /**
+ * Describe a period blocked by an event of the online calendar.
+ *
+ * Args :
+ * block (OnlineBlock): period to describe.
+ *
+ * Return :
+ * The description (string)
+ */
+function describeOnline(block: OnlineBlock): string {
+  const { date, dateTo, startMinute, endMinute, label } = block;
+  if (date === dateTo || startMinute === null || endMinute === null) return describe({ id: 0, ...block });
+  const text: string = `Du ${formatDate(date)}, ${formatTime(startMinute)}, au ${formatDate(dateTo)}, ${formatTime(endMinute)}`;
+  return label ? `${text} : ${label}` : text;
+}
+
+/**
  * Name the activities affected by special hours.
  *
  * Args :
@@ -62,7 +79,7 @@ function describeActivities({ activityIds }: SpecialPeriod, activities: Activity
 }
 
 /**
- * Exceptions of the calendar: blocked slots, closed days and special hours.
+ * Exceptions of the calendar: online events, blocked slots, closed days and special hours.
  *
  * Return :
  * The page (Promise<JSX.Element>)
@@ -76,8 +93,43 @@ export default async function AdminAgendaPage() {
   const usualWeek: Interval[][] = await getWeek(getPool(), null);
   const lists: CalendarEntry[][] = await Promise.all(SECTIONS.map(({ kind }) => listEntries(getPool(), kind, today)));
 
+  const isOnline: boolean = Boolean(process.env.CALDAV_URL);
+  const onlineBlocks: OnlineBlock[] = await listOnlineBlocks(getPool(), today);
+  const lastRead: Date | null = await getLastCalendarRead(getPool());
+  const readAt: FarmTime | null = lastRead && toFarmTime(lastRead);
+
   return (
     <AdminPage title="Agenda">
+      <Card title="Bloqué depuis l'agenda en ligne">
+        {isOnline ? (
+          <>
+            <div className="mb-4 space-y-2 text-sm">
+              <p>
+                Un événement ajouté à la main dans l&apos;agenda des réservations bloque le site, au plus tard au prochain passage
+                automatique, environ toutes les 15 minutes. Un événement « toute la journée » ferme le jour. Pour changer ou
+                retirer un blocage, modifiez l&apos;événement dans l&apos;agenda.
+              </p>
+              <p>Déplacer une réservation copiée par le site ne change rien ici : utilisez la page de la réservation.</p>
+              <p>{readAt ? `Dernière lecture complète : ${formatDate(readAt.date)} à ${formatTime(readAt.minute)}.` : "L'agenda n'a pas encore été lu."}</p>
+            </div>
+            <AdminForm action={syncCalendarNow} submitLabel="Synchroniser maintenant" />
+          </>
+        ) : (
+          <p className="text-sm">Aucun agenda en ligne n&apos;est configuré sur le serveur.</p>
+        )}
+        <ul className="mt-6 divide-y divide-bark/20">
+          {onlineBlocks.map((block) => (
+            <li key={block.key} className="break-words py-3">
+              {describeOnline(block)}
+              {block.conflicts > 0 && (
+                <strong className="block text-sm text-red-900">
+                  Attention : {block.conflicts} réservation(s) sur cette période. Elles restent valables.
+                </strong>
+              )}
+            </li>
+          ))}
+        </ul>
+      </Card>
       {SECTIONS.map(({ kind, title, help, submitLabel }, index) => (
         <Card key={kind} title={title}>
           <p className="mb-4 text-sm">{help}</p>

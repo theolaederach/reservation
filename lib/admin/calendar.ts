@@ -195,3 +195,66 @@ export async function countReservations(
   );
   return rows[0].total;
 }
+
+export type OnlineBlock = {
+  key: string;
+  date: string;
+  dateTo: string;
+  startMinute: number | null;
+  endMinute: number | null;
+  label: string;
+  conflicts: number;
+};
+
+/**
+ * List the periods blocked by events of the online calendar.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * today (string): local date as "YYYY-MM-DD".
+ *
+ * Return :
+ * One line per event with the number of reservations it overlaps, in order (Promise<OnlineBlock[]>)
+ */
+export async function listOnlineBlocks(db: Queryable, today: string): Promise<OnlineBlock[]> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    `SELECT b.event_key, b.date, b.start_minute, b.end_minute, b.label,
+       (SELECT COUNT(*) FROM reservations r
+        WHERE r.date = b.date AND r.status IN ('awaiting_payment', 'confirmed')
+          AND r.start_minute < COALESCE(b.end_minute, 1440) AND r.end_minute > COALESCE(b.start_minute, 0)) AS conflicts
+     FROM calendar_blocks b WHERE b.date >= ? ORDER BY b.date, b.start_minute, b.id`,
+    [today],
+  );
+  // An event of several days has one row per day
+  const blocks: Map<string, OnlineBlock> = new Map();
+  for (const row of rows) {
+    const block: OnlineBlock | undefined = blocks.get(row.event_key);
+    if (block) {
+      block.dateTo = row.date;
+      block.endMinute = row.end_minute;
+      block.conflicts += row.conflicts;
+    } else {
+      blocks.set(row.event_key, {
+        key: row.event_key, date: row.date, dateTo: row.date, startMinute: row.start_minute, endMinute: row.end_minute,
+        label: row.label, conflicts: row.conflicts,
+      });
+    }
+  }
+  return [...blocks.values()];
+}
+
+/**
+ * Read when the online calendar was last read completely.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ *
+ * Return :
+ * The instant, or null before the first reading (Promise<Date | null>)
+ */
+export async function getLastCalendarRead(db: Queryable): Promise<Date | null> {
+  const [rows] = await db.query<RowDataPacket[]>("SELECT calendar_read_at FROM settings WHERE id = 1");
+  const text: string | null = rows[0]?.calendar_read_at ?? null;
+  // The driver returns UTC text because dateStrings is enabled
+  return text === null ? null : new Date(`${text.replace(" ", "T")}Z`);
+}

@@ -319,3 +319,41 @@ export function buildFarmMoveMail(
   );
   return { ...mail, replyTo: contact?.email || undefined };
 }
+
+export type CalendarConflict = {
+  publicId: string;
+  title: string;
+  date: string;
+  startMinute: number;
+  endMinute: number;
+  customer: string;
+  event: string;
+};
+
+/**
+ * Warn the farm about reservations overlapped by events of its calendar.
+ *
+ * Args :
+ * conflicts (CalendarConflict[]): reservations and the event that overlaps each one.
+ * to (string): address of the farm.
+ *
+ * Return :
+ * The email (Mail)
+ */
+export function buildCalendarConflictMail(conflicts: CalendarConflict[], to: string): Mail {
+  return composeMail(
+    to,
+    `À vérifier : ${conflicts.length} réservation(s) sur une période bloquée`,
+    ["Un événement de votre agenda recouvre une ou plusieurs réservations. Elles restent valables : déplacez-les ou annulez-les si nécessaire."],
+    conflicts.map((conflict) => [
+      `${formatDate(conflict.date)}, ${formatTime(conflict.startMinute)} à ${formatTime(conflict.endMinute)}`,
+      [
+        `${conflict.title}${conflict.customer && ` - ${conflict.customer}`}`,
+        `Événement : ${conflict.event || "sans titre"}`,
+        appUrl(`/admin/reservations/${conflict.publicId}`),
+      ].join("\n"),
+    ]),
+    [],
+    { label: "Ouvrir l'agenda du panel", url: appUrl("/admin/agenda") },
+  );
+}

@@ -5,6 +5,19 @@ import { FARM } from "../farm.ts";
 import { listFacts } from "../mail/reservation.ts";
 
 /**
+ * Tell if an event was written by this site.
+ *
+ * Args :
+ * uid (string): identifier of the event.
+ *
+ * Return :
+ * True for a copied reservation or a test event (boolean)
+ */
+export function isSiteEvent(uid: string): boolean {
+  return uid.startsWith("ferme-") && uid.endsWith("@fermelesbiolles.ch");
+}
+
+/**
  * Write the event shown in the farm's calendar, with the details of the customer.
  *
  * Args :

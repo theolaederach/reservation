@@ -8,8 +8,10 @@ import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party, Rate } from "../lib/booking/pricing.ts";
 import { getStartTimes } from "../lib/booking/slots.ts";
 import type { SlotRules } from "../lib/booking/slots.ts";
+import { parseEvents, readCalendarData } from "../lib/farm-calendar/parse.ts";
+import type { DayPeriod, ParsedEvents } from "../lib/farm-calendar/parse.ts";
 import { formatDate, formatDuration, formatPrice, formatTime, parseDuration } from "../lib/format.ts";
-import { addMonths, datesOfMonth, farmToday, isoWeekday, isValidDate, toInstant } from "../lib/booking/time.ts";
+import { addDays, addMonths, datesOfMonth, farmToday, isoWeekday, isValidDate, toFarmTime, toInstant } from "../lib/booking/time.ts";
 
 const NOBODY: Party = { babies: 0, children: 0, juniors: 0, teens: 0, adults: 0 };
 const RATE: Rate = {
@@ -137,4 +139,76 @@ test("emails link to the reservation and give the farm the old date", () => {
   const mail = buildChangeMail(RESERVATION, { kind: "postponed", until: "2028-07-16" });
   assert.ok(mail.text.includes("https://example.com/reservation/abc") && mail.html.includes('href="https://example.com/reservation/abc"'));
   assert.match(buildFarmMoveMail(RESERVATION, "farm@example.com", { date: "2027-07-14", startMinute: 810 }).text, /14 juillet 2027 à 13h30/);
+});
+
+test("instants become farm times on both sides of a clock change", () => {
+  for (const [date, minute] of [["2027-01-15", 0], ["2027-07-15", 1439], ["2027-03-28", 240], ["2027-10-31", 240]] as const) {
+    assert.deepEqual(toFarmTime(toInstant(date, minute)), { date, minute });
+  }
+  assert.equal(addDays("2027-02-28", 1), "2027-03-01");
+  assert.equal(addDays("2027-01-01", -1), "2026-12-31");
+});
+
+/**
+ * Read one or more events written with the given properties.
+ *
+ * Args :
+ * events (string[][]): properties of each event.
+ *
+ * Return :
+ * The events of 2027 (ParsedEvents)
+ */
+const parse = (...events: string[][]): ParsedEvents => parseEvents(
+  [["BEGIN:VCALENDAR", ...events.flatMap((lines) => ["BEGIN:VEVENT", "UID:a", ...lines, "END:VEVENT"]), "END:VCALENDAR"].join("\r\n")],
+  "2027-01-01", "2027-12-31",
+);
+const daysOf = (...lines: string[]): DayPeriod[] => parse(lines).events.flatMap((event) => event.days);
+const closed = (date: string): DayPeriod => ({ date, startMinute: null, endMinute: null });
+
+test("calendar events with times follow the farm's time zone", () => {
+  assert.deepEqual(daysOf("DTSTART:20270115T090000Z", "DTEND:20270115T100000Z"), [{ date: "2027-01-15", startMinute: 600, endMinute: 660 }]);
+  assert.deepEqual(daysOf("DTSTART:20270715T080000Z", "DURATION:PT1H30M"), [{ date: "2027-07-15", startMinute: 600, endMinute: 690 }]);
+  assert.deepEqual(
+    daysOf('DTSTART;TZID="Europe/Zurich":20270115T100000', "DTEND;TZID=Europe/Zurich:20270115T110000"),
+    [{ date: "2027-01-15", startMinute: 600, endMinute: 660 }],
+  );
+  // From Friday 14:00 to Sunday 10:00
+  assert.deepEqual(daysOf("DTSTART:20270115T130000Z", "DTEND:20270117T090000Z"), [
+    { date: "2027-01-15", startMinute: 840, endMinute: 1440 },
+    { date: "2027-01-16", startMinute: 0, endMinute: 1440 },
+    { date: "2027-01-17", startMinute: 0, endMinute: 600 },
+  ]);
+  assert.equal(daysOf("DTSTART:20270115T130000Z", "DTEND:20270115T230000Z").length, 1);
+});
+
+test("the end of an all-day event is excluded", () => {
+  assert.deepEqual(daysOf("DTSTART;VALUE=DATE:20270115", "DTEND;VALUE=DATE:20270117"), [closed("2027-01-15"), closed("2027-01-16")]);
+  assert.deepEqual(daysOf("DTSTART;VALUE=DATE:20270115"), [closed("2027-01-15")]);
+  assert.deepEqual(daysOf("DTSTART;VALUE=DATE:20270115", "DTEND;VALUE=DATE:20270115"), [closed("2027-01-15")]);
+  assert.deepEqual(daysOf("DTSTART;VALUE=DATE:20261230", "DTEND;VALUE=DATE:20270102"), [closed("2027-01-01")]);
+});
+
+test("repetitions are separate, alarms are ignored and bad events are counted", () => {
+  const { events, unreadable } = parse(
+    ["DTSTART:20270115T090000Z", "DTEND:20270115T100000Z", "BEGIN:VALARM", "DURATION:PT5M", "SUMMARY:Alarme", "END:VALARM"],
+    ["RECURRENCE-ID:20270122T090000Z", "SUMMARY:Foin\\, paille", " et grain", "DTSTART:20270122T090000Z", "DTEND:20270122T100000Z"],
+    ["STATUS:CANCELLED", "DTSTART:20270129T090000Z"],
+    ["DTSTART:20270115T090000Z", "RRULE:FREQ=DAILY"],
+    ["DTSTART;TZID=America/New_York:20270115T090000"],
+    ["SUMMARY:Sans date"],
+  );
+  assert.deepEqual(events.map((event) => event.label), ["", "Foin, pailleet grain"]);
+  assert.notEqual(events[0].key, events[1].key);
+  assert.equal(unreadable, 3);
+});
+
+test("an incomplete answer of the calendar server is refused", () => {
+  const response = (content: string): string => `<d:response><d:href>/a.ics</d:href>${content}</d:response>`;
+  const answer = (content: string): string => `<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${content}</d:multistatus>`;
+  const data = "<cal:calendar-data>SUMMARY:Foin &amp; paille&#13;\nEND:VEVENT</cal:calendar-data>";
+  assert.deepEqual(readCalendarData(answer(response(data))), ["SUMMARY:Foin & paille\r\nEND:VEVENT"]);
+  assert.deepEqual(readCalendarData(answer("")), []);
+  assert.throws(() => readCalendarData(answer(response(data) + response(""))));
+  assert.throws(() => readCalendarData(answer(response(data)).slice(0, -5)));
+  assert.throws(() => readCalendarData("<html>Maintenance</html>"));
 });

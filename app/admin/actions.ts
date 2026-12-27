@@ -25,7 +25,8 @@ import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday, isValidDate } from "@/lib/booking/time";
 import { getPool } from "@/lib/db/pool";
-import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
+import { refreshCalendarLater, syncFarmCalendar } from "@/lib/farm-calendar/refresh";
+import type { FarmSync } from "@/lib/farm-calendar/refresh";
 import { formatPrice } from "@/lib/format";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
@@ -414,6 +415,28 @@ export async function deleteCalendarEntry(
     await removeEntry(getPool(), kind, id);
     refresh();
     return { isOk: true, message: "Supprimé." };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Read the online calendar and copy the reservations without waiting for the recurring task.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function syncCalendarNow(): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    const result: FarmSync | null = await syncFarmCalendar();
+    refresh();
+    if (!result) return failure("Aucun agenda en ligne n'est configuré.");
+    if (!result.blocks) return failure("Une synchronisation est déjà en cours. Réessayez dans un instant.");
+    if (result.failed > 0) {
+      return failure("La synchronisation est incomplète. Les blocages déjà connus restent actifs. Réessayez dans quelques minutes.");
+    }
+    return { isOk: true, message: "Agenda synchronisé." };
   } catch (error) {
     return explain(error);
   }

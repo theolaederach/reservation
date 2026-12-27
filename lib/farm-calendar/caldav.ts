@@ -1,4 +1,7 @@
+import { readCalendarData } from "./parse.ts";
+
 export type CalendarClient = {
+  list: (from: Date, to: Date) => Promise<string[]>;
   put: (name: string, ics: string) => Promise<void>;
   remove: (name: string) => Promise<void>;
 };
@@ -51,7 +54,42 @@ export function createCalendarClient(env: Record<string, string | undefined>): C
     }
   }
 
+  /**
+   * Read the events of a period.
+   *
+   * Args :
+   * from (Date): start of the period.
+   * to (Date): end of the period.
+   *
+   * Return :
+   * One iCalendar file per event, with its repetitions (Promise<string[]>)
+   */
+  async function list(from: Date, to: Date): Promise<string[]> {
+    const format = (date: Date): string => date.toISOString().replace(/[-:]|\.\d{3}/g, "");
+    const range: string = `start="${format(from)}" end="${format(to)}"`;
+    const response: Response = await fetch(base, {
+      method: "REPORT",
+      headers: { Authorization: authorization, "Content-Type": "application/xml; charset=utf-8", Depth: "1" },
+      // "expand" makes the server compute the repetitions and convert times to UTC
+      body:
+        '<?xml version="1.0" encoding="utf-8"?>' +
+        '<c:calendar-query xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">' +
+        `<d:prop><c:calendar-data><c:expand ${range}/></c:calendar-data></d:prop>` +
+        `<c:filter><c:comp-filter name="VCALENDAR"><c:comp-filter name="VEVENT"><c:time-range ${range}/></c:comp-filter></c:comp-filter></c:filter>` +
+        "</c:calendar-query>",
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (response.status !== 207) {
+      await response.body?.cancel();
+      throw new Error(`The calendar server answered ${response.status} to REPORT`);
+    }
+    return readCalendarData(await response.text());
+  }
+
   return {
+    list,
     put: (name, ics) => call("PUT", name, [], ics),
     // An event already deleted by hand is not a problem
     remove: (name) => call("DELETE", name, [404, 410]),

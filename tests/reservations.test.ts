@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
@@ -10,7 +12,9 @@ import {
 import type { ActivityTexts } from "../lib/admin/activities.ts";
 import { AdminError } from "../lib/admin/forms.ts";
 import { getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
-import { addBlock, addClosure, countReservations, listEntries, removeEntry, saveSpecialPeriod } from "../lib/admin/calendar.ts";
+import {
+  addBlock, addClosure, countReservations, getLastCalendarRead, listEntries, listOnlineBlocks, removeEntry, saveSpecialPeriod,
+} from "../lib/admin/calendar.ts";
 import {
   cancelReservation, createByAdmin, getPayment, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "../lib/admin/reservations.ts";
@@ -33,6 +37,7 @@ import { listSpecialPeriods } from "../lib/booking/special-periods.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
 import { createCalendarClient } from "../lib/farm-calendar/caldav.ts";
 import type { CalendarClient } from "../lib/farm-calendar/caldav.ts";
+import { importBlocks } from "../lib/farm-calendar/import.ts";
 import { syncCalendar } from "../lib/farm-calendar/sync.ts";
 import { getActivity } from "../lib/content/activities.ts";
 import { migrate } from "../lib/db/migrate.ts";
@@ -113,13 +118,13 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 12);
+  assert.equal((await migrate(url, directory)).length, 13);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods"]) {
+  for (const table of ["payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -805,6 +810,7 @@ function fakeCalendar(): { client: CalendarClient; events: Map<string, string> }
   return {
     events,
     client: {
+      list: async () => [...events.values()],
       put: async (name, ics) => { events.set(name, ics.replace(/\r\n /g, "")); },
       remove: async (name) => { events.delete(name); },
     },
@@ -855,4 +861,125 @@ test("the calendar settings are optional, complete and encrypted", () => {
   assert.ok(createCalendarClient(settings));
   assert.throws(() => createCalendarClient({ ...settings, CALDAV_PASSWORD: "" }));
   assert.throws(() => createCalendarClient({ ...settings, CALDAV_URL: "http://sync.example.com/calendars/a" }));
+});
+
+/**
+ * Write an event as an online calendar gives it back.
+ *
+ * Args :
+ * uid (string): identifier of the event.
+ * lines (string[]): other properties, such as the start and the end.
+ *
+ * Return :
+ * The content of the file (string)
+ */
+const onlineEvent = (uid: string, ...lines: string[]): string =>
+  ["BEGIN:VCALENDAR", "BEGIN:VEVENT", `UID:${uid}`, ...lines, "END:VEVENT", "END:VCALENDAR", ""].join("\r\n");
+const FRIDAY_MORNING: string[] = ["SUMMARY:Vétérinaire", "DTSTART:20270115T090000Z", "DTEND:20270115T100000Z"];
+const FRIDAY_CLOSED: string[] = ["SUMMARY:Vacances", "DTSTART;VALUE=DATE:20270115", "DTEND;VALUE=DATE:20270116"];
+const noMail = async (): Promise<void> => assert.fail("no email expected");
+
+test("an event added by hand blocks the site until it is moved or deleted", async () => {
+  const { client, events } = fakeCalendar();
+  events.set("a", onlineEvent("a", ...FRIDAY_MORNING));
+  events.set("site", onlineEvent("ferme-1@fermelesbiolles.ch", "DTSTART:20270116T090000Z", "DTEND:20270116T100000Z"));
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 1, removed: 0, failed: 0 });
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 0, removed: 0, failed: 0 });
+  // Busy from 10:00 to 11:00, and the margin removes 11:00
+  assert.ok(!(await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).some((start) => start < 690));
+  await assert.rejects(createHold(pool, request(), NOW), code("slot_unavailable"));
+  await assert.rejects(createByAdmin(pool, { ...MANUAL, date: FRIDAY, startMinute: 600 }, NOW), code("slot_unavailable"));
+  assert.ok((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+  assert.deepEqual(await getLastCalendarRead(pool), NOW);
+
+  events.set("a", onlineEvent("a", "DTSTART:20270116T090000Z", "DTEND:20270116T100000Z"));
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 1, removed: 1, failed: 0 });
+  assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).includes(600));
+  assert.ok(!(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+  events.delete("a");
+  assert.equal((await importBlocks(pool, client, noMail, NOW))?.removed, 1);
+  assert.ok((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+});
+
+test("an all-day event closes the day to customers, not to the admin", async () => {
+  const { client, events } = fakeCalendar();
+  events.set("a", onlineEvent("a", "SUMMARY:Vacances", "TRANSP:TRANSPARENT", "DTSTART;VALUE=DATE:20270115", "DTEND;VALUE=DATE:20270117"));
+  await importBlocks(pool, client, noMail, NOW);
+  assert.deepEqual(await getAvailableStarts(pool, 1, FRIDAY, 60, NOW), []);
+  assert.deepEqual(await getAvailableStarts(pool, 1, SATURDAY, 60, NOW), []);
+  await createByAdmin(pool, { ...MANUAL, date: FRIDAY }, NOW);
+  const [block, ...others] = await listOnlineBlocks(pool, "2027-01-11");
+  assert.equal(others.length, 0);
+  assert.deepEqual(
+    { date: block.date, dateTo: block.dateTo, startMinute: block.startMinute, label: block.label, conflicts: block.conflicts },
+    { date: FRIDAY, dateTo: SATURDAY, startMinute: null, label: "Vacances", conflicts: 1 },
+  );
+  // The admin chose this reservation knowingly
+  await importBlocks(pool, client, noMail, NOW);
+});
+
+test("a calendar that cannot be read keeps the known blocks", async () => {
+  const { client, events } = fakeCalendar();
+  events.set("a", onlineEvent("a", ...FRIDAY_MORNING));
+  await importBlocks(pool, client, noMail, NOW);
+  const broken: CalendarClient = { ...client, list: async () => { throw new Error("server down"); } };
+  await assert.rejects(importBlocks(pool, broken, noMail, NOW));
+  events.clear();
+  events.set("b", onlineEvent("b", "DTSTART:tomorrow"));
+  events.set("c", onlineEvent("c", "DTSTART:20270116T090000Z", "DTEND:20270116T100000Z"));
+  assert.deepEqual(await importBlocks(pool, client, noMail, NOW), { added: 1, removed: 0, failed: 1 });
+  assert.equal((await listOnlineBlocks(pool, "2027-01-11")).length, 2);
+});
+
+test("the farm receives one email about a reservation overlapped by an event", async () => {
+  process.env.APP_URL = "https://reservation.example.com";
+  process.env.MAIL_NOTIFY = "farm@example.com";
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  const { client, events } = fakeCalendar();
+  const { publicId } = await verified();
+  events.set("a", onlineEvent("a", ...FRIDAY_CLOSED));
+  // The customer may still pay, so the alert waits
+  await importBlocks(pool, client, send, NOW);
+  assert.equal(mails.length, 0);
+  await lockForPayment(pool, publicId, TOKEN, NOW);
+  await settlePayment(pool, publicId, true);
+
+  const refuse = async (): Promise<void> => { throw new Error("mail server down"); };
+  assert.equal((await importBlocks(pool, client, refuse, NOW))?.failed, 1);
+  await importBlocks(pool, client, send, NOW);
+  assert.equal(mails.length, 1);
+  assert.equal(mails[0].to, "farm@example.com");
+  assert.match(mails[0].text, /Vacances/);
+  assert.ok(mails[0].text.includes(`/admin/reservations/${publicId}`));
+  // A new title is not a new conflict
+  events.set("a", onlineEvent("a", "SUMMARY:Fermé", ...FRIDAY_CLOSED.slice(1)));
+  await importBlocks(pool, client, send, NOW);
+  assert.equal(mails.length, 1);
+  assert.equal((await listOnlineBlocks(pool, "2027-01-11"))[0].label, "Fermé");
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+});
+
+test("the calendar is read with one request, and a refusal is an error", async () => {
+  const received: { method?: string; depth?: unknown; body: string }[] = [];
+  let status: number = 207;
+  const server = createServer(async (incoming, response) => {
+    let body: string = "";
+    for await (const chunk of incoming) body += chunk;
+    received.push({ method: incoming.method, depth: incoming.headers.depth, body });
+    response.writeHead(status).end('<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"/>');
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const { port } = server.address() as AddressInfo;
+    const client = createCalendarClient({ CALDAV_URL: `http://127.0.0.1:${port}/farm`, CALDAV_USER: "a", CALDAV_PASSWORD: "b" });
+    assert.deepEqual(await client?.list(NOW, minutesLater(60)), []);
+    assert.equal(received[0].method, "REPORT");
+    assert.equal(received[0].depth, "1");
+    assert.match(received[0].body, /<c:expand start="20270111T090000Z" end="20270111T100000Z"\/>/);
+    status = 200;
+    await assert.rejects(async () => client?.list(NOW, minutesLater(60)));
+  } finally {
+    server.close();
+  }
 });

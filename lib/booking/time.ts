@@ -74,6 +74,37 @@ export function addMonths(month: string, offset: number): string {
 }
 
 /**
+ * Move a date forward or backward.
+ *
+ * Args :
+ * date (string): date as "YYYY-MM-DD".
+ * offset (number): days to add, negative to go back.
+ *
+ * Return :
+ * The resulting date as "YYYY-MM-DD" (string)
+ */
+export function addDays(date: string, offset: number): string {
+  return new Date(Date.parse(`${date}T00:00:00Z`) + offset * 86_400_000).toISOString().slice(0, 10);
+}
+
+export type FarmTime = { date: string; minute: number };
+
+/**
+ * Convert an exact instant to farm local time, daylight saving time included.
+ *
+ * Args :
+ * instant (Date): instant to convert.
+ *
+ * Return :
+ * The local date and the minutes since local midnight (FarmTime)
+ */
+export function toFarmTime(instant: Date): FarmTime {
+  // Shift the instant, so its UTC fields show the farm's local time
+  const local = new Date(instant.getTime() + offsetAt(instant.getTime()));
+  return { date: local.toISOString().slice(0, 10), minute: local.getUTCHours() * 60 + local.getUTCMinutes() };
+}
+
+/**
  * Convert farm local time to an exact instant, daylight saving time included.
  *
  * Args :
