@@ -18,7 +18,6 @@
 - [ ] Replace the placeholder on `/conditions` with the validated texts
 - [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
 - [ ] Create the "Réservations" calendar at Infomaniak and run `npm run calendar:check` on the server
-- [ ] Delete expired sessions, codes and holds from the recurring task
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité" on the main site

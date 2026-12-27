@@ -218,7 +218,7 @@ In the Manager, open **Outils avancés** > **Planificateur de tâches** and call
 https://reservation.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
-It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. Slot availability does not depend on it: expired holds are ignored on each request.
+It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. It also deletes expired sessions, login codes after 1 hour, and unpaid reservations after 30 days. Slot availability does not depend on it: expired holds are ignored on each request.
 
 ### 7. Check, then go live _(planned)_
 
