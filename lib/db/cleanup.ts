@@ -3,6 +3,7 @@ import { withTransaction } from "./pool.ts";
 
 // The limits on login codes count the codes of the last hour, so they are kept that long
 const CODE_KEPT_HOURS = 1;
+const ATTEMPT_KEPT_HOURS = 24;
 const UNPAID_KEPT_DAYS = 30;
 
 export type CleanupResult = { sessions: number; codes: number; reservations: number; vouchers: number };
@@ -72,7 +73,7 @@ async function deleteUnpaidVouchers(pool: Pool, now: Date): Promise<number> {
 }
 
 /**
- * Delete expired sessions, old login codes, unpaid reservations and unpaid vouchers. Safe to repeat.
+ * Delete expired sessions, old login codes and attempts, unpaid reservations and unpaid vouchers. Safe to repeat.
  *
  * Args :
  * pool (Pool): database pool.
@@ -85,6 +86,9 @@ export async function deleteExpiredData(pool: Pool, now: Date = new Date()): Pro
   const [sessions] = await pool.query<ResultSetHeader>("DELETE FROM sessions WHERE expires_at <= ?", [now]);
   const [codes] = await pool.query<ResultSetHeader>("DELETE FROM login_codes WHERE created_at < ?", [
     new Date(now.getTime() - CODE_KEPT_HOURS * 3_600_000),
+  ]);
+  await pool.query("DELETE FROM admin_login_attempts WHERE created_at < ?", [
+    new Date(now.getTime() - ATTEMPT_KEPT_HOURS * 3_600_000),
   ]);
   const reservations: number = await deleteUnpaidReservations(pool, now);
   const vouchers: number = await deleteUnpaidVouchers(pool, now);

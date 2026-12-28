@@ -13,8 +13,10 @@ import {
 } from "@/lib/admin/reservations";
 import type { Payment } from "@/lib/admin/reservations";
 import { clearAdminToken, readAdminToken, requireAdmin, writeAdminToken } from "@/lib/admin-session";
-import { loginAdmin } from "@/lib/auth/admin";
-import type { LoginResult } from "@/lib/auth/admin";
+import { checkAdminCredentials, openAdminSession } from "@/lib/auth/admin";
+import type { Credentials, CredentialsError, LoginResult } from "@/lib/auth/admin";
+import { requestLoginCode } from "@/lib/auth/login-codes";
+import type { CodeRequestResult } from "@/lib/auth/login-codes";
 import { deleteSession } from "@/lib/auth/sessions";
 import { findBan } from "@/lib/bans";
 import type { Ban } from "@/lib/bans";
@@ -26,17 +28,28 @@ import type { BookingErrorCode } from "@/lib/booking/errors";
 import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday, isValidDate } from "@/lib/booking/time";
+import { getVisitorHash } from "@/lib/current-visitor";
 import { getPool } from "@/lib/db/pool";
 import { refreshCalendarLater, syncFarmCalendar } from "@/lib/farm-calendar/refresh";
 import type { FarmSync } from "@/lib/farm-calendar/refresh";
 import { formatPrice } from "@/lib/format";
 import { logger } from "@/lib/logger";
+import { buildLoginCodeMail } from "@/lib/mail/login-code";
 import { sendMail } from "@/lib/mail/mailer";
 import type { Mail } from "@/lib/mail/mailer";
 import { buildChangeMail, buildConfirmationMail } from "@/lib/mail/reservation";
 import type { ChangeNotice } from "@/lib/mail/reservation";
 import { mollie } from "@/lib/payments/mollie";
 
+export type AdminLoginState = { step: "credentials" | "code"; message: string; isError: boolean };
+
+const LOGIN_ERRORS: Record<CredentialsError | "wrong_code", string> = {
+  wrong_credentials: "Adresse ou mot de passe incorrect.",
+  wrong_code: "Ce code est faux ou n'est plus valable. Après 5 essais, demandez un nouveau code.",
+  locked: "Trop d'essais. Attendez 15 minutes avant de recommencer.",
+  visitor_limit: "Trop d'essais depuis votre connexion. Réessayez dans une heure.",
+  not_configured: "Le compte principal n'est pas configuré. Définissez ADMIN_EMAIL sur le serveur.",
+};
 const ERRORS: Partial<Record<BookingErrorCode, string>> = {
   invalid_request: "Vérifiez la date, l'heure et le groupe. La date ne peut pas être passée.",
   slot_unavailable: "Une autre réservation ou un blocage occupe déjà cette plage.",
@@ -115,30 +128,88 @@ async function getReturnedCode(publicId: string): Promise<string | undefined> {
 }
 
 /**
- * Open the panel with the shared password.
+ * Read the address and the password sent by the login form.
  *
  * Args :
- * form (FormData): submitted password.
+ * credentials (Credentials): values from the browser, so their types prove nothing.
  *
  * Return :
- * The reason of a refusal (Promise<ActionResult>)
+ * Two texts (Credentials)
  */
-export async function signInAdmin(form: FormData): Promise<ActionResult> {
+function readCredentials(credentials: Credentials): Credentials {
+  return { email: String(credentials?.email ?? ""), password: String(credentials?.password ?? "") };
+}
+
+/**
+ * Turn the refusal of a login step into a message.
+ *
+ * Args :
+ * step (string): step to show.
+ * error (string): reason of the refusal.
+ *
+ * Return :
+ * The state of the form (AdminLoginState)
+ */
+function refuseLogin(step: AdminLoginState["step"], error: CredentialsError | "wrong_code"): AdminLoginState {
+  if (error === "locked" || error === "visitor_limit") logger.warn("Admin login limited", { reason: error });
+  if (error === "not_configured") logger.error("ADMIN_EMAIL is missing or is not a valid address");
+  return { step, message: LOGIN_ERRORS[error], isError: true };
+}
+
+/**
+ * First login step: check the address and the password, then send a code.
+ *
+ * Args :
+ * typed (Credentials): address and password.
+ *
+ * Return :
+ * The next step, or the reason of a refusal (Promise<AdminLoginState>)
+ */
+export async function askAdminCode(typed: Credentials): Promise<AdminLoginState> {
   try {
-    const password: FormDataEntryValue | null = form.get("password");
-    const result: LoginResult = await loginAdmin(getPool(), typeof password === "string" ? password : "");
-    if ("error" in result) {
-      const messages: Record<typeof result.error, string> = {
-        wrong_password: "Mot de passe incorrect.",
-        locked: "Trop d'essais. Attendez 15 minutes avant de recommencer.",
-        not_configured: "Aucun mot de passe n'est défini. Lancez « npm run admin:set-password » sur le serveur.",
-      };
-      if (result.error === "locked") logger.warn("Admin login locked");
-      return failure(messages[result.error]);
+    const visitorHash: string | null = await getVisitorHash();
+    const checked = await checkAdminCredentials(getPool(), readCredentials(typed), visitorHash);
+    if ("error" in checked) return refuseLogin("credentials", checked.error);
+    const { email } = checked.account;
+    const result: CodeRequestResult = await requestLoginCode(
+      getPool(), email, visitorHash, (code) => sendMail(buildLoginCodeMail(email, code, true)), new Date(), "admin",
+    );
+    if (result === "sent") {
+      return { step: "code", message: "Un code vient de partir. Vérifiez aussi vos courriers indésirables.", isError: false };
     }
-    await writeAdminToken(result.token);
+    if (result === "too_soon") {
+      return { step: "code", message: "Un code est déjà parti il y a moins d'une minute. Utilisez-le, ou attendez pour en demander un autre.", isError: false };
+    }
+    return { step: "credentials", message: "Trop de codes demandés. Réessayez dans une heure.", isError: true };
   } catch (error) {
-    return explain(error);
+    logger.error("Admin login code could not be sent", { error });
+    return { step: "credentials", message: "Le code n'a pas pu être envoyé. Réessayez dans quelques instants.", isError: true };
+  }
+}
+
+/**
+ * Second login step: open the panel with the code received by email.
+ *
+ * Args :
+ * typed (Credentials): address and password of the first step, checked again.
+ * typedCode (string): code typed by the admin.
+ * isRemembered (boolean): true to stay signed in for 7 days.
+ *
+ * Return :
+ * The reason of a refusal, a success opens the panel (Promise<AdminLoginState>)
+ */
+export async function signInAdmin(typed: Credentials, typedCode: string, isRemembered: boolean): Promise<AdminLoginState> {
+  const code: string = String(typedCode).replace(/\s/g, "");
+  if (!/^\d{6}$/.test(code)) return { step: "code", message: "Le code contient 6 chiffres.", isError: true };
+  try {
+    const result: LoginResult = await openAdminSession(
+      getPool(), { ...readCredentials(typed), code }, isRemembered === true, await getVisitorHash(),
+    );
+    if ("error" in result) return refuseLogin(result.error === "wrong_code" ? "code" : "credentials", result.error);
+    await writeAdminToken(result.token, isRemembered === true);
+  } catch (error) {
+    logger.error("Admin login failed", { error });
+    return { step: "code", message: "Le code n'a pas pu être vérifié. Réessayez dans quelques instants.", isError: true };
   }
   redirect("/admin");
 }

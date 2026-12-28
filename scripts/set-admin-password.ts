@@ -1,6 +1,6 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
-import { setAdminPassword } from "../lib/auth/admin.ts";
+import { readMainAdminEmail, setMainAdminPassword } from "../lib/auth/admin-accounts.ts";
 import { createPool } from "../lib/db/pool.ts";
 import { logger } from "../lib/logger.ts";
 
@@ -29,10 +29,13 @@ const url: string | undefined = process.env.DATABASE_URL;
 const pool = url ? createPool(url) : null;
 try {
   if (!pool) throw new Error("DATABASE_URL is not set");
+  const email: string | null = readMainAdminEmail();
+  if (!email) throw new Error("ADMIN_EMAIL is missing or is not a valid address");
+  process.stdout.write(`Main admin account: ${email}\n`);
   const password: string = await ask("New admin password (12 characters or more): ");
   if (password !== (await ask("Same password again: "))) throw new Error("The two passwords are different");
-  await setAdminPassword(pool, password);
-  logger.info("Admin password saved, open admin sessions are closed");
+  await setMainAdminPassword(pool, password);
+  logger.info("Admin password saved, open sessions of this account are closed");
 } catch (error) {
   logger.error("Admin password not saved", { error });
   process.exitCode = 1;

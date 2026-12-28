@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
+import { getCurrentAdmin } from "@/lib/admin-session";
+import type { AdminAccount } from "@/lib/auth/admin-accounts";
 
 /**
  * Frame of the panel pages: navigation, title and content.
@@ -9,12 +11,13 @@ import { AdminSidebar } from "@/components/admin/admin-sidebar";
  * children (ReactNode): content.
  *
  * Return :
- * The frame (JSX.Element)
+ * The frame (Promise<JSX.Element>)
  */
-export function AdminPage({ title, children }: { title: string; children: ReactNode }) {
+export async function AdminPage({ title, children }: { title: string; children: ReactNode }) {
+  const admin: AdminAccount | null = await getCurrentAdmin();
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
-      <aside className="print:hidden"><AdminSidebar /></aside>
+      <aside className="print:hidden"><AdminSidebar isMain={admin?.isMain ?? false} isLocked={admin?.mustChangePassword ?? true} /></aside>
       {/* Without a minimum of 0, wide content would push the page on small screens */}
       <div className="min-w-0">
         <h1 className="break-words text-4xl font-semibold text-bark-dark">{title}</h1>

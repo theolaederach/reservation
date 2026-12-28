@@ -25,7 +25,10 @@ import {
   createVoucher, getVoucherPayment, listVouchers, refundVoucher, setVoucherDisabled, updateVoucher,
 } from "../lib/admin/vouchers.ts";
 import type { ManualVoucher, VoucherView } from "../lib/admin/vouchers.ts";
-import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.ts";
+import {
+  changeAdminPassword, createAdminAccount, deleteAdminAccount, listAdminAccounts, resetAdminPassword, setMainAdminPassword,
+} from "../lib/auth/admin-accounts.ts";
+import { checkAdminCredentials, getSessionAdmin, openAdminSession } from "../lib/auth/admin.ts";
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { forgetVisitors } from "../lib/auth/visitor.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
@@ -141,7 +144,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 16);
+  assert.equal((await migrate(url, directory)).length, 17);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -149,7 +152,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "bans"]) {
+  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "bans", "admin_accounts", "admin_login_attempts"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -663,26 +666,190 @@ test("the reminder of an unpaid booking asks to pay at the farm", async () => {
 
 const code = (expected: string) => (error: { code?: string }): boolean => error.code === expected;
 
-test("the admin password opens a session, locks after 10 failures and closes old sessions when changed", async () => {
-  assert.deepEqual(await loginAdmin(pool, "x", NOW), { error: "not_configured" });
-  await assert.rejects(setAdminPassword(pool, "too short"));
-  await setAdminPassword(pool, "correct horse battery");
-  const login = await loginAdmin(pool, "correct horse battery", NOW);
-  assert.ok("token" in login);
-  assert.equal(await isAdminSession(pool, login.token, NOW), true);
-  assert.equal(await isAdminSession(pool, login.token, minutesLater(8 * 1440)), false);
-  // Parallel guesses share the same limit
-  const guesses = await Promise.all(Array.from({ length: 12 }, () => loginAdmin(pool, "wrong", NOW)));
-  assert.equal(guesses.filter((guess) => "error" in guess && guess.error === "wrong_password").length, 10);
-  assert.deepEqual(await loginAdmin(pool, "correct horse battery", minutesLater(14)), { error: "locked" });
-  assert.ok("token" in (await loginAdmin(pool, "correct horse battery", minutesLater(16))));
-  await setAdminPassword(pool, "another long password");
-  assert.equal(await isAdminSession(pool, login.token, NOW), false);
+const MAIN_EMAIL = "main@example.com";
+const HELPER_EMAIL = "helper@example.com";
+const PASSWORD = "correct horse battery";
+const refused = (message: RegExp) => (error: unknown): boolean => error instanceof AdminError && message.test(error.message);
+
+/**
+ * Check a password without a known visitor.
+ *
+ * Args :
+ * email (string): address of the account.
+ * password (string): typed password.
+ * now (Date): instant of the attempt.
+ *
+ * Return :
+ * "right", or the reason of the refusal (Promise<string>)
+ */
+async function tryPassword(email: string, password: string, now: Date = NOW): Promise<string> {
+  const result = await checkAdminCredentials(pool, { email, password }, null, now);
+  return "error" in result ? result.error : "right";
+}
+
+/**
+ * Request a code for the panel and catch it.
+ *
+ * Args :
+ * email (string): address of the account.
+ * now (Date): instant of the request.
+ *
+ * Return :
+ * The code (Promise<string>)
+ */
+async function adminCode(email: string, now: Date = NOW): Promise<string> {
+  let code: string = "";
+  assert.equal(await requestLoginCode(pool, email, null, async (value) => { code = value; }, now, "admin"), "sent");
+  return code;
+}
+
+/**
+ * Sign an admin in with both steps.
+ *
+ * Args :
+ * email (string): address of the account.
+ * password (string): password of the account.
+ * now (Date): instant of the login.
+ * isRemembered (boolean): true for a session of 7 days.
+ *
+ * Return :
+ * The session token (Promise<string>)
+ */
+async function signIn(email: string, password: string = PASSWORD, now: Date = NOW, isRemembered: boolean = false): Promise<string> {
+  const result = await openAdminSession(pool, { email, password, code: await adminCode(email, now) }, isRemembered, null, now);
+  assert.ok("token" in result);
+  return result.token;
+}
+
+test("the panel opens with the address, the password and a code that works once", async () => {
+  delete process.env.ADMIN_EMAIL;
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD), "not_configured");
+  await assert.rejects(setMainAdminPassword(pool, PASSWORD), /ADMIN_EMAIL/);
+  process.env.ADMIN_EMAIL = " Main@Example.com ";
+  await assert.rejects(setMainAdminPassword(pool, "too short"));
+  await setMainAdminPassword(pool, PASSWORD);
+
+  assert.equal(await tryPassword(MAIN_EMAIL, "wrong"), "wrong_credentials");
+  assert.equal(await tryPassword("unknown@example.com", PASSWORD), "wrong_credentials");
+  assert.equal(await tryPassword("MAIN@example.com", PASSWORD), "right");
+
+  const code: string = await adminCode(MAIN_EMAIL);
+  const open = (changes: object, now: Date = NOW) =>
+    openAdminSession(pool, { email: MAIN_EMAIL, password: PASSWORD, code, ...changes }, false, null, now);
+  assert.deepEqual(await open({ password: "wrong" }), { error: "wrong_credentials" });
+  assert.deepEqual(await open({ code: code === "000000" ? "000001" : "000000" }), { error: "wrong_code" });
+  assert.deepEqual(await open({}, minutesLater(10)), { error: "wrong_code" });
+  assert.ok("token" in (await open({})));
+  assert.deepEqual(await open({}), { error: "wrong_code" });
+});
+
+test("customer codes and admin codes never replace each other", async () => {
+  const forCustomer: string = (await requestCode(NOW)).code;
+  const forAdmin: string = await adminCode(EMAIL);
+  if (forCustomer !== forAdmin) {
+    assert.equal(await verifyLoginCode(pool, EMAIL, forCustomer, NOW, "admin"), false);
+    assert.equal(await verifyLoginCode(pool, EMAIL, forAdmin, NOW), false);
+  }
+  assert.equal(await verifyLoginCode(pool, EMAIL, forCustomer, NOW), true);
+  assert.equal(await verifyLoginCode(pool, EMAIL, forAdmin, NOW, "admin"), true);
+});
+
+test("an admin session lasts 12 hours, or 7 days when remembered", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  await setMainAdminPassword(pool, PASSWORD);
+  const short: string = await signIn(MAIN_EMAIL);
+  const long: string = await signIn(MAIN_EMAIL, PASSWORD, minutesLater(2), true);
+  assert.deepEqual([(await getSessionAdmin(pool, short, minutesLater(719)))?.email, await getSessionAdmin(pool, short, minutesLater(720))], [MAIN_EMAIL, null]);
+  assert.ok(await getSessionAdmin(pool, long, minutesLater(7 * 1440)));
+  assert.equal(await getSessionAdmin(pool, long, minutesLater(7 * 1440 + 2)), null);
+});
+
+test("10 wrong passwords block one address only, known or not", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  await setMainAdminPassword(pool, PASSWORD);
+  await createAdminAccount(pool, HELPER_EMAIL, PASSWORD, NOW);
+  for (const email of [MAIN_EMAIL, "unknown@example.com"]) {
+    // Parallel guesses share the same limit
+    const guesses: string[] = await Promise.all(Array.from({ length: 12 }, () => tryPassword(email, "wrong")));
+    assert.equal(guesses.filter((guess) => guess === "wrong_credentials").length, 10);
+    assert.equal(guesses.filter((guess) => guess === "locked").length, 2);
+  }
+  assert.equal(await tryPassword(HELPER_EMAIL, PASSWORD), "right");
+  // A refused attempt does not make the wait longer
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD, minutesLater(14)), "locked");
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD, minutesLater(15)), "right");
+  // The server's command removes the block
+  await Promise.all(Array.from({ length: 10 }, () => tryPassword(MAIN_EMAIL, "wrong", minutesLater(20))));
+  await setMainAdminPassword(pool, PASSWORD);
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD, minutesLater(20)), "right");
+});
+
+test("one visitor gets 20 wrong passwords per hour, whatever the addresses", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  const guess = async (index: number, visitor: string, now: Date): Promise<string> => {
+    const result = await checkAdminCredentials(pool, { email: `person${index}@example.com`, password: "wrong" }, visitor, now);
+    return "error" in result ? result.error : "right";
+  };
+  const guesses: string[] = await Promise.all(Array.from({ length: 22 }, (_, index) => guess(index, VISITOR, NOW)));
+  assert.equal(guesses.filter((result) => result === "visitor_limit").length, 2);
+  assert.equal(await guess(30, "e".repeat(64), NOW), "wrong_credentials");
+  assert.equal(await guess(31, VISITOR, minutesLater(60)), "wrong_credentials");
+  await deleteExpiredData(pool, minutesLater(24 * 60 + 1));
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS total FROM admin_login_attempts");
+  assert.equal(rows[0].total, 1);
+});
+
+test("a temporary password must be replaced, which closes the other sessions", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  const id: number = await createAdminAccount(pool, " Helper@Example.com ", PASSWORD, NOW);
+  await assert.rejects(createAdminAccount(pool, HELPER_EMAIL, PASSWORD, NOW), refused(/déjà un compte/));
+  await assert.rejects(createAdminAccount(pool, MAIN_EMAIL, PASSWORD, NOW), refused(/compte principal/));
+  await assert.rejects(createAdminAccount(pool, "not an address", PASSWORD, NOW), refused(/adresse/));
+  await assert.rejects(createAdminAccount(pool, "short@example.com", "too short", NOW), refused(/12/));
+
+  const kept: string = await signIn(HELPER_EMAIL);
+  const other: string = await signIn(HELPER_EMAIL, PASSWORD, minutesLater(2));
+  const account = await getSessionAdmin(pool, kept, NOW);
+  assert.deepEqual([account?.isMain, account?.mustChangePassword], [false, true]);
+  const next: string = "another long password";
+  await assert.rejects(changeAdminPassword(pool, id, kept, { current: "wrong", next }, NOW), refused(/incorrect/));
+  await assert.rejects(changeAdminPassword(pool, id, kept, { current: PASSWORD, next: PASSWORD }, NOW), refused(/différent/));
+  await changeAdminPassword(pool, id, kept, { current: PASSWORD, next }, NOW);
+  assert.equal((await getSessionAdmin(pool, kept, NOW))?.mustChangePassword, false);
+  assert.equal(await getSessionAdmin(pool, other, NOW), null);
+  assert.equal(await tryPassword(HELPER_EMAIL, PASSWORD), "wrong_credentials");
+
+  await resetAdminPassword(pool, id, PASSWORD, NOW);
+  assert.equal(await getSessionAdmin(pool, kept, NOW), null);
+  const again: string = await signIn(HELPER_EMAIL, PASSWORD, minutesLater(4));
+  assert.equal((await getSessionAdmin(pool, again, NOW))?.mustChangePassword, true);
+  await deleteAdminAccount(pool, id);
+  assert.equal(await getSessionAdmin(pool, again, NOW), null);
+  assert.equal(await tryPassword(HELPER_EMAIL, PASSWORD), "wrong_credentials");
+});
+
+test("the main account follows ADMIN_EMAIL and cannot be deleted from the panel", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  await setMainAdminPassword(pool, PASSWORD);
+  const helperId: number = await createAdminAccount(pool, HELPER_EMAIL, PASSWORD, NOW);
+  const mainId: number = (await listAdminAccounts(pool)).find((account) => account.isMain)?.id ?? 0;
+  const token: string = await signIn(MAIN_EMAIL);
+  const helperToken: string = await signIn(HELPER_EMAIL);
+  await assert.rejects(deleteAdminAccount(pool, mainId), refused(/serveur/));
+  await assert.rejects(resetAdminPassword(pool, mainId, PASSWORD), refused(/serveur/));
+
+  process.env.ADMIN_EMAIL = HELPER_EMAIL;
+  assert.equal(await getSessionAdmin(pool, token, NOW), null);
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD), "wrong_credentials");
+  assert.equal((await getSessionAdmin(pool, helperToken, NOW))?.isMain, true);
+  await assert.rejects(deleteAdminAccount(pool, helperId), refused(/serveur/));
+  await deleteAdminAccount(pool, mainId);
+  assert.deepEqual((await listAdminAccounts(pool)).map((account) => account.email), [HELPER_EMAIL]);
 });
 
 test("a customer session never opens the panel", async () => {
   const { userId } = await verified();
-  assert.equal(await isAdminSession(pool, await createCustomerSession(pool, userId, NOW), NOW), false);
+  assert.equal(await getSessionAdmin(pool, await createCustomerSession(pool, userId, NOW), NOW), null);
 });
 
 test("the admin moves outside opening hours but never over another reservation", async () => {
