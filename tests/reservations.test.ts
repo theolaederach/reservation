@@ -144,6 +144,8 @@ before(async () => {
   assert.equal((await migrate(url, directory)).length, 16);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
+  // Vouchers must not download the starting photos of the main site during the tests
+  await pool.query("UPDATE activities SET photo_url = NULL");
 });
 
 beforeEach(async () => {
@@ -518,7 +520,7 @@ test("a paid payment confirms once and sends each email once, even in parallel",
   await Promise.all(Array.from({ length: 5 }, () => syncPayment(pool, providerWith("paid"), PAYMENT_ID, send)));
   assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
   assert.deepEqual(mails.map((mail) => mail.to).sort(), [`${publicId}@example.com`, "farm@example.com"].sort());
-  assert.match(mails.find((mail) => mail.attachments)?.attachments?.[0].content ?? "", /DTSTART:20270115T090000Z/);
+  assert.match(String(mails.find((mail) => mail.attachments)?.attachments?.[0].content), /DTSTART:20270115T090000Z/);
 });
 
 test("open and pending payments keep the slot, final failures free it", async () => {
@@ -1225,6 +1227,8 @@ test("a paid voucher gets one code and each email leaves once, even in parallel"
   const own: Mail | undefined = mails.find((mail) => mail.to === "marie@example.com");
   assert.ok(own?.text.includes(voucher.code as string) && own.html.includes("Bravo &lt;b&gt;"));
   assert.ok(!own?.text.includes("Note"));
+  assert.deepEqual(own?.attachments?.map((file) => [file.filename, String(file.content).slice(0, 5)]), [["bon-ferme-les-biolles.pdf", "%PDF-"]]);
+  assert.equal(mails.find((mail) => mail.to === "farm@example.com")?.attachments, undefined);
   assert.deepEqual((await listCustomerVouchers(pool, userId)).map((item) => item.publicId), [publicId]);
   await syncPayment(pool, providerWith("paid"), PAYMENT_ID, send);
   assert.equal((await getVoucher(pool, publicId))?.code, voucher.code);

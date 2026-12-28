@@ -93,7 +93,7 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
           </fieldset>
           <label className={`block ${titleStyle}`}>
             4. Un message pour le bénéficiaire (facultatif)
-            <textarea rows={3} maxLength={maxMessageLength} value={recipientMessage} onChange={(event) => setRecipientMessage(event.target.value)} className={`${INPUT_STYLE} font-sans text-base font-normal`} />
+            <textarea rows={3} maxLength={maxMessageLength} placeholder="Joyeux anniversaire Léa ! Profite bien de cette journée à la ferme." value={recipientMessage} onChange={(event) => setRecipientMessage(event.target.value)} className={`${INPUT_STYLE} font-sans text-base font-normal placeholder:text-neutral-500`} />
             <span className="block font-sans text-sm font-normal">Il apparaît sur le bon imprimé. {recipientMessage.length}/{maxMessageLength} caractères.</span>
           </label>
           <div className="border-t-2 border-bark pt-5">

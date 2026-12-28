@@ -94,7 +94,7 @@ export default async function VoucherPage({ params }: PageProps<"/bons/[publicId
               <strong>{describeVoucherState(voucher)}.</strong>
               {voucher.contact?.email && <> Le code a été envoyé à <span className="break-all">{voucher.contact.email}</span>.</>}
             </p>
-            <VoucherSheet voucher={voucher} />
+            <VoucherSheet voucher={voucher} pdfPath={`/bons/${publicId}/pdf`} />
           </>
         )}
       </section>

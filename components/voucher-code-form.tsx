@@ -7,10 +7,14 @@ import { enterVoucher } from "@/app/bons/actions";
 /**
  * Field for a voucher code. An activity voucher then opens its activity.
  *
+ * Args :
+ * initialCode (string): code already known, or an empty text.
+ * onAccepted (function): called when the voucher can be used.
+ *
  * Return :
  * The form (JSX.Element)
  */
-export function VoucherCodeForm() {
+export function VoucherCodeForm({ initialCode, onAccepted }: { initialCode: string; onAccepted: () => void }) {
   const [message, setMessage] = useState<string>("");
   const [isPending, startTransition] = useTransition();
 
@@ -18,7 +22,11 @@ export function VoucherCodeForm() {
     // Keeps the typed code after an error, so it can be corrected
     event.preventDefault();
     const code: string = String(new FormData(event.currentTarget).get("code") ?? "");
-    startTransition(async () => setMessage(await enterVoucher(code)));
+    startTransition(async () => {
+      const refusal: string = await enterVoucher(code);
+      setMessage(refusal);
+      if (!refusal) onAccepted();
+    });
   };
 
   return (
@@ -27,6 +35,7 @@ export function VoucherCodeForm() {
         Code du bon
         <input
           name="code"
+          defaultValue={initialCode}
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}

@@ -10,7 +10,7 @@ import { getPool } from "@/lib/db/pool";
 import { formatPrice } from "@/lib/format";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
-import { buildVoucherMail } from "@/lib/mail/voucher";
+import { prepareVoucherMail } from "@/lib/mail/voucher";
 import { mollie } from "@/lib/payments/mollie";
 import { getVoucher, getVoucherState } from "@/lib/vouchers/lookup";
 import type { Voucher } from "@/lib/vouchers/lookup";
@@ -70,7 +70,7 @@ export async function addVoucher(form: FormData): Promise<ActionResult> {
     const voucher: Voucher | null = await getVoucher(getPool(), publicId);
     if (voucher && email) {
       try {
-        await sendMail(buildVoucherMail(voucher));
+        await sendMail(await prepareVoucherMail(getPool(), voucher));
       } catch (error) {
         // The voucher exists, and its page can send the email again
         logger.error("Voucher email failed", { error, publicId });
@@ -129,7 +129,7 @@ export async function resendVoucher(publicId: string): Promise<ActionResult> {
   return runAction(async () => {
     const voucher: Voucher | null = await getVoucher(getPool(), publicId);
     if (!voucher?.contact?.email || getVoucherState(voucher) !== "valid") throw new AdminError("Ce bon ne peut pas être envoyé.");
-    await sendMail(buildVoucherMail(voucher));
+    await sendMail(await prepareVoucherMail(getPool(), voucher));
     return `Bon envoyé à ${voucher.contact.email}.`;
   });
 }

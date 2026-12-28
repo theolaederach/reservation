@@ -47,7 +47,7 @@ export default async function AdminVoucherPage({ params }: PageProps<"/admin/bon
     <AdminPage title="Bon">
       <div className="grid items-start gap-6 lg:grid-cols-2 print:block">
         <div className="space-y-6">
-          <Card><VoucherSheet voucher={voucher} /></Card>
+          <Card><VoucherSheet voucher={voucher} pdfPath={`/admin/bons/${publicId}/pdf`} /></Card>
           <div className="print:hidden">
             <Card title={describeVoucherState(voucher)}>
               <dl className="space-y-2">

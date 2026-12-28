@@ -8,6 +8,7 @@ import type { Customer } from "@/lib/auth/sessions";
 import { getActivity, listActivities, listAgeBands } from "@/lib/content/activities";
 import type { Activity } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
+import { FARM } from "@/lib/farm";
 import { formatDuration, formatPrice } from "@/lib/format";
 import { readHolderToken } from "@/lib/holder-cookie";
 import { describeParty } from "@/lib/mail/reservation";
@@ -36,7 +37,14 @@ export default async function BuyVoucherPage() {
     );
     return (
       <div className="mx-auto max-w-2xl px-4 pt-10">
-        <h1 className="mb-6 text-4xl font-semibold text-bark-dark">Offrir un bon</h1>
+        <h1 className="text-4xl font-semibold text-bark-dark">Offrir un bon</h1>
+        <div className="my-6 space-y-2">
+          <p>Un bon donne droit à une activité. Pour en offrir plusieurs, achetez un bon par activité.</p>
+          <p>
+            Le bon arrive par courriel, prêt à imprimer. Pour le payer en espèces à la ferme, contactez-nous au{" "}
+            <a className="font-bold underline" href={FARM.phoneLink}>{FARM.phone}</a>.
+          </p>
+        </div>
         <VoucherForm
           activities={activities.flatMap((activity) =>
             activity ? [{ slug: activity.slug, title: activity.title, rates: activity.rates, excludedAges: activity.excludedAges }] : [])}

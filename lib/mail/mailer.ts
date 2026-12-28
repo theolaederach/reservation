@@ -10,7 +10,7 @@ export type Mail = {
   html: string;
   replyTo?: string;
   headers?: Record<string, string>;
-  attachments?: { filename: string; content: string; contentType: string }[];
+  attachments?: { filename: string; content: string | Buffer; contentType: string }[];
 };
 
 export type MailConfig = {
