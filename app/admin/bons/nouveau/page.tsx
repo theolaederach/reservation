@@ -8,7 +8,7 @@ import { Field, TextArea } from "@/components/admin/fields";
 import { VoucherFields } from "@/components/admin/voucher-fields";
 import { requireAdmin } from "@/lib/admin-session";
 import { farmToday } from "@/lib/booking/time";
-import { listAgeBands } from "@/lib/content/activities";
+import { listCountedBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { getVoucherExpiry, MAX_MESSAGE_LENGTH } from "@/lib/vouchers/purchase";
 
@@ -38,7 +38,7 @@ export default async function NewVoucherPage() {
     <AdminPage title="Nouveau bon">
       <Card>
         <AdminForm action={addVoucher} submitLabel="Créer le bon">
-          <VoucherFields activities={activities} ageBands={await listAgeBands(getPool())} />
+          <VoucherFields activities={activities} ageBands={await listCountedBands(getPool())} />
           <fieldset className="flex flex-wrap gap-x-6 gap-y-2">
             <legend className="mb-2 font-bold">Paiement</legend>
             <label className="flex items-center gap-2"><input type="radio" name="origin" value="on_site" className="accent-bark" defaultChecked />Payé sur place</label>

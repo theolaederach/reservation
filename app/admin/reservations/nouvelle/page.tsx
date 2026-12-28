@@ -7,7 +7,7 @@ import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
 import { requireAdmin } from "@/lib/admin-session";
 import { farmToday } from "@/lib/booking/time";
-import { listAgeBands } from "@/lib/content/activities";
+import { listCountedBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { formatDuration } from "@/lib/format";
 
@@ -48,9 +48,9 @@ export default async function NewReservationPage() {
               </select>
             </label>
           </div>
-          <fieldset className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+          <fieldset className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <legend className="mb-2 font-bold">Groupe</legend>
-            {(await listAgeBands(getPool())).map((band) => (
+            {(await listCountedBands(getPool())).map((band) => (
               <Field key={band.code} label={band.label} name={band.code} type="number" min={0} max={999} defaultValue={0} required />
             ))}
           </fieldset>

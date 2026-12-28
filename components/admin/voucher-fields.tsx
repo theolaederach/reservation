@@ -10,7 +10,7 @@ import { formatDuration } from "@/lib/format";
  *
  * Args :
  * activities (object[]): identifier, title and durations of each activity.
- * ageBands (AgeBand[]): every age band.
+ * ageBands (AgeBand[]): age bands that count in a group.
  *
  * Return :
  * The fields (JSX.Element)
@@ -43,7 +43,7 @@ export function VoucherFields({ activities, ageBands }: { activities: { id: numb
               </select>
             </label>
           </div>
-          <fieldset className="grid grid-cols-2 gap-4 sm:grid-cols-5">
+          <fieldset className="grid grid-cols-2 gap-4 sm:grid-cols-4">
             <legend className="mb-2 font-bold">Groupe</legend>
             {ageBands.map((band) => (
               <Field key={band.code} label={band.label} name={band.code} type="number" min={0} max={999} defaultValue={0} required />

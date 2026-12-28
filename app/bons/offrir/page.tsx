@@ -5,7 +5,7 @@ import { signOut } from "@/app/reservation/verification-actions";
 import { VerificationSteps } from "@/components/verification-steps";
 import { VoucherForm } from "@/components/voucher-form";
 import type { Customer } from "@/lib/auth/sessions";
-import { getActivity, listActivities, listAgeBands } from "@/lib/content/activities";
+import { getActivity, listActivities, listCountedBands } from "@/lib/content/activities";
 import type { Activity } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { FARM } from "@/lib/farm";
@@ -48,7 +48,7 @@ export default async function BuyVoucherPage() {
         <VoucherForm
           activities={activities.flatMap((activity) =>
             activity ? [{ slug: activity.slug, title: activity.title, rates: activity.rates, excludedAges: activity.excludedAges }] : [])}
-          ageBands={await listAgeBands(getPool())}
+          ageBands={await listCountedBands(getPool())}
           maxMessageLength={MAX_MESSAGE_LENGTH}
         />
       </div>

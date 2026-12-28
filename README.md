@@ -130,7 +130,7 @@ Several families share the activity `/samedi-matin`, from 9:30 to 11:30 on the S
 
 - **Morning:** no other activity starts before 13:30 on these dates, even when nobody booked or when the page is hidden. Their calendars say so, with the free seats.
 - **Price:** CHF 40 for each of the first two children, 30 for the third, 20 from the fourth. Two adults per family are free with at least one child of 1 year or more, the others pay CHF 40. A group has 7 paying people at most.
-- **Seats:** 20 per Saturday. Free adults take a seat, babies do not. Unfinished bookings keep their seats until they expire.
+- **Seats:** 20 per Saturday. Free adults take a seat, babies do not. No form of the site asks for babies. Unfinished bookings keep their seats until they expire.
 - **Adding a date:** refused while another activity is booked before 13:30. A date with families cannot be removed: cancel it first in `/admin/annulation`.
 - **Closed days and blocks:** one that overlaps the session stops its bookings, including an event added by hand in the online calendar.
 - **Admin:** a ticked box accepts more people than the seats, or a larger group with a typed price.

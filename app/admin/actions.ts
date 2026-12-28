@@ -432,7 +432,7 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
       activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, priceCents, isPaid,
       allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"),
       party: {
-        babies: readCount(form, "babies"), children: readCount(form, "children"), juniors: readCount(form, "juniors"),
+        babies: 0, children: readCount(form, "children"), juniors: readCount(form, "juniors"),
         teens: readCount(form, "teens"), adults: readCount(form, "adults"),
       },
     });

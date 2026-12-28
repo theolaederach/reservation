@@ -120,7 +120,7 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
 
       <Card title="Âges acceptés">
         <AdminForm action={saveActivityAges.bind(null, id)} submitLabel="Enregistrer les âges" keepsValues>
-          <p className="text-sm">Une tranche décochée n&apos;apparaît plus dans la réservation en ligne de cette activité.</p>
+          <p className="text-sm">Une tranche décochée n&apos;apparaît plus dans la réservation en ligne de cette activité. Les moins de 1 an ne sont jamais demandés : cette case change seulement le texte de la page.</p>
           <div className="space-y-2">
             {(await listAgeBands(getPool())).map((band) => (
               <Checkbox key={band.code} name={`age-${band.code}`} isChecked={!activity.excludedAges.includes(band.code)}>

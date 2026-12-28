@@ -21,6 +21,8 @@ type Props = {
   options: ActivityOption[];
   ageBands: AgeBand[];
   excludedBands: AgeBand[];
+  // Babies are welcome but never declared
+  acceptsBabies: boolean;
   advisedAge: number | null;
   adultsInfo: string;
   initialDuration: number | null;
@@ -56,7 +58,7 @@ function getInitialParty(voucher: VoucherOffer | null, ageBands: AgeBand[]): Par
  * Return :
  * The form (JSX.Element)
  */
-export function BookingForm({ slug, rates, options, ageBands, excludedBands, advisedAge, adultsInfo, initialDuration, today, voucher }: Props) {
+export function BookingForm({ slug, rates, options, ageBands, excludedBands, acceptsBabies, advisedAge, adultsInfo, initialDuration, today, voucher }: Props) {
   const [party, setParty] = useState<Party>(() => getInitialParty(voucher, ageBands));
   const [wantedDuration, setWantedDuration] = useState<number | null>(voucher?.durationMinutes ?? initialDuration);
   const [optionIds, setOptionIds] = useState<number[]>([]);
@@ -75,7 +77,6 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
   const packageRate: Rate | undefined = rates.find((rate) => rate.includedAdults > 0);
   // Several families share the same date, so there is no time to choose
   const familyRate: Rate | undefined = rates.find((rate) => rate.family);
-  const acceptsBabies: boolean = ageBands.some((band) => band.code === "babies");
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
   const split: VoucherSplit | null = voucher && quote ? splitPrice(quote.priceCents, getCreditCents(voucher, rates)) : null;
   const isReady: boolean = quote !== undefined && slot.date !== null && slot.start !== null && !needsOption;
@@ -145,14 +146,14 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
           <p className="mt-3 text-sm">
             {formatCount(familyRate.includedAdults, "adulte")} par famille {familyRate.includedAdults > 1 ? "participent" : "participe"} gratuitement
             avec au moins un enfant de 1 an ou plus. Sans enfant, chaque adulte paie {formatPrice(familyRate.extraAdultCents)}.
-            {acceptsBabies ? " Les enfants de moins de 1 an sont gratuits." : ""}
+            {acceptsBabies ? " Les enfants de moins de 1 an sont gratuits, ne les indiquez pas." : ""}
           </p>
         ) : (
           <>
           <p className="mt-3 text-sm">
             {packageRate
               ? `Le prix comprend ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes supplémentaires paient un supplément.`
-              : `Les adultes comptent dans la taille du groupe.${acceptsBabies ? " Seuls les enfants de moins de 1 an ne comptent pas." : ""}`}
+              : `Les adultes comptent dans la taille du groupe.${acceptsBabies ? " Seuls les enfants de moins de 1 an ne comptent pas, ne les indiquez pas." : ""}`}
           </p>
           <details className="mt-1 text-sm">
             <summary className="cursor-pointer font-bold text-bark underline">Plus d&apos;infos</summary>
