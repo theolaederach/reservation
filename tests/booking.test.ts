@@ -88,7 +88,7 @@ test("durations have a single address", () => {
 const RESERVATION: Reservation = {
   id: 1, activityId: 1, publicId: "abc", status: "confirmed", userId: 1, priceCents: 8000, expiresAt: null, slug: "atelier-etable",
   title: "Atelier étable, pierre de lait; découverte des animaux de la ferme", date: "2027-07-16", startMinute: 600,
-  endMinute: 660, party: { ...NOBODY, adults: 2 }, options: [], customerMoves: 1, calendarSequence: 1, rescheduleUntil: null,
+  endMinute: 660, party: { ...NOBODY, adults: 2 }, options: [], customerMoves: 1, calendarSequence: 1, rescheduleUntil: null, voucher: null,
   contact: { name: "Marie <b>", email: "marie@example.com", phone: "0791234567", comment: "<script>\nBonjour" },
 };
 

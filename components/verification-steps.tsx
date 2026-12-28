@@ -3,16 +3,29 @@
 import Link from "next/link";
 import { useActionState, useState, useTransition } from "react";
 import type { ReactNode } from "react";
-import { resendCode, submitCode, submitContact } from "@/app/reservation/verification-actions";
-import type { CodeState, ContactState } from "@/app/reservation/verification-actions";
-import { payReservation } from "@/app/reservation/payment-actions";
 import type { ContactFields } from "@/lib/booking/contact";
+import type { CodeState, ContactState } from "@/lib/checkout";
 import { FARM } from "@/lib/farm";
 import { formatPrice } from "@/lib/format";
 
 const INPUT_STYLE = "mt-1 w-full rounded-md border border-bark bg-white px-3 py-2.5 aria-invalid:border-red-800";
 const BUTTON_STYLE = "w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:cursor-not-allowed disabled:bg-neutral-500 disabled:opacity-60";
 const LINK_STYLE = "text-bark underline disabled:opacity-40";
+
+export type CheckoutActions = {
+  submitContact: (previous: ContactState, form: FormData) => Promise<ContactState>;
+  submitCode: (previous: CodeState, form: FormData) => Promise<CodeState>;
+  resendCode: () => Promise<CodeState>;
+  // Opens the payment page, so an answer is always a problem
+  pay: () => Promise<string>;
+};
+
+export type CheckoutTexts = {
+  commentHelp: string;
+  // Rules to know before accepting the terms
+  rules: string[];
+  paymentHelp: string;
+};
 
 /**
  * Label, help and error message around an input.
@@ -41,7 +54,8 @@ function Field({ id, label, error, children }: { id: string; label: string; erro
  *
  * Args :
  * initial (ContactFields): values already known.
- * moveNoticeHours (number): hours before the activity when moves stop.
+ * texts (CheckoutTexts): explanations that depend on what is bought.
+ * submitContact (function): action that saves the details.
  * onSubmitted (function): called once the server accepted the details.
  *
  * Return :
@@ -49,11 +63,13 @@ function Field({ id, label, error, children }: { id: string; label: string; erro
  */
 function ContactForm({
   initial,
-  moveNoticeHours,
+  texts,
+  submitContact,
   onSubmitted,
 }: {
   initial: ContactFields;
-  moveNoticeHours: number;
+  texts: CheckoutTexts;
+  submitContact: CheckoutActions["submitContact"];
   onSubmitted: () => void;
 }) {
   const [state, action, isPending] = useActionState<ContactState, FormData>(
@@ -82,16 +98,14 @@ function ContactForm({
         <input id="phone" name="phone" type="tel" autoComplete="tel" maxLength={30} defaultValue={values.phone} className={INPUT_STYLE} {...errorProps("phone")} />
       </Field>
       <Field id="comment" label="Message pour la ferme (facultatif)" error={errors.comment}>
-        <p className="text-sm">Par exemple : visite en allemand ou en anglais, animaux préférés, besoins particuliers.</p>
+        <p className="text-sm">{texts.commentHelp}</p>
         <textarea id="comment" name="comment" rows={3} maxLength={1000} defaultValue={values.comment} className={INPUT_STYLE} {...errorProps("comment")} />
       </Field>
 
       <div className="rounded-md bg-meadow-light p-4 text-sm">
         <p className="font-bold">À savoir</p>
         <ul className="mt-1 list-disc space-y-1 pl-5">
-          <li>Vous pourrez déplacer votre réservation une fois, jusqu&apos;à {moveNoticeHours} h avant.</li>
-          <li>À moins de {moveNoticeHours} h ou en cas d&apos;absence, le montant payé n&apos;est pas remboursé.</li>
-          <li>Pour toute demande de remboursement, contactez la ferme.</li>
+          {texts.rules.map((rule) => <li key={rule}>{rule}</li>)}
         </ul>
       </div>
 
@@ -124,17 +138,18 @@ function ContactForm({
  *
  * Args :
  * email (string): address that received the code.
+ * actions (CheckoutActions): actions that check and send the code.
  * onEdit (function): called to correct the details.
  *
  * Return :
  * The form (JSX.Element)
  */
-function CodeForm({ email, onEdit }: { email: string; onEdit: () => void }) {
+function CodeForm({ email, actions, onEdit }: { email: string; actions: CheckoutActions; onEdit: () => void }) {
   const [resent, setResent] = useState<CodeState | null>(null);
   const [state, action, isChecking] = useActionState<CodeState, FormData>(
     (previous, form) => {
       setResent(null);
-      return submitCode(previous, form);
+      return actions.submitCode(previous, form);
     },
     { message: "", isError: false },
   );
@@ -162,7 +177,7 @@ function CodeForm({ email, onEdit }: { email: string; onEdit: () => void }) {
       <p role="status" className={shown.isError ? "text-red-900" : ""}>{shown.message}</p>
       <button type="submit" disabled={isChecking} className={BUTTON_STYLE}>{isChecking ? "Vérification…" : "Confirmer"}</button>
       <div className="flex flex-wrap justify-between gap-3">
-        <button type="button" disabled={isSending} className={LINK_STYLE} onClick={() => startSending(async () => setResent(await resendCode()))}>
+        <button type="button" disabled={isSending} className={LINK_STYLE} onClick={() => startSending(async () => setResent(await actions.resendCode()))}>
           Renvoyer un code
         </button>
         <button type="button" className={LINK_STYLE} onClick={onEdit}>Modifier mes coordonnées</button>
@@ -172,18 +187,21 @@ function CodeForm({ email, onEdit }: { email: string; onEdit: () => void }) {
 }
 
 /**
- * Button that opens the payment page.
+ * Button that opens the payment page, or confirms when a voucher pays everything.
  *
  * Args :
  * priceCents (number): amount to pay in centimes.
  * isAvailable (boolean): true when the payment service is configured.
+ * help (string): explanation above the button.
+ * pay (function): action that opens the payment page.
  *
  * Return :
  * The button (JSX.Element)
  */
-function PaymentForm({ priceCents, isAvailable }: { priceCents: number; isAvailable: boolean }) {
-  const [message, action, isPending] = useActionState<string, FormData>(() => payReservation(), "");
-  if (!isAvailable) {
+function PaymentForm({ priceCents, isAvailable, help, pay }: { priceCents: number; isAvailable: boolean; help: string; pay: CheckoutActions["pay"] }) {
+  const isFree: boolean = priceCents === 0;
+  const [message, action, isPending] = useActionState<string, FormData>(() => pay(), "");
+  if (!isAvailable && !isFree) {
     return (
       <p role="alert" className="rounded-md bg-meadow-light p-4">
         Le paiement en ligne est indisponible pour le moment. Contactez-nous au {FARM.phone}.
@@ -192,10 +210,10 @@ function PaymentForm({ priceCents, isAvailable }: { priceCents: number; isAvaila
   }
   return (
     <form action={action} className="space-y-3">
-      <p className="text-sm">Vous allez payer sur la page sécurisée de Mollie. Votre créneau reste bloqué pendant le paiement.</p>
+      <p className="text-sm">{isFree ? "Votre bon couvre tout le montant : il n'y a rien à payer." : help}</p>
       {message && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
       <button type="submit" disabled={isPending} className={BUTTON_STYLE}>
-        {isPending ? "Ouverture du paiement…" : `Payer ${formatPrice(priceCents)}`}
+        {isPending ? "Un instant…" : isFree ? "Confirmer la réservation" : `Payer ${formatPrice(priceCents)}`}
       </button>
     </form>
   );
@@ -206,11 +224,12 @@ function PaymentForm({ priceCents, isAvailable }: { priceCents: number; isAvaila
  *
  * Args :
  * initial (ContactFields): values to prefill.
- * savedEmail (string | null): address already saved for this reservation.
+ * savedEmail (string | null): address already saved for this purchase.
  * isVerified (boolean): true when the address is verified.
  * priceCents (number): amount to pay in centimes.
- * moveNoticeHours (number): hours before the activity when moves stop.
  * isPaymentAvailable (boolean): true when the payment service is configured.
+ * texts (CheckoutTexts): explanations that depend on what is bought.
+ * actions (CheckoutActions): actions of each step.
  *
  * Return :
  * The current step (JSX.Element)
@@ -220,20 +239,22 @@ export function VerificationSteps({
   savedEmail,
   isVerified,
   priceCents,
-  moveNoticeHours,
   isPaymentAvailable,
+  texts,
+  actions,
 }: {
   initial: ContactFields;
   savedEmail: string | null;
   isVerified: boolean;
   priceCents: number;
-  moveNoticeHours: number;
   isPaymentAvailable: boolean;
+  texts: CheckoutTexts;
+  actions: CheckoutActions;
 }) {
   const [isEditing, setIsEditing] = useState<boolean>(false);
 
-  if (isEditing || savedEmail === null) return <ContactForm initial={initial} moveNoticeHours={moveNoticeHours} onSubmitted={() => setIsEditing(false)} />;
-  if (!isVerified) return <CodeForm key={savedEmail} email={savedEmail} onEdit={() => setIsEditing(true)} />;
+  if (isEditing || savedEmail === null) return <ContactForm initial={initial} texts={texts} submitContact={actions.submitContact} onSubmitted={() => setIsEditing(false)} />;
+  if (!isVerified) return <CodeForm key={savedEmail} email={savedEmail} actions={actions} onEdit={() => setIsEditing(true)} />;
   return (
     <div className="space-y-4">
       <h2 className="text-2xl font-semibold">Adresse confirmée</h2>
@@ -241,7 +262,7 @@ export function VerificationSteps({
         {initial.name}, <span className="break-all">{savedEmail}</span>, {initial.phone}
       </p>
       <button type="button" className={LINK_STYLE} onClick={() => setIsEditing(true)}>Modifier mes coordonnées</button>
-      <PaymentForm priceCents={priceCents} isAvailable={isPaymentAvailable} />
+      <PaymentForm priceCents={priceCents} isAvailable={isPaymentAvailable} help={texts.paymentHelp} pay={actions.pay} />
     </div>
   );
 }

@@ -10,6 +10,8 @@ export type ProviderPayment = {
 
 export type PaymentRequest = {
   publicId: string;
+  // Page of the site that the customer sees after the payment
+  returnPath: string;
   amountCents: number;
   description: string;
 };
@@ -117,14 +119,14 @@ function webhookUrl(): string | undefined {
 }
 
 export const mollie: PaymentProvider = {
-  create: async ({ publicId, amountCents, description }) =>
+  create: async ({ publicId, returnPath, amountCents, description }) =>
     toProviderPayment(await callMollie("/payments", {
       amount: { currency: "CHF", value: (amountCents / 100).toFixed(2) },
       description,
-      redirectUrl: appUrl(`/reservation/${publicId}`),
+      redirectUrl: appUrl(returnPath),
       webhookUrl: webhookUrl(),
       locale: "fr_FR",
-      metadata: { reservation: publicId },
+      metadata: { reference: publicId },
     })),
   get: async (id) => toProviderPayment(await callMollie(`/payments/${encodeURIComponent(id)}`)),
   refund: async (id, amountCents) => {

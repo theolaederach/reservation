@@ -1,6 +1,7 @@
 import { appUrl } from "../app-url.ts";
 import { buildIcs } from "../booking/ics.ts";
 import type { Party } from "../booking/pricing.ts";
+import { getDueCents } from "../booking/reservations.ts";
 import type { Reservation } from "../booking/reservations.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatPrice, formatTime } from "../format.ts";
@@ -24,7 +25,23 @@ export function escapeHtml(text: string): string {
 }
 
 /**
- * List the facts of a reservation.
+ * Describe a group in one line.
+ *
+ * Args :
+ * party (Party): number of people per age band.
+ *
+ * Return :
+ * The description, such as "enfants : 2, adultes : 1" (string)
+ */
+export function describeParty(party: Party): string {
+  return (Object.keys(PARTY_LABELS) as (keyof Party)[])
+    .filter((band) => party[band] > 0)
+    .map((band) => `${PARTY_LABELS[band]} : ${party[band]}`)
+    .join(", ");
+}
+
+/**
+ * List the facts of a reservation. With a voucher, the price is split between it and the customer.
  *
  * Args :
  * reservation (Reservation): reservation to describe.
@@ -34,20 +51,37 @@ export function escapeHtml(text: string): string {
  * Pairs of label and value (string[][])
  */
 export function listFacts(reservation: Reservation, amountLabel: string = "Montant payé"): string[][] {
-  const group: string = (Object.keys(PARTY_LABELS) as (keyof Party)[])
-    .filter((band) => reservation.party[band] > 0)
-    .map((band) => `${PARTY_LABELS[band]} : ${reservation.party[band]}`)
-    .join(", ");
   const facts: string[][] = [
     ["Activité", reservation.title],
     ["Date", formatDate(reservation.date)],
     ["Heure", `${formatTime(reservation.startMinute)} à ${formatTime(reservation.endMinute)}`],
-    ["Groupe", group],
+    ["Groupe", describeParty(reservation.party)],
   ];
   if (reservation.options.length > 0) facts.push(["Programme", reservation.options.join(", ")]);
   if (reservation.contact?.comment) facts.push(["Message", reservation.contact.comment]);
-  facts.push([amountLabel, formatPrice(reservation.priceCents)]);
+  const { voucher } = reservation;
+  if (voucher) {
+    facts.push(["Prix", formatPrice(reservation.priceCents)], [`Bon ${voucher.code}`, `- ${formatPrice(voucher.coveredCents)}`]);
+  }
+  facts.push([voucher ? "Payé en plus du bon" : amountLabel, formatPrice(getDueCents(reservation))]);
   return facts;
+}
+
+/**
+ * Tell a customer with an activity voucher how to change the activity.
+ *
+ * Args :
+ * reservation (Reservation): reservation of the customer.
+ *
+ * Return :
+ * One paragraph, or none without such a voucher (string[])
+ */
+function explainActivityChange(reservation: Reservation): string[] {
+  if (reservation.voucher?.kind !== "activity") return [];
+  return [
+    "Avec votre bon, vous pouvez encore changer pour une autre activité de même valeur, selon les disponibilités. " +
+      `Prévenez la ferme avant votre visite, par courriel (${FARM.email}) ou par message (${FARM.phone}).`,
+  ];
 }
 
 type MailLink = { label: string; url: string };
@@ -140,7 +174,9 @@ export function buildConfirmationMail(
     `Bonjour ${reservation.contact?.name ?? ""},`,
     isDue
       ? "Votre réservation est confirmée. Vous payez sur place."
-      : "Votre paiement est validé et votre réservation est confirmée.",
+      : getDueCents(reservation) === 0
+        ? "Votre bon est accepté et votre réservation est confirmée."
+        : "Votre paiement est validé et votre réservation est confirmée.",
   ];
   if (isTest) intro.push("MODE TEST : aucun montant n'a été débité.");
   const mail: Mail = composeMail(
@@ -151,7 +187,8 @@ export function buildConfirmationMail(
     [
       `Adresse : ${FARM.street}, ${FARM.city}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
-      `Vous pouvez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} h avant l'activité. Ensuite, ou en cas d'absence, le montant n'est pas remboursé.`,
+      `Vous pouvez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} h avant l'activité. Ensuite, ou en cas d'absence, le montant n'est pas remboursé${reservation.voucher ? " et le bon est perdu" : ""}.`,
+      ...explainActivityChange(reservation),
       `Pour toute question : ${FARM.phone} ou ${FARM.email}`,
       `${FARM.name}, ${FARM.owner}`,
     ],
@@ -185,6 +222,7 @@ export function buildReminderMail(
       `Adresse : ${FARM.street}, ${FARM.city}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
       ...(canMove ? [`Vous pouvez encore déplacer votre réservation, jusqu'à ${moveNoticeHours} h avant l'activité.`] : []),
+      ...explainActivityChange(reservation),
       `Pour toute question : ${FARM.phone} ou ${FARM.email}`,
       `${FARM.name}, ${FARM.owner}`,
     ],
@@ -238,8 +276,23 @@ export function buildOrphanPaymentMail(reservation: Reservation, to: string): Ma
 export type ChangeNotice =
   | { kind: "moved"; isByCustomer: boolean }
   | { kind: "postponed"; until: string }
-  | { kind: "cancelled" }
-  | { kind: "refunded"; amountCents: number; isOnline: boolean; isCancelled: boolean };
+  | { kind: "activity_changed" }
+  // The code when the farm lets the customer use the voucher again
+  | { kind: "cancelled"; returnedCode?: string }
+  | { kind: "refunded"; amountCents: number; isOnline: boolean; isCancelled: boolean; returnedCode?: string };
+
+/**
+ * Tell a customer that a voucher works again.
+ *
+ * Args :
+ * code (string | undefined): code of the voucher, undefined when it was not given back.
+ *
+ * Return :
+ * One sentence, or an empty text (string)
+ */
+function explainReturn(code: string | undefined): string {
+  return code ? ` Votre bon ${code} peut de nouveau être utilisé.` : "";
+}
 
 /**
  * Tell the customer about a change of their reservation.
@@ -267,16 +320,20 @@ export function buildChangeMail(reservation: Reservation, notice: ChangeNotice):
         "Nous devons malheureusement annuler votre activité à la date ci-dessous. Votre réservation reste valable : " +
         `choisissez une autre date, jusqu'au ${formatDate(notice.until)}.`;
       break;
+    case "activity_changed":
+      title = "Activité modifiée";
+      message = "La ferme a changé l'activité de votre réservation, comme convenu. Voici les nouvelles informations.";
+      break;
     case "cancelled":
       title = "Réservation annulée";
-      message = "Votre réservation est annulée.";
+      message = `Votre réservation est annulée.${explainReturn(notice.returnedCode)}`;
       break;
     case "refunded":
       title = "Remboursement";
       message = notice.isOnline
         ? `Nous avons demandé le remboursement de ${formatPrice(notice.amountCents)} sur votre moyen de paiement. Il peut prendre quelques jours.`
         : `La ferme a enregistré un remboursement de ${formatPrice(notice.amountCents)}.`;
-      if (notice.isCancelled) message += " Votre réservation est annulée.";
+      if (notice.isCancelled) message += ` Votre réservation est annulée.${explainReturn(notice.returnedCode)}`;
       break;
   }
   const mail: Mail = composeMail(
@@ -287,7 +344,7 @@ export function buildChangeMail(reservation: Reservation, notice: ChangeNotice):
     [`Pour toute question : ${FARM.phone} ou ${FARM.email}`, `${FARM.name}, ${FARM.owner}`],
     customerLink(reservation, notice.kind === "postponed" ? "Choisir une nouvelle date" : "Voir ma réservation"),
   );
-  return notice.kind === "moved" ? { ...mail, attachments: [calendarFile(reservation)] } : mail;
+  return notice.kind === "moved" || notice.kind === "activity_changed" ? { ...mail, attachments: [calendarFile(reservation)] } : mail;
 }
 
 /**

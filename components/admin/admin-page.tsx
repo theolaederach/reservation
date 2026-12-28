@@ -14,7 +14,7 @@ import { AdminSidebar } from "@/components/admin/admin-sidebar";
 export function AdminPage({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
-      <aside><AdminSidebar /></aside>
+      <aside className="print:hidden"><AdminSidebar /></aside>
       {/* Without a minimum of 0, wide content would push the page on small screens */}
       <div className="min-w-0">
         <h1 className="break-words text-4xl font-semibold text-bark-dark">{title}</h1>

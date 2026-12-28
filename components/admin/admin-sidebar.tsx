@@ -12,6 +12,7 @@ const ITEMS: NavItem[] = [
   { href: "/admin/reservations/nouvelle", label: "Nouvelle réservation" },
   { href: "/admin/agenda", label: "Agenda" },
   { href: "/admin/annulation", label: "Annulation" },
+  { href: "/admin/bons", label: "Bons", children: [{ href: "/admin/bons/nouveau", label: "Nouveau bon" }] },
   { href: "/admin/activites", label: "Activités" },
   {
     href: "/admin/stages",
@@ -23,6 +24,7 @@ const ITEMS: NavItem[] = [
     ],
   },
   { href: "/admin/newsletter", label: "Newsletter" },
+  { href: "/admin/bannissements", label: "Bannissements" },
   { href: "/admin/reglages", label: "Réglages" },
 ];
 

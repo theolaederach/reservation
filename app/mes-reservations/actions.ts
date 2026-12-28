@@ -5,12 +5,12 @@ import { redirect } from "next/navigation";
 import { after } from "next/server";
 import { requestLoginCode, verifyLoginCode } from "@/lib/auth/login-codes";
 import { isValidEmail } from "@/lib/booking/contact";
-import { isPublicId } from "@/lib/booking/reservations";
 import { getVisitorHash } from "@/lib/current-visitor";
 import { getPool } from "@/lib/db/pool";
 import { logger } from "@/lib/logger";
 import { buildLoginCodeMail } from "@/lib/mail/login-code";
 import { sendMail } from "@/lib/mail/mailer";
+import { readNextPath } from "@/lib/next-path";
 import { ensureCustomer } from "@/lib/newsletter/subscription";
 import { startSession } from "@/lib/session-cookie";
 
@@ -58,7 +58,7 @@ export async function askLoginCode(typedEmail: string, isForNewsletter: boolean 
   });
   const message: string = isForNewsletter
     ? "Un code arrive dans la minute. Vérifiez aussi vos courriers indésirables."
-    : "Si une réservation existe avec cette adresse, un code arrive dans la minute.";
+    : "Si une réservation ou un bon existe avec cette adresse, un code arrive dans la minute.";
   return { email, message, isError: false };
 }
 
@@ -68,14 +68,14 @@ export async function askLoginCode(typedEmail: string, isForNewsletter: boolean 
  * Args :
  * email (string): address that received the code.
  * typedCode (string): code typed by the customer.
- * nextId (string | null): reservation to open after the login.
+ * next (string | null): reservation or voucher to open after the login.
  * isForNewsletter (boolean): true to create a missing account and open the newsletter page.
  *
  * Return :
  * The reason of a refusal (Promise<LoginState>)
  */
 export async function signInWithCode(
-  email: string, typedCode: string, nextId: string | null, isForNewsletter: boolean = false,
+  email: string, typedCode: string, next: string | null, isForNewsletter: boolean = false,
 ): Promise<LoginState> {
   const code: string = String(typedCode).replace(/\s/g, "");
   if (typeof email !== "string" || !/^\d{6}$/.test(code)) {
@@ -94,5 +94,5 @@ export async function signInWithCode(
     return { email, message: "Le code n'a pas pu être vérifié. Réessayez dans quelques instants.", isError: true };
   }
   if (isForNewsletter) redirect("/newsletter");
-  redirect(typeof nextId === "string" && isPublicId(nextId) ? `/reservation/${nextId}` : "/mes-reservations");
+  redirect(readNextPath(next) ?? "/mes-reservations");
 }

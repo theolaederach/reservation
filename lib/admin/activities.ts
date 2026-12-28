@@ -34,7 +34,7 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
 };
 
 // Addresses used by the site itself, which would hide an activity with the same one
-export const RESERVED_SLUGS: string[] = ["admin", "api", "conditions", "mes-reservations", "newsletter", "photos", "reservation", "stages"];
+export const RESERVED_SLUGS: string[] = ["admin", "api", "bons", "conditions", "mes-reservations", "newsletter", "photos", "reservation", "stages"];
 export const MAX_DURATION_MINUTES = 720;
 const MAX_PEOPLE = 999;
 
@@ -224,7 +224,7 @@ export async function deleteActivity(pool: Pool, id: number): Promise<void> {
   } catch (error) {
     // Reservations keep a link to their activity, abandoned ones included
     if ((error as { code?: string }).code === "ER_ROW_IS_REFERENCED_2") {
-      throw new AdminError("Des réservations sont liées à cette activité. Masquez-la au lieu de la supprimer.");
+      throw new AdminError("Des réservations ou des bons sont liés à cette activité. Masquez-la au lieu de la supprimer.");
     }
     throw error;
   }

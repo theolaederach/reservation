@@ -1,4 +1,5 @@
 import Image from "next/image";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { BookingForm } from "@/components/booking-form";
@@ -7,6 +8,10 @@ import { farmToday } from "@/lib/booking/time";
 import { getActivity, getAdultsInfo, listAgeBands } from "@/lib/content/activities";
 import type { Activity, AgeBand } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
+import { getCurrentVoucher } from "@/lib/voucher-cookie";
+import type { Voucher } from "@/lib/vouchers/lookup";
+import { toOffer } from "@/lib/vouchers/offer";
+import type { VoucherOffer } from "@/lib/vouchers/pricing";
 
 /**
  * Page of one activity with its booking form.
@@ -25,6 +30,10 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
   if (durationMinutes !== null && !activity.rates.some((rate) => rate.durationMinutes === durationMinutes)) notFound();
 
   const ageBands: AgeBand[] = await listAgeBands(getPool());
+
+  const voucher: Voucher | null = await getCurrentVoucher();
+  const isForOther: boolean = Boolean(voucher?.activity && voucher.activity.id !== activity.id);
+  const offer: VoucherOffer | null = voucher && !isForOther ? toOffer(voucher) : null;
 
   return (
     <div className="mx-auto max-w-6xl px-4 pt-10">
@@ -45,8 +54,18 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
           />
         )}
       </div>
+      {isForOther && voucher?.activity && (
+        <p className="mt-8 rounded-md bg-meadow-light p-4">
+          Votre bon est valable pour l&apos;activité{" "}
+          <Link href={`/${voucher.activity.slug}`} className="font-bold underline">{voucher.activity.title}</Link>. Il ne
+          s&apos;applique pas ici.
+        </p>
+      )}
       <div className="mt-10 grid items-start gap-8 lg:grid-cols-[3fr_2fr]">
         <BookingForm
+          // Adding or removing a voucher starts again with its group
+          key={offer?.code ?? ""}
+          voucher={offer}
           slug={activity.slug}
           rates={activity.rates}
           options={activity.options}

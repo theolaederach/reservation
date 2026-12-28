@@ -15,12 +15,13 @@
 - [ ] Confirm that the farm holds the rights to the logo and photos
 - [ ] Upload the starting photos in the admin panel: until then, deleting or renaming one on the main site removes it from this site too
 - [ ] Enter the closures (Christmas) and holiday hours: without them, those days can be booked
-- [ ] Replace the placeholder on `/conditions` with the validated texts
+- [ ] Replace the placeholder on `/conditions` with the validated texts, and validate the voucher rules already published there
 - [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
 - [ ] Create the "Réservations" calendar at Infomaniak and run `npm run calendar:check` on the server
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité" on the main site
+- [ ] Disable the vouchers created in the admin panel for tests
 - [ ] Switch Mollie from test to live mode
 - [ ] Remove Calendly
 
@@ -29,7 +30,7 @@
 - [ ] Back up the old site before freeing its subdomain: database, `uploads/` and `.env`. The CVs only exist in `uploads/`
 - [ ] Change the password of the internship database: an old example file contained the real one
 - [ ] Copy `uploads/` to a private folder outside the code and set the `STAGES_` variables
-- [ ] Check that no activity already uses the address `/stages`
+- [ ] Check that no activity already uses the address `/stages` or `/bons`
 - [ ] Run `npm run db:migrate`, then compare the number of applications with the old site
 - [ ] Download an old CV from the admin panel, and check that it is refused without a login
 - [ ] Update the internship links on the main site and in the published offers
@@ -39,13 +40,7 @@
 
 ### Vouchers
 
-The V1 database schema must allow for vouchers, without any visible feature.
-
-- [ ] Create, edit, delete and extend vouchers in the admin panel
-- [ ] Show their state: valid, used or expired
-- [ ] Apply a voucher during checkout and keep the remaining balance
-- [ ] Default validity: 2 years, for all activities
-- [ ] Automate voucher creation, including online sales
+- [ ] Design the printed voucher (for now: plain text with the code)
 
 ### Activities
 

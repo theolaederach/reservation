@@ -11,13 +11,13 @@ const INPUT_STYLE = "mt-1 w-full rounded-md border border-bark bg-white px-3 py-
  * Login in two steps: address, then code received by email.
  *
  * Args :
- * nextId (string | null): reservation to open after the login.
+ * next (string | null): reservation or voucher to open after the login.
  * isForNewsletter (boolean): true to accept new addresses and open the newsletter page after the login.
  *
  * Return :
  * The form (JSX.Element)
  */
-export function LoginForm({ nextId, isForNewsletter = false }: { nextId: string | null; isForNewsletter?: boolean }) {
+export function LoginForm({ next, isForNewsletter = false }: { next: string | null; isForNewsletter?: boolean }) {
   const [state, setState] = useState<LoginState>({ email: "", message: "", isError: false });
   const [isPending, startTransition] = useTransition();
   const hasEmail: boolean = state.email !== "";
@@ -26,7 +26,7 @@ export function LoginForm({ nextId, isForNewsletter = false }: { nextId: string 
     event.preventDefault();
     const value: string = String(new FormData(event.currentTarget).get(hasEmail ? "code" : "email") ?? "");
     startTransition(async () => {
-      setState(hasEmail ? await signInWithCode(state.email, value, nextId, isForNewsletter) : await askLoginCode(value, isForNewsletter));
+      setState(hasEmail ? await signInWithCode(state.email, value, next, isForNewsletter) : await askLoginCode(value, isForNewsletter));
     });
   };
 
@@ -39,7 +39,7 @@ export function LoginForm({ nextId, isForNewsletter = false }: { nextId: string 
         </label>
       ) : (
         <label key="email" className="block font-bold">
-          {isForNewsletter ? "Adresse courriel" : "Adresse courriel de la réservation"}
+          {isForNewsletter ? "Adresse courriel" : "Adresse courriel de la réservation ou du bon"}
           <input name="email" type="email" autoComplete="email" maxLength={254} className={`${INPUT_STYLE} font-normal`} />
         </label>
       )}

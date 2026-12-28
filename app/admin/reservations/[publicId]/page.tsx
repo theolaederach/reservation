@@ -1,21 +1,26 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
-import { cancelByAdmin, confirmOnSitePayment, moveReservation, postponeReservation, refundReservation } from "@/app/admin/actions";
+import Link from "next/link";
+import {
+  cancelByAdmin, changeReservationActivity, confirmOnSitePayment, moveReservation, postponeReservation, refundReservation,
+} from "@/app/admin/actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
-import { Checkbox, Field } from "@/components/admin/fields";
+import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
 import { ReservationSummary } from "@/components/reservation-summary";
 import { describePayment, STATUS_LABELS } from "@/lib/admin/labels";
-import { getPayment } from "@/lib/admin/reservations";
-import type { Payment } from "@/lib/admin/reservations";
+import { getPayment, listEquivalentFormulas } from "@/lib/admin/reservations";
+import type { EquivalentFormula, Payment } from "@/lib/admin/reservations";
 import { requireAdmin } from "@/lib/admin-session";
+import { findBan } from "@/lib/bans";
+import type { Ban } from "@/lib/bans";
 import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday } from "@/lib/booking/time";
 import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDuration, formatTimeInput } from "@/lib/format";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Réservation", robots: { index: false } };
@@ -38,6 +43,9 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
   const payment: Payment | null = await getPayment(getPool(), reservation.id);
   const { contact, status } = reservation;
   const isActive: boolean = status === "confirmed" || status === "to_reschedule";
+  const { voucher } = reservation;
+  const ban: Ban | null = contact ? await findBan(getPool(), contact) : null;
+  const formulas: EquivalentFormula[] = isActive ? await listEquivalentFormulas(getPool(), reservation) : [];
   const refundableCents: number = payment?.status === "paid" ? payment.amountCents - payment.refundedCents : 0;
 
   return (
@@ -49,11 +57,27 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
           )}
           <ReservationSummary reservation={reservation} ageBands={await listAgeBands(getPool())} />
           <dl className="mt-2 space-y-2 border-t border-bark/20 pt-4">
-            <div><dt className="inline font-bold">Paiement : </dt><dd className="inline">{describePayment(payment)}</dd></div>
+            <div><dt className="inline font-bold">Paiement : </dt><dd className="inline">{describePayment(payment, voucher !== null)}</dd></div>
+            {voucher && (
+              <div>
+                <dt className="inline font-bold">Bon : </dt>
+                <dd className="inline"><Link href={`/admin/bons/${voucher.publicId}`} className="underline">{voucher.code}</Link>{voucher.isReturned && ", rendu au client"}</dd>
+              </div>
+            )}
             {contact?.email && <div><dt className="inline font-bold">Courriel : </dt><dd className="inline break-all"><a className="underline" href={`mailto:${contact.email}`}>{contact.email}</a></dd></div>}
             {contact?.phone && <div><dt className="inline font-bold">Téléphone : </dt><dd className="inline"><a className="underline" href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`}>{contact.phone}</a></dd></div>}
             {contact?.comment && <div><dt className="font-bold">Message</dt><dd className="whitespace-pre-line break-words">{contact.comment}</dd></div>}
           </dl>
+          {ban && (
+            <p className="mt-4 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">
+              Cette personne correspond à un <Link href="/admin/bannissements" className="underline">bannissement</Link>.
+            </p>
+          )}
+          {contact && !ban && (
+            <p className="mt-4 text-sm">
+              <Link href={`/admin/bannissements?reservation=${publicId}`} className="underline">Bannir cette personne</Link>
+            </p>
+          )}
         </Card>
         <div className="space-y-6">
           {payment?.status === "open" && !payment.providerId && isActive && (
@@ -73,6 +97,35 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
               </AdminForm>
             </Card>
           )}
+          {isActive && voucher?.kind === "activity" && (
+            <Card title="Changer d'activité">
+              {formulas.length === 0 ? (
+                <p className="text-sm">Aucune autre activité n&apos;a la même valeur pour ce groupe.</p>
+              ) : (
+                <AdminForm
+                  action={changeReservationActivity.bind(null, publicId)}
+                  submitLabel="Changer l'activité"
+                >
+                  <label className="block text-sm font-bold">
+                    Activité de même valeur
+                    <select name="formula" className={`${INPUT_STYLE} font-normal`}>
+                      {formulas.map((formula) => (
+                        <option key={`${formula.activityId}-${formula.durationMinutes}`} value={`${formula.activityId}-${formula.durationMinutes}`}>
+                          {formula.title}, {formatDuration(formula.durationMinutes)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <Field label="Date" name="date" type="date" min={farmToday(new Date())} defaultValue={reservation.date} required />
+                    <Field label="Heure de début" name="start" type="time" defaultValue={formatTimeInput(reservation.startMinute)} required />
+                  </div>
+                  <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>
+                  <p className="text-sm">Les horaires d&apos;ouverture et les âges acceptés ne sont pas vérifiés. Le client est prévenu par courriel.</p>
+                </AdminForm>
+              )}
+            </Card>
+          )}
           {refundableCents > 0 && (
             <Card title="Rembourser">
               <AdminForm
@@ -84,6 +137,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
               >
                 <Field label="Montant en CHF" name="amount" inputMode="decimal" defaultValue={(refundableCents / 100).toFixed(2)} required />
                 {isActive && <Checkbox name="cancel" isChecked>Annuler aussi la réservation et libérer le créneau</Checkbox>}
+                {isActive && voucher && <Checkbox name="returnsVoucher" isChecked>Si la réservation est annulée, rendre le bon utilisable</Checkbox>}
                 {!payment?.providerId && <p className="text-sm">Payé sur place : rendez l&apos;argent vous-même, le site ne fait que l&apos;enregistrer.</p>}
               </AdminForm>
             </Card>
@@ -99,7 +153,9 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
                 )}
                 <div className="space-y-2">
                   <p className="text-sm">Annulation définitive, sans remboursement.</p>
-                  <AdminForm action={cancelByAdmin.bind(null, publicId)} submitLabel="Annuler définitivement" confirmation="Annuler définitivement, sans remboursement ?" isDiscreet />
+                  <AdminForm action={cancelByAdmin.bind(null, publicId)} submitLabel="Annuler définitivement" confirmation="Annuler définitivement, sans remboursement ?" isDiscreet>
+                    {voucher && <Checkbox name="returnsVoucher" isChecked>Rendre le bon utilisable</Checkbox>}
+                  </AdminForm>
                 </div>
               </div>
             </Card>

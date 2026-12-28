@@ -10,6 +10,7 @@ import { getPool } from "@/lib/db/pool";
 import { FARM } from "@/lib/farm";
 import { ensureHolderToken, readHolderToken } from "@/lib/holder-cookie";
 import { logger } from "@/lib/logger";
+import { readVoucherCode } from "@/lib/voucher-cookie";
 
 export type SlotChoice = {
   slug: string;
@@ -18,7 +19,11 @@ export type SlotChoice = {
   durationMinutes: number;
   party: Party;
   optionIds: number[];
+  // True when the form showed a price with the voucher
+  usesVoucher: boolean;
 };
+
+const VOUCHER_MESSAGE = "Votre bon ne peut plus être utilisé. Saisissez-le à nouveau dans la page Bons.";
 
 /**
  * Check the shape of data sent by the browser, which can be anything.
@@ -37,6 +42,7 @@ function isSlotChoice(value: unknown): value is SlotChoice {
     typeof choice.date === "string" &&
     Number.isInteger(choice.startMinute) &&
     Number.isInteger(choice.durationMinutes) &&
+    typeof choice.usesVoucher === "boolean" &&
     Array.isArray(choice.optionIds) &&
     choice.optionIds.every(Number.isInteger) &&
     typeof party === "object" &&
@@ -57,14 +63,19 @@ function isSlotChoice(value: unknown): value is SlotChoice {
 export async function bookSlot(choice: SlotChoice): Promise<string> {
   if (!isSlotChoice(choice)) return "Votre demande est incomplète. Rechargez la page et recommencez.";
   try {
+    const voucherCode: string | null = choice.usesVoucher ? await readVoucherCode() : null;
+    // Never charge the full price to someone who saw a reduced one
+    if (choice.usesVoucher && !voucherCode) return VOUCHER_MESSAGE;
     await createHold(getPool(), {
-      ...choice, holderToken: await ensureHolderToken(), visitorHash: await getVisitorHash(),
+      ...choice, voucherCode, holderToken: await ensureHolderToken(), visitorHash: await getVisitorHash(),
     });
   } catch (error) {
     if (error instanceof BookingError) {
       if (error.code === "too_many_holds") {
         return `Trop de créneaux ont été bloqués depuis votre connexion. Réessayez plus tard ou appelez la ferme au ${FARM.phone}.`;
       }
+      if (error.code === "voucher_unusable") return VOUCHER_MESSAGE;
+      if (error.code === "voucher_too_late") return "Cette date dépasse la validité de votre bon. Choisissez une date plus proche.";
       return error.code === "slot_unavailable"
         ? "Ce créneau vient d'être pris. Choisissez une autre heure."
         : "Cette réservation n'est pas possible. Vérifiez votre groupe et la durée.";

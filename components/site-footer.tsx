@@ -9,7 +9,7 @@ import { FARM } from "@/lib/farm";
  */
 export function SiteFooter() {
   return (
-    <footer id="contact" className="mt-16 bg-bark-dark px-4 py-10 text-white">
+    <footer id="contact" className="mt-16 bg-bark-dark print:hidden px-4 py-10 text-white">
       <div className="mx-auto grid max-w-6xl gap-8 sm:grid-cols-2 lg:grid-cols-4">
         <address className="not-italic leading-7">
           <strong>{FARM.name}</strong> - {FARM.owner}

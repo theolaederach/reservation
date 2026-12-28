@@ -2,12 +2,16 @@
 
 import { useState, useTransition } from "react";
 import { bookSlot } from "@/app/reservation/actions";
+import { forgetVoucher } from "@/app/bons/actions";
+import { PartyPicker } from "@/components/party-picker";
 import { SlotCalendar } from "@/components/slot-calendar";
 import { countPeople, getQuotes } from "@/lib/booking/pricing";
 import type { Party, Quote, Rate } from "@/lib/booking/pricing";
 import type { ActivityOption, AgeBand } from "@/lib/content/activities";
 import { FARM } from "@/lib/farm";
 import { formatCount, formatDate, formatDuration, formatPrice, formatTime } from "@/lib/format";
+import { getCreditCents, splitPrice } from "@/lib/vouchers/pricing";
+import type { VoucherOffer, VoucherSplit } from "@/lib/vouchers/pricing";
 
 type Props = {
   slug: string;
@@ -19,9 +23,27 @@ type Props = {
   adultsInfo: string;
   initialDuration: number | null;
   today: string;
+  // Voucher entered by the customer, when it works for this activity
+  voucher: VoucherOffer | null;
 };
 
 const EMPTY_PARTY: Party = { babies: 0, children: 0, juniors: 0, teens: 0, adults: 0 };
+
+/**
+ * Start with the group of a voucher, without the ages that the activity no longer accepts.
+ *
+ * Args :
+ * voucher (VoucherOffer | null): voucher entered by the customer.
+ * ageBands (AgeBand[]): age bands accepted by the activity.
+ *
+ * Return :
+ * The first group (Party)
+ */
+function getInitialParty(voucher: VoucherOffer | null, ageBands: AgeBand[]): Party {
+  const given: Party | null = voucher?.party ?? null;
+  if (!given) return EMPTY_PARTY;
+  return ageBands.reduce((party, band) => ({ ...party, [band.code]: given[band.code] }), EMPTY_PARTY);
+}
 
 /**
  * Booking form: group, duration, programme, then day and time.
@@ -32,9 +54,9 @@ const EMPTY_PARTY: Party = { babies: 0, children: 0, juniors: 0, teens: 0, adult
  * Return :
  * The form (JSX.Element)
  */
-export function BookingForm({ slug, rates, options, ageBands, excludedBands, advisedAge, adultsInfo, initialDuration, today }: Props) {
-  const [party, setParty] = useState<Party>(EMPTY_PARTY);
-  const [wantedDuration, setWantedDuration] = useState<number | null>(initialDuration);
+export function BookingForm({ slug, rates, options, ageBands, excludedBands, advisedAge, adultsInfo, initialDuration, today, voucher }: Props) {
+  const [party, setParty] = useState<Party>(() => getInitialParty(voucher, ageBands));
+  const [wantedDuration, setWantedDuration] = useState<number | null>(voucher?.durationMinutes ?? initialDuration);
   const [optionIds, setOptionIds] = useState<number[]>([]);
   const [slot, setSlot] = useState<{ date: string | null; start: number | null }>({ date: null, start: null });
   const [message, setMessage] = useState<string>("");
@@ -51,10 +73,10 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
   const packageRate: Rate | undefined = rates.find((rate) => rate.includedAdults > 0);
   const acceptsBabies: boolean = ageBands.some((band) => band.code === "babies");
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
+  const split: VoucherSplit | null = voucher && quote ? splitPrice(quote.priceCents, getCreditCents(voucher, rates)) : null;
   const isReady: boolean = quote !== undefined && slot.date !== null && slot.start !== null && !needsOption;
 
-  const changeParty = (code: keyof Party, change: number): void => {
-    const next: Party = { ...party, [code]: Math.max(0, party[code] + change) };
+  const changeParty = (next: Party): void => {
     const nextQuotes: Quote[] = getQuotes(rates, next);
     const nextQuote: Quote | undefined =
       nextQuotes.find((item) => item.durationMinutes === wantedDuration) ??
@@ -69,6 +91,7 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
     if (!quote || slot.date === null || slot.start === null) return;
     const choice = {
       slug, date: slot.date, startMinute: slot.start, durationMinutes: quote.durationMinutes, party, optionIds,
+      usesVoucher: voucher !== null,
     };
     startTransition(async () => {
       // A successful booking leaves this page, so an answer is always a problem
@@ -78,31 +101,27 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
     });
   };
 
-  const stepStyle: string = "size-11 rounded-md border border-bark text-xl disabled:opacity-30";
   const titleStyle: string = "font-heading text-xl font-semibold";
 
   return (
     <section aria-label="Réservation" className="space-y-8 rounded-lg bg-white p-6 shadow-xl sm:p-8">
+      {voucher && (
+        <div className="rounded-md bg-meadow-light p-4">
+          <p className="font-bold">Bon {voucher.code} appliqué</p>
+          <p className="mt-1 text-sm">
+            {voucher.party
+              ? "Le groupe et la durée sont déjà remplis. Vous pouvez les modifier et payer la différence."
+              : `Réduction de ${formatPrice(voucher.valueCents)}.`}{" "}
+            Le bon s&apos;utilise en une seule fois, pour une date jusqu&apos;au {formatDate(voucher.expiresOn)}.
+          </p>
+          <button type="button" disabled={isPending} className="mt-2 text-sm text-bark underline" onClick={() => startTransition(() => forgetVoucher())}>
+            Réserver sans ce bon
+          </button>
+        </div>
+      )}
       <fieldset>
         <legend className={titleStyle}>1. Votre groupe</legend>
-        <ul className="mt-3 divide-y divide-bark/20">
-          {ageBands.map((band) => (
-            <li key={band.code} className="flex items-center justify-between gap-4 py-2">
-              <span>
-                {band.label} <span className="text-sm text-neutral-700">({band.ages})</span>
-              </span>
-              <span className="flex items-center gap-1">
-                <button type="button" className={stepStyle} aria-label={`Retirer : ${band.label}`} disabled={party[band.code] === 0} onClick={() => changeParty(band.code, -1)}>
-                  −
-                </button>
-                <output className="w-9 text-center font-bold" aria-label={band.label}>{party[band.code]}</output>
-                <button type="button" className={stepStyle} aria-label={`Ajouter : ${band.label}`} disabled={party[band.code] >= 99} onClick={() => changeParty(band.code, 1)}>
-                  +
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
+        <PartyPicker ageBands={ageBands} party={party} onChange={changeParty} />
         {excludedBands.length > 0 && (
           <p className="mt-3 text-sm font-bold">
             Cette activité n&apos;est pas proposée à : {excludedBands
@@ -222,6 +241,18 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
               </span>
               <strong className="text-2xl">{formatPrice(quote.priceCents)}</strong>
             </p>
+            {split && (
+              <>
+                <p className="mt-1 flex justify-between gap-2"><span>Bon</span><span>- {formatPrice(split.coveredCents)}</span></p>
+                <p className="mt-1 flex items-baseline justify-between gap-2 font-bold"><span>À payer</span><span className="text-2xl">{formatPrice(split.dueCents)}</span></p>
+                {split.lostCents > 0 && (
+                  <p role="alert" className="mt-3 rounded-md border border-bark p-3 text-sm">
+                    <strong>Attention :</strong> votre bon vaut {formatPrice(split.lostCents + split.coveredCents)}. La différence de{" "}
+                    {formatPrice(split.lostCents)} n&apos;est pas rendue et le bon ne pourra plus servir.
+                  </p>
+                )}
+              </>
+            )}
             {needsOption && slot.start !== null && <p className="mt-2 text-sm">Choisissez au moins une activité dans votre programme.</p>}
             {message && <p role="alert" className="mt-3 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
             <button

@@ -3,6 +3,9 @@ import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql
 import { hashToken } from "../auth/tokens.ts";
 import { logger } from "../logger.ts";
 import { withTransaction } from "../db/pool.ts";
+import { findUsableVoucher, lockVoucherCode } from "../vouchers/lookup.ts";
+import type { Voucher, VoucherKind } from "../vouchers/lookup.ts";
+import { getCreditCents, splitPrice } from "../vouchers/pricing.ts";
 import { getAvailableStarts, getSettings, lockDate } from "./calendar.ts";
 import type { Queryable, Settings } from "./calendar.ts";
 import type { ContactFields } from "./contact.ts";
@@ -24,6 +27,8 @@ export type HoldRequest = {
   holderToken: string;
   // Null when the address of the visitor is unknown
   visitorHash: string | null;
+  // Without a code, the customer pays the full price
+  voucherCode?: string | null;
 };
 
 export type Hold = {
@@ -39,6 +44,16 @@ export type ReservationStatus =
   | "to_reschedule"
   | "cancelled"
   | "released";
+
+export type ReservationVoucher = {
+  publicId: string;
+  code: string;
+  kind: VoucherKind;
+  // Part of the price paid by the voucher
+  coveredCents: number;
+  valueCents: number;
+  isReturned: boolean;
+};
 
 export type Reservation = {
   id: number;
@@ -59,7 +74,21 @@ export type Reservation = {
   customerMoves: number;
   calendarSequence: number;
   rescheduleUntil: string | null;
+  voucher: ReservationVoucher | null;
 };
+
+/**
+ * Compute what the customer pays, after the voucher.
+ *
+ * Args :
+ * reservation (object): price and voucher of the reservation.
+ *
+ * Return :
+ * The amount in centimes (number)
+ */
+export function getDueCents({ priceCents, voucher }: Pick<Reservation, "priceCents" | "voucher">): number {
+  return priceCents - (voucher?.coveredCents ?? 0);
+}
 
 /**
  * Read the rates of an activity.
@@ -128,6 +157,34 @@ async function checkVisitorHolds(connection: PoolConnection, visitorHash: string
 }
 
 /**
+ * Check a voucher and compute the part of the price it covers. It stays locked until the end of the transaction.
+ *
+ * Args :
+ * connection (PoolConnection): transaction connection.
+ * code (string): code typed by the customer.
+ * booking (object): activity, rates, date and full price of the booking.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The voucher and the covered amount (Promise<{ voucherId: number; coveredCents: number }>)
+ */
+async function applyVoucher(
+  connection: PoolConnection, code: string,
+  booking: { activityId: number; rates: Rate[]; date: string; priceCents: number }, now: Date,
+): Promise<{ voucherId: number; coveredCents: number }> {
+  await lockVoucherCode(connection, code);
+  const found = await findUsableVoucher(connection, code, null, now);
+  if ("refusal" in found) throw new BookingError("voucher_unusable");
+  const voucher: Voucher = found.voucher;
+  if (voucher.activity && voucher.activity.id !== booking.activityId) throw new BookingError("voucher_unusable");
+  if (voucher.expiresOn !== null && booking.date > voucher.expiresOn) throw new BookingError("voucher_too_late");
+  return {
+    voucherId: voucher.id,
+    coveredCents: splitPrice(booking.priceCents, getCreditCents(voucher, booking.rates)).coveredCents,
+  };
+}
+
+/**
  * Hold a slot while the customer verifies their email and starts the payment.
  *
  * A browser owns one hold at most: a new one replaces the previous one.
@@ -153,7 +210,8 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     if (!isPartyAllowed(request.party, toExcludedAges(activities[0]))) throw new BookingError("invalid_request");
 
     // The price always comes from the database, never from the browser
-    const quotes: Quote[] = getQuotes(await getRates(connection, activityId), request.party);
+    const rates: Rate[] = await getRates(connection, activityId);
+    const quotes: Quote[] = getQuotes(rates, request.party);
     const quote: Quote | undefined = quotes.find((item) => item.durationMinutes === request.durationMinutes);
     if (!quote) throw new BookingError("invalid_request");
 
@@ -184,6 +242,10 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     );
     if (!starts.includes(request.startMinute)) throw new BookingError("slot_unavailable");
 
+    const applied = request.voucherCode
+      ? await applyVoucher(connection, request.voucherCode, { activityId, rates, date: request.date, priceCents: quote.priceCents }, now)
+      : null;
+
     const settings: Settings = await getSettings(connection);
     const publicId: string = randomUUID();
     const expiresAt: Date = new Date(now.getTime() + settings.holdMinutes * 60_000);
@@ -191,11 +253,12 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     const [inserted] = await connection.query<ResultSetHeader>(
       `INSERT INTO reservations
          (public_id, activity_id, status, date, start_minute, end_minute, holder_hash, visitor_hash, hold_expires_at,
-          babies, children, juniors, teens, adults, price_cents, created_at)
-       VALUES (?, ?, 'hold', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          babies, children, juniors, teens, adults, price_cents, voucher_id, voucher_cents, created_at)
+       VALUES (?, ?, 'hold', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         publicId, activityId, request.date, request.startMinute, request.startMinute + request.durationMinutes,
-        holderHash, request.visitorHash, expiresAt, babies, children, juniors, teens, adults, quote.priceCents, now,
+        holderHash, request.visitorHash, expiresAt, babies, children, juniors, teens, adults, quote.priceCents,
+        applied?.voucherId ?? null, applied?.coveredCents ?? 0, now,
       ],
     );
     if (optionIds.length > 0) {
@@ -220,7 +283,9 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
  */
 async function findReservation(db: Queryable, condition: string, values: unknown[]): Promise<Reservation | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.slug, a.title FROM reservations r JOIN activities a ON a.id = r.activity_id
+    `SELECT r.*, a.slug, a.title, v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
+       v.value_cents AS voucher_value
+     FROM reservations r JOIN activities a ON a.id = r.activity_id LEFT JOIN vouchers v ON v.id = r.voucher_id
      WHERE ${condition} ORDER BY r.id DESC LIMIT 1`,
     values,
   );
@@ -256,6 +321,12 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     customerMoves: row.customer_moves,
     calendarSequence: row.calendar_sequence,
     rescheduleUntil: row.reschedule_until,
+    voucher: row.voucher_id === null
+      ? null
+      : {
+          publicId: row.voucher_public_id, code: row.voucher_code, kind: row.voucher_kind,
+          coveredCents: row.voucher_cents, valueCents: row.voucher_value, isReturned: Boolean(row.voucher_returned),
+        },
   };
 }
 
@@ -358,6 +429,29 @@ export async function saveContact(
 }
 
 /**
+ * Create or update the account of a customer whose address was just verified.
+ *
+ * Args :
+ * connection (PoolConnection): transaction connection.
+ * row (RowDataPacket): reservation or voucher that contains the details.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The customer's identifier (Promise<number>)
+ */
+export async function upsertCustomer(connection: PoolConnection, row: RowDataPacket, now: Date): Promise<number> {
+  // LAST_INSERT_ID makes insertId return the existing customer as well.
+  // An unticked box never cancels an earlier newsletter subscription.
+  const [user] = await connection.query<ResultSetHeader>(
+    `INSERT INTO users (email, name, phone, newsletter_opt_in_at, created_at) VALUES (?, ?, ?, ?, ?)
+     ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), name = VALUES(name), phone = VALUES(phone),
+       newsletter_opt_in_at = COALESCE(newsletter_opt_in_at, VALUES(newsletter_opt_in_at))`,
+    [row.contact_email, row.contact_name, row.contact_phone, row.wants_newsletter ? now : null, now],
+  );
+  return user.insertId;
+}
+
+/**
  * Link a held reservation to the customer who proved they own its email.
  *
  * Args :
@@ -388,19 +482,9 @@ export async function attachCustomer(
     const reservation: RowDataPacket | undefined = rows[0];
     if (!reservation) throw new BookingError("hold_expired");
 
-    // LAST_INSERT_ID makes insertId return the existing customer as well.
-    // An unticked box never cancels an earlier newsletter subscription.
-    const [user] = await connection.query<ResultSetHeader>(
-      `INSERT INTO users (email, name, phone, newsletter_opt_in_at, created_at) VALUES (?, ?, ?, ?, ?)
-       ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id), name = VALUES(name), phone = VALUES(phone),
-         newsletter_opt_in_at = COALESCE(newsletter_opt_in_at, VALUES(newsletter_opt_in_at))`,
-      [
-        verifiedEmail, reservation.contact_name, reservation.contact_phone,
-        reservation.wants_newsletter ? now : null, now,
-      ],
-    );
-    await connection.query("UPDATE reservations SET user_id = ? WHERE id = ?", [user.insertId, reservation.id]);
-    return user.insertId;
+    const userId: number = await upsertCustomer(connection, reservation, now);
+    await connection.query("UPDATE reservations SET user_id = ? WHERE id = ?", [userId, reservation.id]);
+    return userId;
   });
 }
 
@@ -444,6 +528,30 @@ export async function lockForPayment(
   const [result] = await pool.query<ResultSetHeader>(
     `UPDATE reservations SET status = 'awaiting_payment'
      WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ? AND user_id IS NOT NULL`,
+    [publicId, hashToken(holderToken), now],
+  );
+  if (result.affectedRows === 0) throw new BookingError("hold_expired");
+}
+
+/**
+ * Confirm a valid hold that a voucher pays completely.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * holderToken (string): browser token that created the hold.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function confirmWithoutPayment(
+  pool: Pool, publicId: string, holderToken: string, now: Date = new Date(),
+): Promise<void> {
+  const [result] = await pool.query<ResultSetHeader>(
+    `UPDATE reservations SET status = 'confirmed'
+     WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ? AND user_id IS NOT NULL
+       AND voucher_id IS NOT NULL AND voucher_cents = price_cents`,
     [publicId, hashToken(holderToken), now],
   );
   if (result.affectedRows === 0) throw new BookingError("hold_expired");
@@ -610,6 +718,11 @@ export async function moveByCustomer(
       throw new BookingError("move_not_allowed");
     }
     if (isSameSlot) throw new BookingError("slot_unavailable");
+    // The 12 months given after a cancellation by the farm replace the end date of the voucher
+    if (reservation.voucher_id !== null && !isFarmCancellation) {
+      const [vouchers] = await connection.query<RowDataPacket[]>("SELECT expires_on FROM vouchers WHERE id = ?", [reservation.voucher_id]);
+      if (vouchers[0].expires_on !== null && date > vouchers[0].expires_on) throw new BookingError("voucher_too_late");
+    }
 
     const duration: number = reservation.end_minute - reservation.start_minute;
     const starts: number[] = await getAvailableStarts(
