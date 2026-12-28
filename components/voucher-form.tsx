@@ -19,7 +19,7 @@ const INPUT_STYLE = "mt-3 w-full rounded-md border border-bark bg-white px-3 py-
  *
  * Args :
  * activities (VoucherActivity[]): activities open to booking.
- * ageBands (AgeBand[]): every age band.
+ * ageBands (AgeBand[]): age bands that count in a group.
  * maxMessageLength (number): longest message.
  *
  * Return :
@@ -66,6 +66,7 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
         <fieldset>
           <legend className={titleStyle}>2. Le groupe</legend>
           <PartyPicker ageBands={ageBands.filter((band) => !activity.excludedAges.includes(band.code))} party={party} onChange={setParty} />
+          {!activity.excludedAges.includes("babies") && <p className="mt-3 text-sm">Les enfants de moins de 1 an sont gratuits, ne les indiquez pas.</p>}
           <p className="mt-3 text-sm">Le bénéficiaire pourra ajouter des personnes ou du temps, et payer la différence.</p>
         </fieldset>
       )}

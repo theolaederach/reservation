@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { MoveForm } from "@/components/move-form";
 import { getSettings } from "@/lib/booking/calendar";
+import { countPeople } from "@/lib/booking/pricing";
 import { getMoveRefusal } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday } from "@/lib/booking/time";
@@ -32,7 +33,7 @@ export default async function MovePage({ params }: PageProps<"/reservation/[publ
   if (!reservation || getMoveRefusal(reservation, await getSettings(getPool()), now) !== null) {
     redirect(`/reservation/${encodeURIComponent(publicId)}`);
   }
-  const { status, title, date, startMinute, endMinute, slug } = reservation;
+  const { status, title, date, startMinute, endMinute, slug, isSession, party } = reservation;
 
   return (
     <div className="mx-auto max-w-2xl px-4 pt-10">
@@ -45,7 +46,7 @@ export default async function MovePage({ params }: PageProps<"/reservation/[publ
             {status === "confirmed" && " Vous ne pourrez plus la déplacer ensuite."}
           </p>
         </div>
-        <MoveForm publicId={publicId} slug={slug} durationMinutes={endMinute - startMinute} today={farmToday(now)} />
+        <MoveForm publicId={publicId} slug={slug} durationMinutes={endMinute - startMinute} today={farmToday(now)} sessionPeople={isSession ? countPeople(party) : null} />
         <Link href={`/reservation/${publicId}`} className="inline-block text-bark underline">Retour sans changer</Link>
       </section>
     </div>

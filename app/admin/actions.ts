@@ -52,9 +52,12 @@ const LOGIN_ERRORS: Record<CredentialsError | "wrong_code", string> = {
 };
 const ERRORS: Partial<Record<BookingErrorCode, string>> = {
   invalid_request: "Vérifiez la date, l'heure et le groupe. La date ne peut pas être passée.",
-  slot_unavailable: "Une autre réservation ou un blocage occupe déjà cette plage.",
+  slot_unavailable: "Une autre réservation, un blocage ou un samedi matin à la ferme occupe déjà cette plage.",
   slot_too_close: "Il manque la marge habituelle avec une autre réservation. Cochez la case pour l'accepter.",
   no_rate: "Aucun tarif ne correspond à ce groupe et à cette durée. Indiquez un prix.",
+  no_session: "Ce jour n'est pas un samedi matin à la ferme. Ajoutez-le d'abord dans « Samedis matin ».",
+  session_full: "Il ne reste pas assez de places ce samedi. Cochez la case pour accepter le dépassement.",
+  family_too_large: "Ce groupe dépasse la limite de personnes payantes. Cochez la case pour accepter le dépassement et indiquez un prix.",
   move_not_allowed: "L'état de cette réservation ne le permet plus. Rechargez la page.",
 };
 const SERVER_ERROR: ActionResult = { isOk: false, message: "Une erreur est survenue. Rechargez la page pour vérifier l'état actuel." };
@@ -239,10 +242,11 @@ export async function signOutAdmin(): Promise<void> {
  */
 export async function moveReservation(publicId: string, form: FormData): Promise<ActionResult> {
   await requireAdmin();
-  const startMinute: number = readTime(form, "start");
-  if (Number.isNaN(startMinute)) return failure("Indiquez une heure.");
   try {
-    await moveByAdmin(getPool(), publicId, readText(form, "date"), startMinute, form.has("allowClose"));
+    // A shared session has fixed times, so its form sends no start
+    await moveByAdmin(
+      getPool(), publicId, readText(form, "date"), readTime(form, "start"), form.has("allowClose"), new Date(), form.has("allowOverflow"),
+    );
     refreshCalendarLater();
     const mail: string = await notifyChange(publicId, { kind: "moved", isByCustomer: false });
     refresh();
@@ -270,7 +274,8 @@ export async function changeReservationActivity(publicId: string, form: FormData
   if (Number.isNaN(startMinute) || !activityId || !durationMinutes) return failure("Indiquez l'activité et l'heure.");
   try {
     await changeActivity(getPool(), publicId, {
-      activityId, durationMinutes, date: readText(form, "date"), startMinute, allowClose: form.has("allowClose"),
+      activityId, durationMinutes, date: readText(form, "date"), startMinute,
+      allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"),
     });
     refreshCalendarLater();
     const mail: string = await notifyChange(publicId, { kind: "activity_changed" });
@@ -412,7 +417,8 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
   const priceCents: number | null = readText(form, "price") ? readAmount(form, "price") : null;
   const activityId: number = readCount(form, "activity");
   const durationMinutes: number = readCount(form, "duration");
-  if ([startMinute, activityId, durationMinutes].some(Number.isNaN)) return failure("Indiquez l'activité, l'heure et la durée.");
+  // The start stays empty for a shared session, and is checked with the period
+  if ([activityId, durationMinutes].some(Number.isNaN)) return failure("Indiquez l'activité et la durée.");
   if (Number.isNaN(priceCents)) return failure("Indiquez un prix valable, par exemple 80 ou 82.50.");
 
   const isPaid: boolean = form.has("isPaid");
@@ -424,9 +430,9 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
     }
     publicId = await createByAdmin(getPool(), {
       activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, priceCents, isPaid,
-      allowClose: form.has("allowClose"),
+      allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"),
       party: {
-        babies: readCount(form, "babies"), children: readCount(form, "children"), juniors: readCount(form, "juniors"),
+        babies: 0, children: readCount(form, "children"), juniors: readCount(form, "juniors"),
         teens: readCount(form, "teens"), adults: readCount(form, "adults"),
       },
     });

@@ -1,8 +1,10 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
+import type { PublicSession } from "@/lib/booking/sessions";
 import { addMonths, datesOfMonth, isoWeekday } from "@/lib/booking/time";
-import { formatDate, formatTime } from "@/lib/format";
+import { formatCount, formatDate, formatTime } from "@/lib/format";
 
 type Props = {
   slug: string;
@@ -18,6 +20,8 @@ type Props = {
 type LoadedMonth = {
   key: string;
   days: Record<string, number[]> | null;
+  // Mornings kept for the activity shared by several families
+  sessions: PublicSession[];
 };
 
 /**
@@ -43,12 +47,12 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
     fetch(`/api/availability?${query}`, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(`Status ${response.status}`);
-        const body: { days: Record<string, number[]> } = await response.json();
-        setLoaded({ key, days: body.days });
+        const body: { days: Record<string, number[]>; sessions: PublicSession[] } = await response.json();
+        setLoaded({ key, days: body.days, sessions: body.sessions });
       })
       .catch(() => {
         // A cancelled request was replaced by a newer one
-        if (!controller.signal.aborted) setLoaded({ key, days: null });
+        if (!controller.signal.aborted) setLoaded({ key, days: null, sessions: [] });
       });
     return () => controller.abort();
   }, [slug, durationMinutes, month, movedReservationId, key]);
@@ -56,6 +60,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
   // Ignore the answer of a previous choice while the new one loads
   const current: LoadedMonth | null = loaded?.key === key ? loaded : null;
   const days: Record<string, number[]> = current?.days ?? {};
+  const sessions: PublicSession[] = current?.sessions ?? [];
   const dates: string[] = datesOfMonth(month);
   const starts: number[] = date ? (days[date] ?? []) : [];
   const monthLabel: string = new Intl.DateTimeFormat("fr-CH", { timeZone: "UTC", month: "long", year: "numeric" }).format(
@@ -94,6 +99,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
           let style: string = "text-neutral-500";
           if (isOpen) style = "bg-meadow-light font-bold hover:bg-meadow";
           if (isSelected) style = "bg-bark font-bold text-white";
+          if (sessions.some((session) => session.date === day)) style += " ring-2 ring-inset ring-forest";
           return (
             <button
               key={day}
@@ -112,6 +118,14 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
         })}
       </div>
       <p role="status" className="mt-3 min-h-6 text-sm">{status}</p>
+      {sessions.map((session) => (
+        <p key={session.date} className="mb-3 rounded-md border-2 border-forest bg-meadow-light p-3 text-sm">
+          <strong className="inline-block first-letter:uppercase">{formatDate(session.date)}</strong> : la matinée est réservée à
+          l&apos;activité <Link href={`/${session.slug}`} className="font-bold underline">{session.title}</Link>, de 9h30 à 11h30 (
+          {session.seatsLeft === 0 ? "complet" : `${formatCount(session.seatsLeft, "place")} encore ${session.seatsLeft > 1 ? "disponibles" : "disponible"}`}).
+          {" "}Les autres activités commencent dès 13h30.
+        </p>
+      ))}
       {date && starts.length > 0 && (
         <fieldset className="mt-2">
           <legend className="font-bold">Heure de début, {formatDate(date)}</legend>

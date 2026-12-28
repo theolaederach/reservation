@@ -10,7 +10,7 @@ import { getAvailableStarts, getSettings, lockDate } from "./calendar.ts";
 import type { Queryable, Settings } from "./calendar.ts";
 import type { ContactFields } from "./contact.ts";
 import { BookingError } from "./errors.ts";
-import { getQuotes, isPartyAllowed } from "./pricing.ts";
+import { countPeople, getQuotes, isPartyAllowed } from "./pricing.ts";
 import type { AgeCode, Party, Quote, Rate } from "./pricing.ts";
 import { farmToday, isValidDate, toInstant } from "./time.ts";
 
@@ -65,6 +65,8 @@ export type Reservation = {
   expiresAt: Date | null;
   slug: string;
   title: string;
+  // True when the activity is shared with other families
+  isSession: boolean;
   date: string;
   startMinute: number;
   endMinute: number;
@@ -113,6 +115,9 @@ export async function getRates(db: Queryable, activityId: number): Promise<Rate[
     includedAdults: row.included_adults,
     extraChildCents: row.extra_child_cents,
     extraAdultCents: row.extra_adult_cents,
+    ...(row.third_child_cents !== null && {
+      family: { thirdChildCents: row.third_child_cents, nextChildCents: row.next_child_cents },
+    }),
     isDefault: Boolean(row.is_default),
     notice: row.notice,
   }));
@@ -202,7 +207,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
 
   return withTransaction(pool, async (connection) => {
     const [activities] = await connection.query<RowDataPacket[]>(
-      "SELECT id, excluded_ages FROM activities WHERE slug = ? AND is_active",
+      "SELECT id, excluded_ages, session_capacity FROM activities WHERE slug = ? AND is_active",
       [request.slug],
     );
     if (!activities[0]) throw new BookingError("activity_not_found");
@@ -239,8 +244,12 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
       request.date,
       request.durationMinutes,
       now,
+      0,
+      countPeople(request.party),
     );
-    if (!starts.includes(request.startMinute)) throw new BookingError("slot_unavailable");
+    if (!starts.includes(request.startMinute)) {
+      throw new BookingError(activities[0].session_capacity === null ? "slot_unavailable" : "session_full");
+    }
 
     const applied = request.voucherCode
       ? await applyVoucher(connection, request.voucherCode, { activityId, rates, date: request.date, priceCents: quote.priceCents }, now)
@@ -283,7 +292,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
  */
 async function findReservation(db: Queryable, condition: string, values: unknown[]): Promise<Reservation | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.slug, a.title, v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
+    `SELECT r.*, a.slug, a.title, a.session_capacity, v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
        v.value_cents AS voucher_value
      FROM reservations r JOIN activities a ON a.id = r.activity_id LEFT JOIN vouchers v ON v.id = r.voucher_id
      WHERE ${condition} ORDER BY r.id DESC LIMIT 1`,
@@ -307,6 +316,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     expiresAt: row.hold_expires_at === null ? null : new Date(`${row.hold_expires_at.replace(" ", "T")}Z`),
     slug: row.slug,
     title: row.title,
+    isSession: row.session_capacity !== null,
     date: row.date,
     startMinute: row.start_minute,
     endMinute: row.end_minute,
@@ -725,8 +735,9 @@ export async function moveByCustomer(
     }
 
     const duration: number = reservation.end_minute - reservation.start_minute;
+    const people: number = reservation.children + reservation.juniors + reservation.teens + reservation.adults;
     const starts: number[] = await getAvailableStarts(
-      connection, reservation.activity_id, date, duration, now, reservation.id,
+      connection, reservation.activity_id, date, duration, now, reservation.id, people,
     );
     if (!starts.includes(startMinute)) throw new BookingError("slot_unavailable");
 

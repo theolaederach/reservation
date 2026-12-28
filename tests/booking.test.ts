@@ -49,6 +49,24 @@ test("babies are free and per-person prices respect the minimum", () => {
   assert.equal(getQuotes([rate], { ...NOBODY, children: 20 })[0].priceCents, 16000);
 });
 
+test("a family pays less for each child, and two adults are free with a child", () => {
+  const rate: Rate = {
+    ...RATE, durationMinutes: 120, maxPeople: 7, includedAdults: 2, extraChildCents: 4000, extraAdultCents: 4000,
+    family: { thirdChildCents: 3000, nextChildCents: 2000 },
+  };
+  const price = (party: Partial<Party>): number | undefined => getQuotes([rate], { ...NOBODY, ...party })[0]?.priceCents;
+  assert.deepEqual([1, 2, 3, 4, 7].map((children) => price({ children, adults: 2 })), [4000, 8000, 11000, 13000, 19000]);
+  assert.equal(price({ children: 1, juniors: 1, teens: 1, adults: 1 }), 11000);
+  assert.equal(price({ children: 1, adults: 3 }), 8000);
+  // Without a paying child, nobody comes for free
+  assert.equal(price({ adults: 2 }), 8000);
+  assert.equal(price({ babies: 1, adults: 2 }), 8000);
+  assert.equal(price({ children: 8, adults: 2 }), undefined);
+  assert.equal(price({ children: 6, adults: 4 }), undefined);
+  assert.equal(price({ adults: 8 }), undefined);
+  assert.equal(price({ babies: 1 }), undefined);
+});
+
 test("invalid group sizes give no quote", () => {
   assert.deepEqual(getQuotes([RATE], { ...NOBODY, children: 5, adults: -1 }), []);
   assert.deepEqual(getQuotes([RATE], { ...NOBODY, children: 1.5 }), []);
@@ -88,7 +106,7 @@ test("durations have a single address", () => {
 const RESERVATION: Reservation = {
   id: 1, activityId: 1, publicId: "abc", status: "confirmed", userId: 1, priceCents: 8000, expiresAt: null, slug: "atelier-etable",
   title: "Atelier étable, pierre de lait; découverte des animaux de la ferme", date: "2027-07-16", startMinute: 600,
-  endMinute: 660, party: { ...NOBODY, adults: 2 }, options: [], customerMoves: 1, calendarSequence: 1, rescheduleUntil: null, voucher: null,
+  endMinute: 660, party: { ...NOBODY, adults: 2 }, isSession: false, options: [], customerMoves: 1, calendarSequence: 1, rescheduleUntil: null, voucher: null,
   contact: { name: "Marie <b>", email: "marie@example.com", phone: "0791234567", comment: "<script>\nBonjour" },
 };
 
