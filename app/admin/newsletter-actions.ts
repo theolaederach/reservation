@@ -135,8 +135,8 @@ export async function removeNewsletter(id: number): Promise<ActionResult> {
  */
 export async function testNewsletter(id: number): Promise<ActionResult> {
   return runAction(async () => {
-    const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
-    if (!farmAddress) throw new AdminError("Aucune adresse de la ferme n'est configurée sur le serveur (MAIL_NOTIFY).");
+    const farmAddress: string | undefined = process.env.MAIL_FROM;
+    if (!farmAddress) throw new AdminError("Aucune adresse de la ferme n'est configurée sur le serveur (MAIL_FROM).");
     const newsletter: Newsletter | null = await getNewsletter(getPool(), Number(id));
     if (!newsletter) throw new AdminError("Cette newsletter n'existe plus.");
     const mail = buildNewsletterMail(newsletter, farmAddress, null);

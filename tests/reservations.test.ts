@@ -513,7 +513,7 @@ async function paying(): Promise<string> {
 }
 
 test("a paid payment confirms once and sends each email once, even in parallel", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const publicId: string = await paying();
   const mails: Mail[] = [];
   const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
@@ -536,7 +536,7 @@ test("open and pending payments keep the slot, final failures free it", async ()
 });
 
 test("a failed email is sent by the next attempt, without repeating the other", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const publicId: string = await paying();
   const sent: string[] = [];
   const send = (isDown: boolean) => async (mail: Mail): Promise<void> => {
@@ -559,7 +559,7 @@ test("a payment that cannot be created gives the hold back without extra time", 
 });
 
 test("the recurring task recovers lost webhooks and interrupted payments", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const lost: string = await paying();
   assert.equal((await processPendingPayments(pool, providerWith("paid"), async () => {}, NOW)).checked, 1);
   assert.equal((await getReservation(pool, lost))?.status, "confirmed");
@@ -594,7 +594,7 @@ test("unpaid reservations are deleted after 30 days, never those that received m
 });
 
 test("a released reservation whose money arrived late is kept", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const publicId: string = await paying();
   await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
   await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
@@ -603,7 +603,7 @@ test("a released reservation whose money arrived late is kept", async () => {
 });
 
 test("money received for a freed slot is reported to the farm once", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const publicId: string = await paying();
   await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
   const subjects: string[] = [];
@@ -728,7 +728,7 @@ test("the admin records bookings with the usual or a free price", async () => {
 });
 
 test("refunds never exceed the payment and a refusal gives the amount back", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const publicId: string = await paying();
   await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
   const id: number = (await getReservation(pool, publicId))?.id ?? 0;
@@ -991,7 +991,7 @@ test("a calendar that cannot be read keeps the known blocks", async () => {
 
 test("the farm receives one email about a reservation overlapped by an event", async () => {
   process.env.APP_URL = "https://reservation.example.com";
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const mails: Mail[] = [];
   const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
   const { client, events } = fakeCalendar();
@@ -1214,7 +1214,7 @@ async function buying(): Promise<{ publicId: string; userId: number }> {
 const viewOf = async (view: VoucherView, now: Date = NOW): Promise<number> => (await listVouchers(pool, view, "", now)).length;
 
 test("a paid voucher gets one code and each email leaves once, even in parallel", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const { publicId, userId } = await buying();
   assert.equal((await getVoucher(pool, publicId))?.code, null);
   assert.equal(await getActiveDraft(pool, TOKEN, NOW), null);
@@ -1236,7 +1236,7 @@ test("a paid voucher gets one code and each email leaves once, even in parallel"
 });
 
 test("a failed purchase gives no code, late money still does", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const { publicId } = await buying();
   await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => assert.fail("no email expected"));
   assert.deepEqual([(await getVoucher(pool, publicId))?.status, (await getVoucher(pool, publicId))?.code], ["released", null]);
@@ -1245,7 +1245,7 @@ test("a failed purchase gives no code, late money still does", async () => {
 });
 
 test("the recurring task recovers purchases and deletes unpaid ones", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const { publicId } = await buying();
   assert.equal((await processPendingPayments(pool, providerWith("paid"), async () => {}, NOW)).checked, 1);
   assert.equal((await getVoucher(pool, publicId))?.status, "active");
@@ -1264,7 +1264,7 @@ test("a purchase needs a real formula and a verified address", async () => {
 });
 
 test("a voucher bought with a simulated payment is refused in live mode", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const key: string | undefined = process.env.MOLLIE_API_KEY;
   const { publicId } = await buying();
   await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
@@ -1298,7 +1298,7 @@ test("an expired hold gives the voucher back, and its own browser can choose aga
 });
 
 test("a voucher confirms without payment and works once", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const { voucher, code: voucherCode } = await voucherWith();
   const { publicId } = await verified({ voucherCode });
   await assert.rejects(confirmWithVoucher(pool, publicId, OTHER_TOKEN, async () => {}, NOW), code("hold_expired"));
@@ -1374,7 +1374,7 @@ test("the farm decides whether a cancellation gives the voucher back", async () 
 });
 
 test("a refunded voucher stops working, a refusal by Mollie keeps it", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const { publicId } = await buying();
   await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
   const failing = (error: Error): PaymentProvider => ({ ...providerWith("paid"), refund: async () => { throw error; } });

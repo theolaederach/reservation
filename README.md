@@ -92,8 +92,7 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `MOLLIE_API_URL` | Leave unset | Local fake server only, refused with a live key |
 | `SMTP_HOST`, `SMTP_PORT` | From the Infomaniak Manager | Mail server. Required in production: without `SMTP_HOST`, emails go to the fake server on `127.0.0.1:1025` |
 | `SMTP_USER`, `SMTP_PASSWORD` | `noreply@fermelesbiolles.ch` | Mailbox credentials |
-| `MAIL_FROM` | `noreply@fermelesbiolles.ch` | Sender address. Answers go to the farm's own address |
-| `MAIL_NOTIFY` | Farm mailbox | Receives booking notifications |
+| `MAIL_FROM` | `noreply@fermelesbiolles.ch` | Sender address, which also receives the notifications for the farm. Someone must read this mailbox. Answers from customers go to the farm's own address |
 | `NEWSLETTER_DAILY_LIMIT` | `100` | Optional: most newsletter emails in 24 hours, 100 by default |
 | `CALDAV_URL` | Full address of one calendar | Optional: farm calendar that receives the reservations and blocks slots |
 | `CALDAV_USER`, `CALDAV_PASSWORD` | `AB12345` and an application password | Calendar credentials |
@@ -140,7 +139,7 @@ An event added by hand in this calendar blocks the site for every activity:
 - An all-day event closes the day to customers. The admin can still add a reservation.
 - Repeated events work. An event marked as "available" blocks too, a cancelled one does not.
 
-The recurring task reads the calendar over the next 13 months, and **Synchroniser maintenant** in `/admin/agenda` does it at once. When an event overlaps a confirmed reservation, the reservation stays valid and `MAIL_NOTIFY` receives one email. If the calendar cannot be read, the known blocks stay active.
+The recurring task reads the calendar over the next 13 months, and **Synchroniser maintenant** in `/admin/agenda` does it at once. When an event overlaps a confirmed reservation, the reservation stays valid and `MAIL_FROM` receives one email. If the calendar cannot be read, the known blocks stay active.
 
 Reservations only go one way: changing or deleting a copied event does not change the reservation. Use the admin panel.
 
@@ -152,7 +151,7 @@ The recurring task sends 25 newsletter emails at most per run, and `NEWSLETTER_D
 
 ### Internships
 
-Candidates apply at `/stages`, in 5 steps. The rules in `lib/stages/validation.ts` run in the browser and again on the server. The farm receives a notification at `MAIL_NOTIFY` and the candidate a confirmation.
+Candidates apply at `/stages`, in 5 steps. The rules in `lib/stages/validation.ts` run in the browser and again on the server. The farm receives a notification at `MAIL_FROM` and the candidate a confirmation.
 
 Applications live in their own database, which the former site `stages.fermelesbiolles.ch` also used. If it is down, `/stages` shows the farm's contact details and the reservations keep working. `npm run db:migrate` updates both databases, and leaves out the internships when no `STAGES_DB_` variable is set.
 

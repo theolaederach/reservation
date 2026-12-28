@@ -126,7 +126,7 @@ export async function submitApplication(form: FormData): Promise<SubmitResult> {
 
   const cvName: string | null = cv?.originalName ?? null;
   after(async () => {
-    await trySend("farm", id, () => buildApplicationMail(id, fields, cvName, process.env.MAIL_NOTIFY || FARM.email));
+    await trySend("farm", id, () => buildApplicationMail(id, fields, cvName, process.env.MAIL_FROM || FARM.email));
     await trySend("candidate", id, () => buildCandidateMail(fields));
   });
   redirect("/stages/merci");

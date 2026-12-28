@@ -141,9 +141,9 @@ async function alertFarm(pool: Pool, send: (mail: Mail) => Promise<void>, now: D
     [ids],
   );
   if (rows.length > 0) {
-    const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
+    const farmAddress: string | undefined = process.env.MAIL_FROM;
     if (!farmAddress) {
-      logger.warn("MAIL_NOTIFY is not set, the farm is not notified");
+      logger.warn("MAIL_FROM is not set, the farm is not notified");
       return;
     }
     const conflicts: CalendarConflict[] = rows.map((row) => ({

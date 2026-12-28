@@ -172,8 +172,8 @@ async function sendFreeConfirmation(pool: Pool, publicId: string, send: Send): P
 async function sendVoucherMails(pool: Pool, publicId: string, send: Send): Promise<void> {
   const voucher: Voucher | null = await getVoucher(pool, publicId);
   if (voucher?.status !== "active" || !voucher.contact) return;
-  const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
-  if (!farmAddress) logger.warn("MAIL_NOTIFY is not set, the farm is not notified");
+  const farmAddress: string | undefined = process.env.MAIL_FROM;
+  if (!farmAddress) logger.warn("MAIL_FROM is not set, the farm is not notified");
   await settleAll([
     sendOnce(pool, voucher.id, "confirmation_sent_at", async () => send(await prepareVoucherMail(pool, voucher)), "vouchers"),
     farmAddress
@@ -211,8 +211,8 @@ async function settleAll(tasks: (Promise<void> | undefined)[]): Promise<void> {
 async function sendConfirmationMails(pool: Pool, publicId: string, isTest: boolean, send: Send): Promise<void> {
   const reservation: Reservation | null = await getReservation(pool, publicId);
   if (reservation?.status !== "confirmed" || !reservation.contact) return;
-  const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
-  if (!farmAddress) logger.warn("MAIL_NOTIFY is not set, the farm is not notified");
+  const farmAddress: string | undefined = process.env.MAIL_FROM;
+  if (!farmAddress) logger.warn("MAIL_FROM is not set, the farm is not notified");
 
   const { moveNoticeHours } = await getSettings(pool);
 
@@ -275,7 +275,7 @@ export async function syncPayment(pool: Pool, provider: PaymentProvider, provide
   if (reservation?.status === "released") {
     // Should not happen: the slot was freed but the money arrived
     logger.error("Payment received for a released reservation", { publicId, providerId });
-    const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
+    const farmAddress: string | undefined = process.env.MAIL_FROM;
     if (farmAddress) {
       await sendOnce(pool, reservation.id, "farm_notified_at", () => send(buildOrphanPaymentMail(reservation, farmAddress)));
     }
@@ -302,7 +302,7 @@ export async function processPendingPayments(
   send: Send,
   now: Date = new Date(),
 ): Promise<{ checked: number; failed: number; freed: number }> {
-  const notifiesFarm: boolean = Boolean(process.env.MAIL_NOTIFY);
+  const notifiesFarm: boolean = Boolean(process.env.MAIL_FROM);
   // The server stopped between locking the slot and creating the payment
   const [freed] = await pool.query<ResultSetHeader>(
     `UPDATE reservations r LEFT JOIN payments p ON p.reservation_id = r.id SET r.status = 'released'
