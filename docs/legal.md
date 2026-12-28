@@ -83,6 +83,7 @@ Ferme les Biolles, à l'adresse indiquée ci-dessus.
 | Bon : acheteur, code, contenu, message au bénéficiaire et remarque facultatifs | Créer, envoyer et utiliser le bon |
 | État et référence du paiement | Confirmer, comptabiliser ou rembourser |
 | Données de connexion et journaux techniques | Sécuriser le site |
+| Administrateurs du site : courriel et mot de passe chiffré de manière irréversible | Protéger l'accès à l'administration |
 | Inscription à la newsletter, facultative | Envoyer des nouvelles de la ferme |
 | Candidature de stage : identité, naissance, adresse, nationalité, langue, situation, réponses, dates et CV facultatif | Examiner la candidature et contacter le candidat |
 | Liste des personnes refusées : nom, courriel ou téléphone, et motif facultatif | Refuser une réservation ou une candidature **[À VALIDER : mention et motifs acceptables]** |
@@ -107,7 +108,8 @@ Les données ne sont pas vendues.
 | Bons payés | 10 ans **[À VALIDER]** |
 | Réservations et bons non payés | 30 jours **[À VALIDER]** |
 | Codes de connexion (valables 10 minutes) | 1 heure |
-| Empreinte de l'adresse IP, contre les abus | 24 heures |
+| Empreinte de l'adresse IP et des essais de connexion, contre les abus | 24 heures |
+| Comptes des administrateurs | Jusqu'à leur suppression |
 | Candidatures de stage et CV | **[À VALIDER : durée après un refus et après un stage]** |
 | Commentaires | 12 mois après l'activité **[À VALIDER]** |
 | Liste des personnes refusées | Jusqu'au retrait par la ferme **[À VALIDER : durée maximale]** |

@@ -26,7 +26,9 @@ const ITEMS: NavItem[] = [
   { href: "/admin/newsletter", label: "Newsletter" },
   { href: "/admin/bannissements", label: "Bannissements" },
   { href: "/admin/reglages", label: "Réglages" },
+  { href: "/admin/mot-de-passe", label: "Mot de passe" },
 ];
+const MAIN_ITEM: NavItem = { href: "/admin/comptes", label: "Comptes" };
 
 /**
  * Tell whether an address belongs to a section.
@@ -47,26 +49,34 @@ function isInside(pathname: string, href: string): boolean {
  *
  * Args :
  * pathname (string): address of the page.
+ * items (NavItem[]): entries of the menu.
  *
  * Return :
  * The entry, the first one by default (NavItem)
  */
-function findCurrent(pathname: string): NavItem {
-  return ITEMS.flatMap((item) => [item, ...(item.children ?? [])])
+function findCurrent(pathname: string, items: NavItem[]): NavItem {
+  return items.flatMap((item) => [item, ...(item.children ?? [])])
     .filter(({ href }) => isInside(pathname, href))
-    .reduce((best, item) => (item.href.length > best.href.length ? item : best), ITEMS[0]);
+    .reduce((best, item) => (item.href.length > best.href.length ? item : best), items[0]);
 }
 
 /**
  * Navigation of the panel: a column on large screens, a menu that opens on small ones.
  *
+ * Args :
+ * isMain (boolean): true to show the accounts, which only the main admin manages.
+ * isLocked (boolean): true to show only the password page, until a temporary password is replaced.
+ *
  * Return :
  * The navigation (JSX.Element)
  */
-export function AdminSidebar() {
+export function AdminSidebar({ isMain, isLocked }: { isMain: boolean; isLocked: boolean }) {
   const pathname: string = usePathname();
   const [isOpen, setIsOpen] = useState<boolean>(false);
-  const current: NavItem = findCurrent(pathname);
+  const items: NavItem[] = isLocked
+    ? ITEMS.filter(({ href }) => href === "/admin/mot-de-passe")
+    : [...ITEMS, ...(isMain ? [MAIN_ITEM] : [])];
+  const current: NavItem = findCurrent(pathname, items);
   const linkStyle: string =
     "flex min-h-11 w-full items-center rounded-md px-3 py-2 text-left hover:bg-meadow-light aria-[current=page]:bg-bark aria-[current=page]:text-white";
 
@@ -92,7 +102,7 @@ export function AdminSidebar() {
       </button>
       <nav id="admin-menu" aria-label="Administration" className={`${isOpen ? "mt-2 border-t border-bark/20 pt-2" : "hidden"} lg:mt-0 lg:block lg:border-0 lg:pt-0`}>
         <ul className="space-y-1">
-          {ITEMS.map((item) => (
+          {items.map((item) => (
             <li key={item.href}>
               {renderLink(item)}
               {item.children && isInside(pathname, item.href) && (

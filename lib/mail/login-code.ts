@@ -8,14 +8,19 @@ import type { Mail } from "./mailer";
  * Args :
  * to (string): recipient.
  * code (string): 6-digit code.
+ * isForAdmin (boolean): true for the admin panel, whose code only leaves after the right password.
  *
  * Return :
  * The email (Mail)
  */
-export function buildLoginCodeMail(to: string, code: string): Mail {
-  const intro: string = "Voici votre code pour confirmer votre adresse :";
+export function buildLoginCodeMail(to: string, code: string, isForAdmin: boolean = false): Mail {
+  const intro: string = isForAdmin
+    ? "Voici votre code pour ouvrir l'administration :"
+    : "Voici votre code pour confirmer votre adresse :";
   const validity: string = `Il est valable ${CODE_MINUTES} minutes. Ne le transmettez à personne.`;
-  const ignore: string = "Si vous n'avez rien demandé, ignorez ce message.";
+  const ignore: string = isForAdmin
+    ? "Si vous n'avez rien demandé, quelqu'un connaît votre mot de passe : changez-le sans attendre."
+    : "Si vous n'avez rien demandé, ignorez ce message.";
   const signature: string = `${FARM.name}, ${FARM.phone}`;
   return {
     to,

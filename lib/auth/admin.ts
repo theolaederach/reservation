@@ -1,102 +1,86 @@
-import { randomBytes, scrypt } from "node:crypto";
-import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import type { Pool, RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
-import { createToken, hashToken, isSameHash } from "./tokens.ts";
+import { normaliseEmail, readMainAdminEmail, toAdminAccount } from "./admin-accounts.ts";
+import type { AdminAccount } from "./admin-accounts.ts";
+import { clearAttempts, registerAttempt } from "./login-attempts.ts";
+import type { AttemptResult } from "./login-attempts.ts";
+import { verifyLoginCode } from "./login-codes.ts";
+import { verifyPassword } from "./passwords.ts";
+import { createToken, hashToken } from "./tokens.ts";
 
-export const ADMIN_SESSION_DAYS = 7;
-export const MIN_PASSWORD_LENGTH = 12;
-const MAX_FAILURES = 10;
-const LOCK_MINUTES = 15;
+export const REMEMBERED_SESSION_DAYS = 7;
+const SESSION_HOURS = 12;
 
-export type LoginResult = { token: string } | { error: "not_configured" | "locked" | "wrong_password" };
+export type Credentials = { email: string; password: string };
 
-/**
- * Derive a key from a password. Slow on purpose, to make guessing expensive.
- *
- * Args :
- * password (string): password to derive.
- * salt (string): random text stored next to the hash.
- *
- * Return :
- * The key in hexadecimal (Promise<string>)
- */
-function deriveKey(password: string, salt: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    // N = 2^15 needs 32 MiB, slightly above the default memory limit
-    scrypt(password.normalize("NFKC"), salt, 32, { N: 32_768, r: 8, p: 1, maxmem: 67_108_864 }, (error, key) =>
-      error ? reject(error) : resolve(key.toString("hex")),
-    );
-  });
-}
+export type CredentialsError = "not_configured" | "locked" | "visitor_limit" | "wrong_credentials";
+
+export type LoginResult = { token: string } | { error: CredentialsError | "wrong_code" };
 
 /**
- * Set the shared password of the panel and close every admin session.
+ * Check an address and a password, the first of the two login steps.
+ *
+ * The answer is the same for an unknown address and for a wrong password.
  *
  * Args :
  * pool (Pool): database pool.
- * password (string): new password.
+ * credentials (Credentials): address and password typed in the form.
+ * visitorHash (string | null): visitor who tries, null when unknown.
+ * now (Date): current instant.
  *
  * Return :
- * Nothing (Promise<void>)
+ * The account, or the reason of the refusal (Promise<{ account: AdminAccount } | { error: CredentialsError }>)
  */
-export async function setAdminPassword(pool: Pool, password: string): Promise<void> {
-  if (password.length < MIN_PASSWORD_LENGTH || password.length > 200) {
-    throw new Error(`The password must have between ${MIN_PASSWORD_LENGTH} and 200 characters`);
-  }
-  const salt: string = randomBytes(16).toString("hex");
-  const hash: string = `${salt}:${await deriveKey(password, salt)}`;
-  await pool.query(
-    `INSERT INTO admin_credentials (id, password_hash, updated_at) VALUES (1, ?, UTC_TIMESTAMP())
-     ON DUPLICATE KEY UPDATE password_hash = VALUES(password_hash), updated_at = VALUES(updated_at),
-       failed_attempts = 0, locked_until = NULL`,
-    [hash],
-  );
-  await pool.query("DELETE FROM sessions WHERE role = 'admin'");
+export async function checkAdminCredentials(
+  pool: Pool, credentials: Credentials, visitorHash: string | null, now: Date = new Date(),
+): Promise<{ account: AdminAccount } | { error: CredentialsError }> {
+  if (!readMainAdminEmail()) return { error: "not_configured" };
+  const email: string = normaliseEmail(credentials.email);
+  const attempt: AttemptResult = await registerAttempt(pool, email, visitorHash, now);
+  if (attempt !== "allowed") return { error: attempt };
+
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT * FROM admin_accounts WHERE email = ?", [email]);
+  const account: AdminAccount | null = rows[0] ? toAdminAccount(rows[0]) : null;
+  const isRight: boolean = await verifyPassword(credentials.password, account?.hasAccess ? rows[0].password_hash : null);
+  if (!account || !isRight) return { error: "wrong_credentials" };
+
+  await clearAttempts(pool, email);
+  return { account };
 }
 
 /**
- * Check the password and open an admin session.
+ * Open a session with the password and the code received by email.
+ *
+ * The password is checked again, because the browser alone says that the first step succeeded.
  *
  * Args :
  * pool (Pool): database pool.
- * password (string): password typed in the form.
+ * credentials (Credentials & { code: string }): address, password and code.
+ * isRemembered (boolean): true for a session of 7 days, false for 12 hours.
+ * visitorHash (string | null): visitor who tries, null when unknown.
  * now (Date): current instant.
  *
  * Return :
  * The session token, or the reason of the refusal (Promise<LoginResult>)
  */
-export async function loginAdmin(pool: Pool, password: string, now: Date = new Date()): Promise<LoginResult> {
-  const [rows] = await pool.query<RowDataPacket[]>("SELECT password_hash FROM admin_credentials WHERE id = 1");
-  if (!rows[0]) return { error: "not_configured" };
+export async function openAdminSession(
+  pool: Pool, credentials: Credentials & { code: string }, isRemembered: boolean, visitorHash: string | null, now: Date = new Date(),
+): Promise<LoginResult> {
+  const checked = await checkAdminCredentials(pool, credentials, visitorHash, now);
+  if ("error" in checked) return checked;
+  if (!(await verifyLoginCode(pool, checked.account.email, credentials.code, now, "admin"))) return { error: "wrong_code" };
 
-  // The end of a lock gives a new series of attempts
-  await pool.query(
-    "UPDATE admin_credentials SET failed_attempts = 0, locked_until = NULL WHERE id = 1 AND locked_until <= ?",
-    [now],
-  );
-  // Count the attempt before comparing, so parallel guesses cannot exceed the limit
-  const [counted] = await pool.query<ResultSetHeader>(
-    `UPDATE admin_credentials
-     SET locked_until = IF(failed_attempts + 1 >= ?, ?, NULL), failed_attempts = failed_attempts + 1
-     WHERE id = 1 AND failed_attempts < ?`,
-    [MAX_FAILURES, new Date(now.getTime() + LOCK_MINUTES * 60_000), MAX_FAILURES],
-  );
-  if (counted.affectedRows === 0) return { error: "locked" };
-
-  const [salt, expected] = String(rows[0].password_hash).split(":");
-  if (password.length > 200 || !isSameHash(await deriveKey(password, salt), expected)) return { error: "wrong_password" };
-
-  await pool.query("UPDATE admin_credentials SET failed_attempts = 0, locked_until = NULL WHERE id = 1");
   const token: string = createToken();
+  const hours: number = isRemembered ? REMEMBERED_SESSION_DAYS * 24 : SESSION_HOURS;
   await pool.query(
-    "INSERT INTO sessions (token_hash, role, user_id, expires_at, created_at) VALUES (?, 'admin', NULL, ?, ?)",
-    [hashToken(token), new Date(now.getTime() + ADMIN_SESSION_DAYS * 86_400_000), now],
+    "INSERT INTO sessions (token_hash, role, admin_id, expires_at, created_at) VALUES (?, 'admin', ?, ?, ?)",
+    [hashToken(token), checked.account.id, new Date(now.getTime() + hours * 3_600_000), now],
   );
   return { token };
 }
 
 /**
- * Tell whether a token belongs to an open admin session.
+ * Find the admin who owns a session.
  *
  * Args :
  * db (Queryable): pool or transaction connection.
@@ -104,12 +88,14 @@ export async function loginAdmin(pool: Pool, password: string, now: Date = new D
  * now (Date): current instant.
  *
  * Return :
- * True for a valid admin session (Promise<boolean>)
+ * The account, or null when the session is not valid or the account lost its access (Promise<AdminAccount | null>)
  */
-export async function isAdminSession(db: Queryable, token: string, now: Date = new Date()): Promise<boolean> {
+export async function getSessionAdmin(db: Queryable, token: string, now: Date = new Date()): Promise<AdminAccount | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    "SELECT 1 FROM sessions WHERE token_hash = ? AND role = 'admin' AND expires_at > ?",
+    `SELECT a.* FROM sessions s JOIN admin_accounts a ON a.id = s.admin_id
+     WHERE s.token_hash = ? AND s.role = 'admin' AND s.expires_at > ?`,
     [hashToken(token), now],
   );
-  return rows.length > 0;
+  const account: AdminAccount | null = rows[0] ? toAdminAccount(rows[0]) : null;
+  return account?.hasAccess ? account : null;
 }

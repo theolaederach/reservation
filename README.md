@@ -41,7 +41,7 @@ The site runs on <http://localhost:3000>. It needs the local database described 
 | `npm run fake:mollie` | Start the local fake payment server |
 | `npm run db:migrate` | Apply database migrations |
 | `npm run calendar:check` | Add, read, then remove test events in the farm's calendar |
-| `npm run admin:set-password` | Set the admin panel password, which also closes open admin sessions |
+| `npm run admin:set-password` | Create the main admin account (`ADMIN_EMAIL`) or replace its password, which also closes its sessions |
 
 ### Local database and mailbox
 
@@ -69,7 +69,7 @@ The tests erase `reservation_test` and `stages_test`, never the development data
 | `db/stages-migrations/` | Same, for the internship database |
 | `lib/stages/` | Internship applications: form rules, periods, CVs and email templates |
 | `lib/admin/` | Admin panel: reservations, calendar, activities, photos and settings |
-| `lib/auth/` | Login codes and sessions |
+| `lib/auth/` | Login codes, sessions, admin accounts and passwords |
 | `lib/payments/` | Mollie calls and payment results |
 | `lib/vouchers/` | Codes, value, purchase and state of the vouchers. `pdf.ts` draws the printed voucher |
 | `assets/vouchers/` | Logo of the printed voucher |
@@ -92,8 +92,8 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `MOLLIE_API_URL` | Leave unset | Local fake server only, refused with a live key |
 | `SMTP_HOST`, `SMTP_PORT` | From the Infomaniak Manager | Mail server. Required in production: without `SMTP_HOST`, emails go to the fake server on `127.0.0.1:1025` |
 | `SMTP_USER`, `SMTP_PASSWORD` | `noreply@fermelesbiolles.ch` | Mailbox credentials |
-| `MAIL_FROM` | `noreply@fermelesbiolles.ch` | Sender address. Answers go to the farm's own address |
-| `MAIL_NOTIFY` | Farm mailbox | Receives booking notifications |
+| `ADMIN_EMAIL` | Your own address | Main account of the admin panel, the only one that manages the others |
+| `MAIL_FROM` | `noreply@fermelesbiolles.ch` | Sender address, which also receives the notifications for the farm. Someone must read this mailbox. Answers from customers go to the farm's own address |
 | `NEWSLETTER_DAILY_LIMIT` | `100` | Optional: most newsletter emails in 24 hours, 100 by default |
 | `CALDAV_URL` | Full address of one calendar | Optional: farm calendar that receives the reservations and blocks slots |
 | `CALDAV_USER`, `CALDAV_PASSWORD` | `AB12345` and an application password | Calendar credentials |
@@ -103,7 +103,7 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `SESSION_SECRET` | Output of `openssl rand -hex 32` | Protects sessions and login codes |
 | `CRON_SECRET` | Output of `openssl rand -hex 32` | Protects the scheduled task URL |
 
-The admin password is not an environment variable: only its hash is stored, in the database.
+Admin passwords are not environment variables: only their hashes are stored, in the database.
 
 ### Test on a phone
 
@@ -140,7 +140,7 @@ An event added by hand in this calendar blocks the site for every activity:
 - An all-day event closes the day to customers. The admin can still add a reservation.
 - Repeated events work. An event marked as "available" blocks too, a cancelled one does not.
 
-The recurring task reads the calendar over the next 13 months, and **Synchroniser maintenant** in `/admin/agenda` does it at once. When an event overlaps a confirmed reservation, the reservation stays valid and `MAIL_NOTIFY` receives one email. If the calendar cannot be read, the known blocks stay active.
+The recurring task reads the calendar over the next 13 months, and **Synchroniser maintenant** in `/admin/agenda` does it at once. When an event overlaps a confirmed reservation, the reservation stays valid and `MAIL_FROM` receives one email. If the calendar cannot be read, the known blocks stay active.
 
 Reservations only go one way: changing or deleting a copied event does not change the reservation. Use the admin panel.
 
@@ -152,7 +152,7 @@ The recurring task sends 25 newsletter emails at most per run, and `NEWSLETTER_D
 
 ### Internships
 
-Candidates apply at `/stages`, in 5 steps. The rules in `lib/stages/validation.ts` run in the browser and again on the server. The farm receives a notification at `MAIL_NOTIFY` and the candidate a confirmation.
+Candidates apply at `/stages`, in 5 steps. The rules in `lib/stages/validation.ts` run in the browser and again on the server. The farm receives a notification at `MAIL_FROM` and the candidate a confirmation.
 
 Applications live in their own database, which the former site `stages.fermelesbiolles.ch` also used. If it is down, `/stages` shows the farm's contact details and the reservations keep working. `npm run db:migrate` updates both databases, and leaves out the internships when no `STAGES_DB_` variable is set.
 
@@ -162,7 +162,8 @@ CVs are files in `STAGES_CV_DIR`, and only the admin can download them. The data
 
 | Limit | Per visitor | Per email address |
 | --- | --- | --- |
-| Login codes | 10 per hour | 1 per minute, 5 per hour |
+| Login codes | 10 per hour | 1 per minute, 5 per hour, counted apart for customers and admins |
+| Wrong admin passwords | 20 per hour | 10 in 15 minutes |
 | Held slots | 3 at once, 10 per hour | |
 | Internship applications | 5 per hour | |
 
@@ -170,7 +171,15 @@ A visitor is recognised by the last address of the `X-Forwarded-For` header, wri
 
 ### Admin panel
 
-Set the password with `npm run admin:set-password`, then open `/admin`. After 10 wrong passwords, login is blocked for 15 minutes for everyone, but open sessions keep working. Running the command again removes the block.
+Set `ADMIN_EMAIL`, choose its password with `npm run admin:set-password`, then open `/admin`. Each login asks for the address, the password and a code sent by email.
+
+- **Session:** it ends when the browser closes, and after 12 hours at most. With "Rester connecté", it lasts 7 days. Some browsers keep the session when they restore their tabs.
+- **Accounts:** only the main account can open `/admin/comptes`, where it creates and deletes the others. It chooses a temporary password and passes it on, since the site sends no message. The new admin must replace it at the first login.
+- **Forgotten password:** the main account gives a new temporary one. For the main account itself, run the command again.
+- **Block:** 10 wrong passwords block the address for 15 minutes, known or not, without affecting the others. Open sessions keep working. A new password removes the block.
+- **Changing `ADMIN_EMAIL`:** restart the application. The former main account loses its access at once. The new address becomes the main account, after the command if it has no account yet.
+- **Mail server down:** nobody can open a new admin session, but open ones keep working. There is no way around the code.
+
 
 - **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
 - **Agenda** (`/admin/agenda`): events of the online calendar, blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
@@ -241,6 +250,8 @@ npm run db:migrate
 npm run admin:set-password
 ```
 
+The second command needs `ADMIN_EMAIL`. Until it has run, nobody can open the admin panel. This also applies when updating a version that had one shared password.
+
 ### 6. Schedule the recurring task
 
 In the Manager, open **Outils avancés** > **Planificateur de tâches** and call this URL every 15 minutes, the minimum on shared hosting:
@@ -288,6 +299,7 @@ Backups contain customer and candidate data. Store them outside the web folder, 
 | The build cannot find Tailwind CSS | `--include=dev` is present in the build command |
 | `Payment could not start` with `ECONNREFUSED 127.0.0.1:4010` in development | Start the fake server with `npm run fake:mollie` |
 | Payments stay pending | `APP_URL` is public and uses HTTPS, the logs show no webhook error, and the recurring task runs |
+| "Le compte principal n'est pas configuré" on `/admin/connexion` | `ADMIN_EMAIL` is set to a complete address, then restart the application |
 | Emails do not arrive _(planned)_ | SMTP credentials, SPF, DKIM and the spam folder |
 
 ## References

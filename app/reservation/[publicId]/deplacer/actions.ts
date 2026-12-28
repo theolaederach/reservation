@@ -26,8 +26,8 @@ async function sendMoveMails(before: Reservation): Promise<void> {
   try {
     const moved: Reservation | null = await getReservation(getPool(), before.publicId);
     if (!moved) return;
-    const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
-    if (!farmAddress) logger.warn("MAIL_NOTIFY is not set, the farm is not notified");
+    const farmAddress: string | undefined = process.env.MAIL_FROM;
+    if (!farmAddress) logger.warn("MAIL_FROM is not set, the farm is not notified");
     const results = await Promise.allSettled([
       sendMail(buildChangeMail(moved, { kind: "moved", isByCustomer: true })),
       farmAddress ? sendMail(buildFarmMoveMail(moved, farmAddress, before)) : undefined,

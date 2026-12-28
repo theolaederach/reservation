@@ -6,7 +6,8 @@
 - [ ] In Mollie, do not enable bank transfer: such a payment stays open for days and would block the slot
 - [ ] In Mollie, add `reservation.fermelesbiolles.ch` as an additional domain, otherwise payments may be blocked
 - [ ] Try a payment with Mollie's real test mode, then the webhook on a public address
-- [ ] Create the `noreply@fermelesbiolles.ch` mailbox
+- [ ] Create the `noreply@fermelesbiolles.ch` mailbox, and have its messages read or forwarded: it also receives the booking notifications
+- [ ] Set `ADMIN_EMAIL`, then sign in to the admin panel with the real mail server: without its codes, nobody can open the panel
 - [ ] Check the 24-hour sending limit of the mail plan, then set `NEWSLETTER_DAILY_LIMIT` well below it
 - [ ] Try the cancellation email in the farm's own mail app: sender, Bcc and line breaks
 - [ ] Create the `reservation.fermelesbiolles.ch` subdomain
