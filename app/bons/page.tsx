@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
 import { forgetVoucher } from "@/app/bons/actions";
-import { VoucherCodeForm } from "@/components/voucher-code-form";
+import { VoucherEntry } from "@/components/voucher-entry";
 import { formatDate, formatPrice } from "@/lib/format";
 import { getCurrentVoucher } from "@/lib/voucher-cookie";
 import type { Voucher } from "@/lib/vouchers/lookup";
@@ -29,8 +29,8 @@ export default async function VouchersPage() {
       <div className="mt-6 grid items-start gap-6 md:grid-cols-2">
         <section className="rounded-lg bg-white p-6 shadow-xl sm:p-8">
           <h2 className="text-2xl font-semibold">J&apos;ai un bon</h2>
-          {voucher ? (
-            <div className="mt-4 space-y-4">
+          <VoucherEntry currentCode={voucher?.code ?? null}>
+            {voucher && <div className="mt-4 space-y-4">
               <p className="rounded-md bg-meadow-light p-4">
                 Bon <strong>{voucher.code}</strong> prêt : {voucher.activity?.title ?? `${formatPrice(voucher.valueCents)} de réduction`}
                 {voucher.expiresOn && `, valable jusqu'au ${formatDate(voucher.expiresOn)}`}.
@@ -41,13 +41,8 @@ export default async function VouchersPage() {
               <form action={forgetVoucher}>
                 <button type="submit" className="text-bark underline">Saisir un autre bon</button>
               </form>
-            </div>
-          ) : (
-            <div className="mt-4 space-y-4">
-              <p>Saisissez votre code : l&apos;activité, le groupe et la durée se remplissent tout seuls. Il ne reste plus qu&apos;à choisir une date.</p>
-              <VoucherCodeForm />
-            </div>
-          )}
+            </div>}
+          </VoucherEntry>
         </section>
         <section className="rounded-lg bg-white p-6 shadow-xl sm:p-8">
           <h2 className="text-2xl font-semibold">Offrir un bon</h2>

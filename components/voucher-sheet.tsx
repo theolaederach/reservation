@@ -1,19 +1,19 @@
-import { PrintButton } from "@/components/print-button";
 import { FARM } from "@/lib/farm";
 import { formatDate, formatDuration, formatPrice } from "@/lib/format";
 import { describeParty } from "@/lib/mail/reservation";
 import type { Voucher } from "@/lib/vouchers/lookup";
 
 /**
- * Printable part of a voucher. The price is left out, because it may be a present.
+ * Content of a voucher, with a link to the file to print. The price is left out, because it may be a present.
  *
  * Args :
  * voucher (Voucher): paid voucher.
+ * pdfPath (string): address of the file to print.
  *
  * Return :
- * The voucher and its print button (JSX.Element)
+ * The voucher and its link (JSX.Element)
  */
-export function VoucherSheet({ voucher }: { voucher: Voucher }) {
+export function VoucherSheet({ voucher, pdfPath }: { voucher: Voucher; pdfPath: string }) {
   const { activity, party, durationMinutes, expiresOn } = voucher;
   const rows: [string, string][] = activity && party && durationMinutes !== null
     ? [["Activité", activity.title], ["Durée", formatDuration(durationMinutes)], ["Groupe", describeParty(party)]]
@@ -34,7 +34,10 @@ export function VoucherSheet({ voucher }: { voucher: Voucher }) {
         ))}
       </dl>
       <p className="mt-4 text-sm">Pour réserver, saisissez le code dans la page « Bons » du site. Le bon s&apos;utilise en une seule fois.</p>
-      <PrintButton />
+      <a href={pdfPath} target="_blank" className="mt-5 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark print:hidden">
+        Ouvrir le bon à imprimer (PDF)
+      </a>
+      <p className="mt-3 text-sm print:hidden">Format A4 paysage. Pour un recto verso, choisissez « Retourner sur les bords courts ».</p>
     </div>
   );
 }

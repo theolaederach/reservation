@@ -71,7 +71,8 @@ The tests erase `reservation_test` and `stages_test`, never the development data
 | `lib/admin/` | Admin panel: reservations, calendar, activities, photos and settings |
 | `lib/auth/` | Login codes and sessions |
 | `lib/payments/` | Mollie calls and payment results |
-| `lib/vouchers/` | Codes, value, purchase and state of the vouchers |
+| `lib/vouchers/` | Codes, value, purchase and state of the vouchers. `pdf.ts` draws the printed voucher |
+| `assets/vouchers/` | Logo of the printed voucher |
 | `lib/mail/` | Email content and sending |
 | `lib/newsletter/` | Subscriptions, drafts and sending of the newsletters |
 | `lib/farm-calendar/` | Reservations copied to the farm's online calendar |

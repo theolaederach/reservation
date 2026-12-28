@@ -24,7 +24,7 @@ export type Voucher = {
   // True when it was bought with a simulated payment
   isTest: boolean;
   valueCents: number;
-  activity: { id: number; slug: string; title: string; isVisible: boolean } | null;
+  activity: { id: number; slug: string; title: string; summary: string; photoUrl: string | null; isVisible: boolean } | null;
   durationMinutes: number | null;
   party: Party | null;
   userId: number | null;
@@ -68,7 +68,7 @@ export async function selectVouchers(
 ): Promise<Voucher[]> {
   // An expired hold, a failed payment and a returned voucher do not count as a use
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT v.*, a.slug, a.title, a.is_active, u.public_id AS used_by, u.status AS use_status, u.holder_hash AS use_holder,
+    `SELECT v.*, a.slug, a.title, a.summary, a.photo_url, a.is_active, u.public_id AS used_by, u.status AS use_status, u.holder_hash AS use_holder,
        EXISTS (SELECT 1 FROM payments p WHERE p.voucher_id = v.id AND p.status = 'paid' AND p.is_test) AS is_test
      FROM vouchers v
      LEFT JOIN activities a ON a.id = v.activity_id
@@ -86,7 +86,7 @@ export async function selectVouchers(
     isDisabled: row.disabled_at !== null, isTest: Boolean(row.is_test), valueCents: row.value_cents,
     activity: row.activity_id === null
       ? null
-      : { id: row.activity_id, slug: row.slug, title: row.title, isVisible: Boolean(row.is_active) },
+      : { id: row.activity_id, slug: row.slug, title: row.title, summary: row.summary ?? "", photoUrl: row.photo_url, isVisible: Boolean(row.is_active) },
     durationMinutes: row.duration_minutes,
     party: row.activity_id === null
       ? null

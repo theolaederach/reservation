@@ -20,7 +20,9 @@
 - [ ] Create the "Réservations" calendar at Infomaniak and run `npm run calendar:check` on the server
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`
+- [ ] Replace the main site's old voucher page `/bon` with a link to `/bons/offrir`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité" on the main site
+- [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
 - [ ] Disable the vouchers created in the admin panel for tests
 - [ ] Switch Mollie from test to live mode
 - [ ] Remove Calendly
@@ -38,14 +40,13 @@
 
 ## After V1
 
-### Vouchers
-
-- [ ] Design the printed voucher (for now: plain text with the code)
-
 ### Activities
 
 - [ ] Tout-petits (12-36 months): 1 h for one child, 1 h 30 for siblings
-- [ ] Samedi matin à la ferme: several families per session, sibling prices, 2 adults included
+- [ ] Samedi matin à la ferme: several families per session, sibling prices, 2 adults included. Voucher: CHF 40 for 1 child
+- [ ] Combined pony and visit formulas, prices for 4 people (to confirm above 4):
+  - Pony games 30 min + short visit 30 min: 1 h, CHF 80
+  - Pony games or forest ride 45 min + visit 45 min: 1 h 30, CHF 120
 - [ ] Children's riding lessons (yearly registration)
 - [ ] School trips and school at the farm
 - [ ] After-school groups and holiday passes
@@ -55,4 +56,6 @@
 
 - Three-gait ride (balade aux 3 allures)
 - SMS verification
+- Vouchers sent by post
+- Payment slip (bulletin de versement) for vouchers
 - Automatic refund requested by the customer

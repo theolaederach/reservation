@@ -4,6 +4,8 @@ import type { Party, Rate } from "../lib/booking/pricing.ts";
 import type { Reservation } from "../lib/booking/reservations.ts";
 import { buildConfirmationMail, buildReminderMail } from "../lib/mail/reservation.ts";
 import { createVoucherCode, normaliseVoucherCode } from "../lib/vouchers/codes.ts";
+import type { Voucher } from "../lib/vouchers/lookup.ts";
+import { buildVoucherPdf, toPrintable } from "../lib/vouchers/pdf.ts";
 import { getCreditCents, splitPrice } from "../lib/vouchers/pricing.ts";
 import { getVoucherExpiry } from "../lib/vouchers/purchase.ts";
 
@@ -58,4 +60,30 @@ test("only customers with an activity voucher read that the activity can change"
   }
   const discount: Reservation = { ...reservation, voucher: { ...reservation.voucher!, kind: "discount" } };
   for (const text of [...read(discount), ...read({ ...reservation, voucher: null })]) assert.doesNotMatch(text, /même valeur/);
+});
+
+test("the printed text keeps French and drops what the fonts cannot draw", () => {
+  assert.equal(toPrintable("Été à Noël, cœur « ça » – l’alpaga… 5 €"), "Été à Noël, cœur « ça » – l’alpaga… 5 €");
+  assert.equal(toPrintable("Bravo 🎉👨‍👩‍👧 Šárka !\r\nÀ bientôt"), "Bravo Sárka !\nÀ bientôt");
+});
+
+test("every voucher fits on one sheet with two sides", async () => {
+  process.env.APP_URL ??= "http://localhost:3000";
+  const voucher: Voucher = {
+    id: 1, publicId: "v", code: "ABCD-EFGH-JKMN", kind: "activity", status: "active", origin: "online", isDisabled: false,
+    isTest: false, valueCents: 8000, activity: { id: 1, slug: "visite", title: "Visite", summary: "Des animaux.", photoUrl: null, isVisible: true },
+    durationMinutes: 60, party: PARTY, userId: 1, contact: null, recipientMessage: "Joyeux anniversaire 🎉", farmNote: "",
+    expiresOn: "2029-01-11", draftExpiresAt: null, createdAt: new Date("2027-01-11T09:00:00Z"), usedBy: null,
+  };
+  const cases: Voucher[] = [
+    voucher,
+    { ...voucher, isTest: true, recipientMessage: "m\n".repeat(150), activity: { ...voucher.activity!, title: "Titre ".repeat(25), summary: "Résumé ".repeat(60) } },
+    { ...voucher, recipientMessage: "W".repeat(300) },
+    { ...voucher, kind: "discount", activity: null, durationMinutes: null, party: null, recipientMessage: "" },
+  ];
+  for (const item of cases) {
+    const pdf: string = (await buildVoucherPdf(item, null)).toString("latin1");
+    assert.match(pdf, /^%PDF-/);
+    assert.equal(pdf.match(/\/Type \/Page\b/g)?.length, 2);
+  }
 });

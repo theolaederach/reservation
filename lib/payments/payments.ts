@@ -10,7 +10,7 @@ import { logger } from "../logger.ts";
 import type { Mail } from "../mail/mailer.ts";
 import { buildConfirmationMail, buildFarmMail, buildOrphanPaymentMail } from "../mail/reservation.ts";
 import { sendOnce } from "../mail/send-once.ts";
-import { buildVoucherFarmMail, buildVoucherMail } from "../mail/voucher.ts";
+import { buildVoucherFarmMail, prepareVoucherMail } from "../mail/voucher.ts";
 import { getVoucher } from "../vouchers/lookup.ts";
 import type { Voucher } from "../vouchers/lookup.ts";
 import { lockDraftForPayment, settleVoucher, unlockDraft } from "../vouchers/purchase.ts";
@@ -175,7 +175,7 @@ async function sendVoucherMails(pool: Pool, publicId: string, send: Send): Promi
   const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
   if (!farmAddress) logger.warn("MAIL_NOTIFY is not set, the farm is not notified");
   await settleAll([
-    sendOnce(pool, voucher.id, "confirmation_sent_at", () => send(buildVoucherMail(voucher)), "vouchers"),
+    sendOnce(pool, voucher.id, "confirmation_sent_at", async () => send(await prepareVoucherMail(pool, voucher)), "vouchers"),
     farmAddress
       ? sendOnce(pool, voucher.id, "farm_notified_at", () => send(buildVoucherFarmMail(voucher, farmAddress)), "vouchers")
       : undefined,
