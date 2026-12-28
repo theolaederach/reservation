@@ -1,4 +1,4 @@
-import type { Rate } from "@/lib/booking/pricing";
+import type { FamilyPrices, Rate } from "@/lib/booking/pricing";
 import { formatCount, formatDuration, formatPrice } from "@/lib/format";
 
 /**
@@ -39,6 +39,44 @@ function describeSupplements(rate: Rate): string {
 }
 
 /**
+ * List the prices of a family.
+ *
+ * Args :
+ * rate (Rate): rate with a price per family.
+ * prices (FamilyPrices): prices from the third child.
+ * note (string | null): free text shown under the prices.
+ *
+ * Return :
+ * The table (JSX.Element)
+ */
+function FamilyPriceTable({ rate, prices, note }: { rate: Rate; prices: FamilyPrices; note: string | null }) {
+  const lines: [string, string][] = [
+    ["1er et 2e enfant, chacun", formatPrice(rate.extraChildCents)],
+    ["3e enfant", formatPrice(prices.thirdChildCents)],
+    ["4e enfant et suivants, chacun", formatPrice(prices.nextChildCents)],
+  ];
+  if (rate.includedAdults > 0) lines.push([`Jusqu'à ${formatCount(rate.includedAdults, "adulte")}, avec un enfant`, "Gratuit"]);
+  lines.push([rate.includedAdults > 0 ? "Adulte supplémentaire ou sans enfant" : "Adulte", formatPrice(rate.extraAdultCents)]);
+  return (
+    <section className="rounded-lg bg-white p-6 shadow-xl sm:p-8">
+      <h2 className="text-2xl font-semibold">Tarifs par famille</h2>
+      <table className="mt-4 w-full text-left">
+        <tbody>
+          {lines.map(([label, price]) => (
+            <tr key={label} className="border-t border-bark/30">
+              <th scope="row" className="py-2 pr-3 font-normal">{label}</th>
+              <td className="whitespace-nowrap py-2 text-right align-top font-bold">{price}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <p className="mt-4 text-sm">Durée : {formatDuration(rate.durationMinutes)}. {formatCount(rate.maxPeople, "personne")} {rate.maxPeople > 1 ? "payantes" : "payante"} au maximum par groupe.</p>
+      {note && <p className="mt-4 text-sm">{note}</p>}
+    </section>
+  );
+}
+
+/**
  * Table of every duration and price of an activity.
  *
  * Args :
@@ -49,6 +87,8 @@ function describeSupplements(rate: Rate): string {
  * The table (JSX.Element)
  */
 export function PriceTable({ rates, note }: { rates: Rate[]; note: string | null }) {
+  const familyRate: Rate | undefined = rates.find((rate) => rate.family);
+  if (familyRate?.family) return <FamilyPriceTable rate={familyRate} prices={familyRate.family} note={note} />;
   const sorted: Rate[] = [...rates].sort(
     (a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes,
   );

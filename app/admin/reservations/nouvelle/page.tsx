@@ -40,7 +40,7 @@ export default async function NewReservationPage() {
               </select>
             </label>
             <Field label="Date" name="date" type="date" min={farmToday(new Date())} required />
-            <Field label="Heure de début" name="start" type="time" required />
+            <Field label="Heure de début" name="start" type="time" />
             <label className="block text-sm font-bold">
               Durée
               <select name="duration" defaultValue={60} className={`${INPUT_STYLE} font-normal`}>
@@ -68,7 +68,9 @@ export default async function NewReservationPage() {
           </div>
           <Checkbox name="isPaid">Déjà payé</Checkbox>
           <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>
+          <Checkbox name="allowOverflow">Samedi matin : accepter le dépassement des places ou du nombre de payants par groupe</Checkbox>
           <Checkbox name="ignoresBan">Réserver même si la personne est bannie</Checkbox>
+          <p className="text-sm">Pour un samedi matin à la ferme, l&apos;heure et la durée sont toujours 9h30 et 2h : l&apos;heure peut rester vide.</p>
           <p className="text-sm">Les horaires d&apos;ouverture et les âges acceptés ne sont pas vérifiés. Avec une adresse courriel, le client reçoit une confirmation.</p>
         </AdminForm>
       </Card>

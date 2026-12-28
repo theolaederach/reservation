@@ -7,9 +7,11 @@ import {
   changeVisibility, removeActivity, removePhoto, saveActivityAges, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
   uploadPhoto,
 } from "@/app/admin/content-actions";
+import { saveFamilyPrices } from "@/app/admin/samedis/actions";
 import { ActivityFields } from "@/components/admin/activity-fields";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
+import { FamilyRateFields } from "@/components/admin/family-rate-fields";
 import { Checkbox, Field, TextArea } from "@/components/admin/fields";
 import { PhotoInput } from "@/components/admin/photo-input";
 import { RatesEditor } from "@/components/admin/rates-editor";
@@ -17,6 +19,8 @@ import { WeekFields } from "@/components/admin/week-fields";
 import { getEditableActivity, MAX_DURATION_MINUTES } from "@/lib/admin/activities";
 import type { EditableActivity } from "@/lib/admin/activities";
 import { MAX_PHOTO_BYTES } from "@/lib/admin/images";
+import { getFamilyRate } from "@/lib/admin/sessions";
+import type { FamilyRate } from "@/lib/admin/sessions";
 import { getWeek } from "@/lib/admin/settings";
 import { requireAdmin } from "@/lib/admin-session";
 import type { Interval } from "@/lib/booking/slots";
@@ -43,6 +47,7 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
   const activity: EditableActivity | null = Number.isSafeInteger(id) ? await getEditableActivity(getPool(), id) : null;
   if (!activity) notFound();
 
+  const familyRate: FamilyRate | null = await getFamilyRate(getPool(), id);
   const ownWeek: Interval[][] = await getWeek(getPool(), id);
   const hasOwnHours: boolean = ownWeek.some((periods) => periods.length > 0);
   const week: Interval[][] = hasOwnHours ? ownWeek : await getWeek(getPool(), null);
@@ -61,7 +66,7 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
           />
           {activity.isActive ? (
             <Link href={`/${activity.slug}`} className="rounded-md px-4 py-2 text-sm underline">Voir la page</Link>
-          ) : (
+          ) : !activity.isSession && (
             <AdminForm action={removeActivity.bind(null, id)} submitLabel="Supprimer la page" confirmation="Supprimer cette page, ses tarifs et sa photo ?" isDiscreet />
           )}
         </div>
@@ -93,16 +98,25 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
         </div>
       </Card>
 
-      <Card title="Prix et durées">
-        {tooLong.length > 0 && (
-          <p className="mb-4 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">
-            Trop long pour les horaires d&apos;ouverture, donc jamais réservable : {tooLong.map(formatDuration).join(", ")}.
-          </p>
-        )}
-        <AdminForm action={saveActivityRates.bind(null, id)} submitLabel="Enregistrer les tarifs" keepsValues>
-          <RatesEditor rates={activity.rates} isPackage={activity.isPackage} maxDuration={MAX_DURATION_MINUTES} />
-        </AdminForm>
-      </Card>
+      {familyRate ? (
+        <Card title="Tarifs et places">
+          <AdminForm action={saveFamilyPrices.bind(null, id)} submitLabel="Enregistrer les tarifs" keepsValues>
+            <FamilyRateFields rate={familyRate} />
+          </AdminForm>
+          <p className="mt-4 text-sm"><Link href="/admin/samedis" className="underline">Choisir les samedis</Link></p>
+        </Card>
+      ) : (
+        <Card title="Prix et durées">
+          {tooLong.length > 0 && (
+            <p className="mb-4 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">
+              Trop long pour les horaires d&apos;ouverture, donc jamais réservable : {tooLong.map(formatDuration).join(", ")}.
+            </p>
+          )}
+          <AdminForm action={saveActivityRates.bind(null, id)} submitLabel="Enregistrer les tarifs" keepsValues>
+            <RatesEditor rates={activity.rates} isPackage={activity.isPackage} maxDuration={MAX_DURATION_MINUTES} />
+          </AdminForm>
+        </Card>
+      )}
 
       <Card title="Âges acceptés">
         <AdminForm action={saveActivityAges.bind(null, id)} submitLabel="Enregistrer les âges" keepsValues>
@@ -121,18 +135,20 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
         </AdminForm>
       </Card>
 
-      <Card title="Horaires">
-        <AdminForm action={saveActivityHours.bind(null, id)} submitLabel="Enregistrer les horaires" keepsValues>
-          <div className="group space-y-4">
-            <Checkbox name="hasOwnHours" isChecked={hasOwnHours}>
-              Cette activité a ses propres horaires, à la place des horaires habituels de la ferme
-            </Checkbox>
-            <div className="hidden group-has-[[name=hasOwnHours]:checked]:block">
-              <WeekFields week={week} />
+      {!activity.isSession && (
+        <Card title="Horaires">
+          <AdminForm action={saveActivityHours.bind(null, id)} submitLabel="Enregistrer les horaires" keepsValues>
+            <div className="group space-y-4">
+              <Checkbox name="hasOwnHours" isChecked={hasOwnHours}>
+                Cette activité a ses propres horaires, à la place des horaires habituels de la ferme
+              </Checkbox>
+              <div className="hidden group-has-[[name=hasOwnHours]:checked]:block">
+                <WeekFields week={week} />
+              </div>
             </div>
-          </div>
-        </AdminForm>
-      </Card>
+          </AdminForm>
+        </Card>
+      )}
 
       <Card title="Programme au choix">
         <AdminForm action={saveActivityOptions.bind(null, id)} submitLabel="Enregistrer le programme" keepsValues>

@@ -76,6 +76,7 @@ export async function bookSlot(choice: SlotChoice): Promise<string> {
       }
       if (error.code === "voucher_unusable") return VOUCHER_MESSAGE;
       if (error.code === "voucher_too_late") return "Cette date dépasse la validité de votre bon. Choisissez une date plus proche.";
+      if (error.code === "session_full") return "Il ne reste plus assez de places ce samedi. Choisissez une autre date.";
       return error.code === "slot_unavailable"
         ? "Ce créneau vient d'être pris. Choisissez une autre heure."
         : "Cette réservation n'est pas possible. Vérifiez votre groupe et la durée.";

@@ -11,6 +11,7 @@ const ITEMS: NavItem[] = [
   { href: "/admin", label: "Réservations" },
   { href: "/admin/reservations/nouvelle", label: "Nouvelle réservation" },
   { href: "/admin/agenda", label: "Agenda" },
+  { href: "/admin/samedis", label: "Samedis matin" },
   { href: "/admin/annulation", label: "Annulation" },
   { href: "/admin/bons", label: "Bons", children: [{ href: "/admin/bons/nouveau", label: "Nouveau bon" }] },
   { href: "/admin/activites", label: "Activités" },

@@ -124,6 +124,17 @@ Customers buy a voucher for an activity at `/bons/offrir`, and use its code at `
 - To change the activity, the customer contacts the farm. The reservation page of the panel only offers activities of the same value.
 - A voucher bought in Mollie's test mode is refused in live mode. Discounts and vouchers created in the panel are not: disable the ones made for tests before going live.
 
+### Saturday mornings
+
+Several families share the activity `/samedi-matin`, from 9:30 to 11:30 on the Saturdays chosen in `/admin/samedis`. The times are fixed in `lib/booking/sessions.ts`.
+
+- **Morning:** no other activity starts before 13:30 on these dates, even when nobody booked or when the page is hidden. Their calendars say so, with the free seats.
+- **Price:** CHF 40 for each of the first two children, 30 for the third, 20 from the fourth. Two adults per family are free with at least one child of 1 year or more, the others pay CHF 40. A group has 7 paying people at most.
+- **Seats:** 20 per Saturday. Free adults take a seat, babies do not. Unfinished bookings keep their seats until they expire.
+- **Adding a date:** refused while another activity is booked before 13:30. A date with families cannot be removed: cancel it first in `/admin/annulation`.
+- **Closed days and blocks:** one that overlaps the session stops its bookings, including an event added by hand in the online calendar.
+- **Admin:** a ticked box accepts more people than the seats, or a larger group with a typed price.
+
 ### Farm calendar
 
 Each confirmed reservation is copied to an online calendar over CalDAV, with the customer's details. A move updates the event, a cancellation removes it. The copy happens right after each change, and the recurring task repeats what failed.
@@ -183,6 +194,7 @@ Set `ADMIN_EMAIL`, choose its password with `npm run admin:set-password`, then o
 
 - **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
 - **Agenda** (`/admin/agenda`): events of the online calendar, blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
+- **Samedis matin** (`/admin/samedis`): dates of the shared activity, a note for customers such as "Avec les poussins", and the seats taken. Prices and limits are on the page of the activity.
 - **Annulation** (`/admin/annulation`): blocks a period, for example when the farmer is ill, and lets the ticked customers choose another date within 12 months. The site sends no email: a button opens the mail app of the device with the text ready and the customers in Bcc.
 - **Stages** (`/admin/stages`): internship applications, CVs, notes and status. Accepting one that overlaps another period asks for a second confirmation. Accepting or refusing sends no email: a button opens the mail app with the template ready. `/admin/stages/periodes` blocks periods for internships only, with a label that everyone can see, `/admin/stages/questions` edits, adds, orders and deletes the questions of the form, and `/admin/stages/modeles` edits the templates. Each application keeps the questions as the candidate read them.
 - **Newsletter** (`/admin/newsletter`): drafts with a text, a photo and a button, preview, test and sending to subscribers.

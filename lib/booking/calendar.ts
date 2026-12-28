@@ -1,6 +1,8 @@
 import type { Pool, PoolConnection, RowDataPacket } from "mysql2/promise";
 import { getStartTimes } from "./slots.ts";
 import type { Interval } from "./slots.ts";
+import { isSessionActivity, listSessions, SESSION_END, SESSION_START, withoutMorning } from "./sessions.ts";
+import type { Session } from "./sessions.ts";
 import { getSpecialHours, listSpecialPeriods } from "./special-periods.ts";
 import type { SpecialPeriod } from "./special-periods.ts";
 import { isoWeekday, isValidDate, toInstant } from "./time.ts";
@@ -57,6 +59,8 @@ function periodsOn(rows: DatedInterval[], date: string): Interval[] {
 /**
  * List the reserved and blocked periods of a range of dates.
  *
+ * Shared sessions are left out: they accept several families, and keep the whole morning by themselves.
+ *
  * Args :
  * db (Queryable): pool or transaction connection.
  * range ([string, string]): first and last local dates.
@@ -76,6 +80,7 @@ export async function getBusyPeriods(
   const [busy] = await db.query<(RowDataPacket & DatedInterval)[]>(
     `SELECT date, start_minute AS start, end_minute AS end FROM reservations
      WHERE date BETWEEN ? AND ? AND id <> ?
+       AND activity_id NOT IN (SELECT id FROM activities WHERE session_capacity IS NOT NULL)
        AND (status IN ('awaiting_payment', 'confirmed') OR (status = 'hold' AND hold_expires_at > ?))
      UNION ALL
      SELECT date, start_minute, end_minute FROM blocks WHERE date BETWEEN ? AND ?
@@ -96,6 +101,7 @@ export async function getBusyPeriods(
  * durationMinutes (number): length of the activity.
  * now (Date): current instant.
  * ignoredReservationId (number): reservation being replaced, 0 for none.
+ * people (number): seats needed, which only matter for a shared session.
  *
  * Return :
  * The start times in minutes since midnight, for dates that have some (Promise<Record<string, number[]>>)
@@ -107,10 +113,21 @@ export async function getAvailability(
   durationMinutes: number,
   now: Date,
   ignoredReservationId: number = 0,
+  people: number = 1,
 ): Promise<Record<string, number[]>> {
   if (dates.length === 0 || !dates.every(isValidDate)) return {};
   const range: [string, string] = [dates[0], dates[dates.length - 1]];
   const settings: Settings = await getSettings(db);
+  const earliest: number = now.getTime() + settings.minNoticeHours * 3_600_000;
+  const sessions: Session[] = await listSessions(db, range, now, ignoredReservationId);
+
+  if (await isSessionActivity(db, activityId)) {
+    if (durationMinutes !== SESSION_END - SESSION_START) return {};
+    const open: Session[] = sessions.filter((session) =>
+      session.activityId === activityId && !session.isSuspended && session.seatsLeft >= people
+        && toInstant(session.date, SESSION_START).getTime() >= earliest);
+    return Object.fromEntries(open.map((session) => [session.date, [SESSION_START]]));
+  }
 
   const [closures] = await db.query<RowDataPacket[]>(
     `SELECT date_from, date_to FROM closures WHERE date_from <= ? AND date_to >= ?
@@ -132,15 +149,15 @@ export async function getAvailability(
      JOIN activities a ON a.id = r.activity_id WHERE a.is_active`,
   );
 
-  const earliest: number = now.getTime() + settings.minNoticeHours * 3_600_000;
   const availability: Record<string, number[]> = {};
   for (const date of dates) {
     if (closures.some((closure) => closure.date_from <= date && closure.date_to >= date)) continue;
-    const windows: Interval[] =
+    const hours: Interval[] =
       getSpecialHours(special, activityId, date) ??
       regular
         .filter((row) => row.weekday === isoWeekday(date))
         .map((row) => ({ start: row.start, end: row.end }));
+    const windows: Interval[] = sessions.some((session) => session.date === date) ? withoutMorning(hours) : hours;
     const starts: number[] = getStartTimes(windows, periodsOn(busy, date), {
       durationMinutes,
       shortestMinutes: shortest[0]?.minutes ?? durationMinutes,
@@ -162,6 +179,7 @@ export async function getAvailability(
  * durationMinutes (number): length of the activity.
  * now (Date): current instant.
  * ignoredReservationId (number): reservation being replaced, 0 for none.
+ * people (number): seats needed, which only matter for a shared session.
  *
  * Return :
  * The start times in minutes since midnight (Promise<number[]>)
@@ -173,9 +191,10 @@ export async function getAvailableStarts(
   durationMinutes: number,
   now: Date,
   ignoredReservationId: number = 0,
+  people: number = 1,
 ): Promise<number[]> {
   const days: Record<string, number[]> = await getAvailability(
-    db, activityId, [date], durationMinutes, now, ignoredReservationId,
+    db, activityId, [date], durationMinutes, now, ignoredReservationId, people,
   );
   return days[date] ?? [];
 }

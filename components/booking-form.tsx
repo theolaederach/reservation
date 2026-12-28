@@ -4,9 +4,11 @@ import { useState, useTransition } from "react";
 import { bookSlot } from "@/app/reservation/actions";
 import { forgetVoucher } from "@/app/bons/actions";
 import { PartyPicker } from "@/components/party-picker";
+import { SessionPicker } from "@/components/session-picker";
 import { SlotCalendar } from "@/components/slot-calendar";
 import { countPeople, getQuotes } from "@/lib/booking/pricing";
 import type { Party, Quote, Rate } from "@/lib/booking/pricing";
+import { SESSION_START } from "@/lib/booking/sessions";
 import type { ActivityOption, AgeBand } from "@/lib/content/activities";
 import { FARM } from "@/lib/farm";
 import { formatCount, formatDate, formatDuration, formatPrice, formatTime } from "@/lib/format";
@@ -71,6 +73,8 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
   const isReplaced: boolean = quote !== undefined && wantedDuration !== null && quote.durationMinutes !== wantedDuration;
   const notice: string | null = quotes.find((item) => item.notice)?.notice ?? null;
   const packageRate: Rate | undefined = rates.find((rate) => rate.includedAdults > 0);
+  // Several families share the same date, so there is no time to choose
+  const familyRate: Rate | undefined = rates.find((rate) => rate.family);
   const acceptsBabies: boolean = ageBands.some((band) => band.code === "babies");
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
   const split: VoucherSplit | null = voucher && quote ? splitPrice(quote.priceCents, getCreditCents(voucher, rates)) : null;
@@ -82,9 +86,14 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
       nextQuotes.find((item) => item.durationMinutes === wantedDuration) ??
       nextQuotes.find((item) => item.isDefault) ??
       nextQuotes[0];
-    // Start times depend on the duration, so a new one clears the slot
-    if (nextQuote?.durationMinutes !== quote?.durationMinutes) setSlot({ date: null, start: null });
+    // Start times depend on the duration, and free seats on the group, so a change clears the slot
+    if (familyRate || nextQuote?.durationMinutes !== quote?.durationMinutes) setSlot({ date: null, start: null });
     setParty(next);
+  };
+
+  const select = (date: string | null, start: number | null): void => {
+    setMessage("");
+    setSlot({ date, start });
   };
 
   const submit = (): void => {
@@ -132,19 +141,29 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
         {advisedAge !== null && (
           <p className="mt-3 text-sm font-bold">Cette activité est déconseillée aux enfants de moins de {advisedAge} ans.</p>
         )}
-        <p className="mt-3 text-sm">
-          {packageRate
-            ? `Le prix comprend ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes supplémentaires paient un supplément.`
-            : `Les adultes comptent dans la taille du groupe.${acceptsBabies ? " Seuls les enfants de moins de 1 an ne comptent pas." : ""}`}
-        </p>
-        <details className="mt-1 text-sm">
-          <summary className="cursor-pointer font-bold text-bark underline">Plus d&apos;infos</summary>
-          <p className="mt-2 rounded-md bg-meadow-light p-3">
-            {packageRate
-              ? `Le prix comprend jusqu'à ${formatCount(packageRate.includedChildren, "enfant")} et ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes en plus participent aussi à l'activité.${acceptsBabies ? " Les enfants de moins de 1 an ne sont pas comptés." : ""}`
-              : adultsInfo}
+        {familyRate ? (
+          <p className="mt-3 text-sm">
+            {formatCount(familyRate.includedAdults, "adulte")} par famille {familyRate.includedAdults > 1 ? "participent" : "participe"} gratuitement
+            avec au moins un enfant de 1 an ou plus. Sans enfant, chaque adulte paie {formatPrice(familyRate.extraAdultCents)}.
+            {acceptsBabies ? " Les enfants de moins de 1 an sont gratuits." : ""}
           </p>
-        </details>
+        ) : (
+          <>
+          <p className="mt-3 text-sm">
+            {packageRate
+              ? `Le prix comprend ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes supplémentaires paient un supplément.`
+              : `Les adultes comptent dans la taille du groupe.${acceptsBabies ? " Seuls les enfants de moins de 1 an ne comptent pas." : ""}`}
+          </p>
+          <details className="mt-1 text-sm">
+            <summary className="cursor-pointer font-bold text-bark underline">Plus d&apos;infos</summary>
+            <p className="mt-2 rounded-md bg-meadow-light p-3">
+              {packageRate
+                ? `Le prix comprend jusqu'à ${formatCount(packageRate.includedChildren, "enfant")} et ${formatCount(packageRate.includedAdults, "adulte")}. Les adultes en plus participent aussi à l'activité.${acceptsBabies ? " Les enfants de moins de 1 an ne sont pas comptés." : ""}`
+                : adultsInfo}
+            </p>
+          </details>
+          </>
+        )}
       </fieldset>
 
       {people > 0 && quotes.length === 0 && (
@@ -164,31 +183,33 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
 
       {quote && (
         <>
-          <fieldset>
-            <legend className={titleStyle}>2. La durée</legend>
-            <div className="mt-3 grid gap-2 sm:grid-cols-2">
-              {quotes.map((item) => (
-                <label key={item.durationMinutes} className="flex cursor-pointer items-center gap-3 rounded-md border border-bark px-4 py-3 has-checked:bg-bark has-checked:text-white">
-                  <input
-                    type="radio"
-                    name="duration"
-                    className="accent-meadow"
-                    checked={item.durationMinutes === quote.durationMinutes}
-                    onChange={() => {
-                      setWantedDuration(item.durationMinutes);
-                      setSlot({ date: null, start: null });
-                    }}
-                  />
-                  <span className="flex-1">{formatDuration(item.durationMinutes)}</span>
-                  <strong>{formatPrice(item.priceCents)}</strong>
-                </label>
-              ))}
-            </div>
-            {isReplaced && wantedDuration !== null && (
-              <p className="mt-2 text-sm">La durée de {formatDuration(wantedDuration)} n&apos;est pas proposée pour ce groupe.</p>
-            )}
-            {notice && <p className="mt-2 text-sm">{notice}</p>}
-          </fieldset>
+          {!familyRate && (
+            <fieldset>
+              <legend className={titleStyle}>2. La durée</legend>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                {quotes.map((item) => (
+                  <label key={item.durationMinutes} className="flex cursor-pointer items-center gap-3 rounded-md border border-bark px-4 py-3 has-checked:bg-bark has-checked:text-white">
+                    <input
+                      type="radio"
+                      name="duration"
+                      className="accent-meadow"
+                      checked={item.durationMinutes === quote.durationMinutes}
+                      onChange={() => {
+                        setWantedDuration(item.durationMinutes);
+                        setSlot({ date: null, start: null });
+                      }}
+                    />
+                    <span className="flex-1">{formatDuration(item.durationMinutes)}</span>
+                    <strong>{formatPrice(item.priceCents)}</strong>
+                  </label>
+                ))}
+              </div>
+              {isReplaced && wantedDuration !== null && (
+                <p className="mt-2 text-sm">La durée de {formatDuration(wantedDuration)} n&apos;est pas proposée pour ce groupe.</p>
+              )}
+              {notice && <p className="mt-2 text-sm">{notice}</p>}
+            </fieldset>
+          )}
 
           {options.length > 0 && (
             <fieldset>
@@ -215,20 +236,21 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
           )}
 
           <div>
-            <h2 className={titleStyle}>3. Le jour et l&apos;heure</h2>
+            <h2 className={titleStyle}>{familyRate ? "2. Le samedi, de 9h30 à 11h30" : "3. Le jour et l'heure"}</h2>
             <div className="mt-3">
-              <SlotCalendar
-                slug={slug}
-                durationMinutes={quote.durationMinutes}
-                today={today}
-                refreshKey={refreshKey}
-                date={slot.date}
-                startMinute={slot.start}
-                onSelect={(date, start) => {
-                  setMessage("");
-                  setSlot({ date, start });
-                }}
-              />
+              {familyRate ? (
+                <SessionPicker people={people} refreshKey={refreshKey} date={slot.date} onSelect={(date) => select(date, SESSION_START)} />
+              ) : (
+                <SlotCalendar
+                  slug={slug}
+                  durationMinutes={quote.durationMinutes}
+                  today={today}
+                  refreshKey={refreshKey}
+                  date={slot.date}
+                  startMinute={slot.start}
+                  onSelect={select}
+                />
+              )}
             </div>
           </div>
 
@@ -237,7 +259,7 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
               <span>
                 {slot.date && slot.start !== null
                   ? `${formatDate(slot.date)}, ${formatTime(slot.start)} à ${formatTime(slot.start + quote.durationMinutes)}`
-                  : "Choisissez un jour et une heure"}
+                  : familyRate ? "Choisissez un samedi" : "Choisissez un jour et une heure"}
               </span>
               <strong className="text-2xl">{formatPrice(quote.priceCents)}</strong>
             </p>
@@ -261,7 +283,7 @@ export function BookingForm({ slug, rates, options, ageBands, excludedBands, adv
               onClick={submit}
               className="mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40"
             >
-              {isPending ? "Réservation du créneau…" : "Réserver ce créneau"}
+              {isPending ? "Réservation en cours…" : familyRate ? "Réserver ce samedi" : "Réserver ce créneau"}
             </button>
           </div>
         </>

@@ -90,10 +90,12 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
               <AdminForm action={moveReservation.bind(null, publicId)} submitLabel="Enregistrer la nouvelle date">
                 <div className="grid gap-4 sm:grid-cols-2">
                   <Field label="Date" name="date" type="date" min={farmToday(new Date())} required />
-                  <Field label="Heure de début" name="start" type="time" required />
+                  {!reservation.isSession && <Field label="Heure de début" name="start" type="time" required />}
                 </div>
-                <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>
-                <p className="text-sm">Les horaires d&apos;ouverture ne sont pas vérifiés. Le client reçoit la nouvelle date par courriel.</p>
+                {reservation.isSession
+                  ? <Checkbox name="allowOverflow">Accepter le dépassement des places</Checkbox>
+                  : <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>}
+                <p className="text-sm">{reservation.isSession ? "Choisissez un samedi de la liste « Samedis matin »." : "Les horaires d'ouverture ne sont pas vérifiés."} Le client reçoit la nouvelle date par courriel.</p>
               </AdminForm>
             </Card>
           )}
@@ -121,6 +123,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
                     <Field label="Heure de début" name="start" type="time" defaultValue={formatTimeInput(reservation.startMinute)} required />
                   </div>
                   <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>
+                  <Checkbox name="allowOverflow">Samedi matin : accepter le dépassement des places</Checkbox>
                   <p className="text-sm">Les horaires d&apos;ouverture et les âges acceptés ne sont pas vérifiés. Le client est prévenu par courriel.</p>
                 </AdminForm>
               )}

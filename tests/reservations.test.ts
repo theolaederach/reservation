@@ -29,6 +29,8 @@ import {
   changeAdminPassword, createAdminAccount, deleteAdminAccount, listAdminAccounts, resetAdminPassword, setMainAdminPassword,
 } from "../lib/auth/admin-accounts.ts";
 import { checkAdminCredentials, getSessionAdmin, openAdminSession } from "../lib/auth/admin.ts";
+import { addSession, getFamilyRate, getSessionActivity, removeSession, saveFamilyRate, saveSessionNote } from "../lib/admin/sessions.ts";
+import type { FamilyRate } from "../lib/admin/sessions.ts";
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { forgetVisitors } from "../lib/auth/visitor.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
@@ -45,6 +47,8 @@ import {
   settlePayment,
 } from "../lib/booking/reservations.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
+import { listSessions, toPublicSessions } from "../lib/booking/sessions.ts";
+import type { Session } from "../lib/booking/sessions.ts";
 import type { Interval } from "../lib/booking/slots.ts";
 import { listSpecialPeriods } from "../lib/booking/special-periods.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
@@ -144,7 +148,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 17);
+  assert.equal((await migrate(url, directory)).length, 18);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -152,7 +156,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "bans", "admin_accounts", "admin_login_attempts"]) {
+  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "session_dates", "bans", "admin_accounts", "admin_login_attempts"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -1610,4 +1614,164 @@ test("the message for banned people can be changed", async () => {
   await saveBannedMessage(pool, "Contactez la ferme.");
   assert.equal(await getBannedMessage(pool), "Contactez la ferme.");
   await saveBannedMessage(pool, usual);
+});
+
+const NEXT_SATURDAY = "2027-01-23";
+const FAMILY: Party = { babies: 1, children: 3, juniors: 0, teens: 0, adults: 2 };
+const morning = (changes: Partial<HoldRequest> = {}): HoldRequest =>
+  request({ slug: "samedi-matin", date: SATURDAY, startMinute: 570, durationMinutes: 120, party: FAMILY, ...changes });
+const tokenOf = (index: number): string => String(index).padStart(32, "0");
+const sessionOn = async (date: string, now: Date = NOW): Promise<Session> => (await listSessions(pool, [date, date], now))[0];
+
+/**
+ * Publish the shared activity and give it two Saturdays.
+ *
+ * Return :
+ * The identifier of the activity (Promise<number>)
+ */
+async function openSaturdays(): Promise<number> {
+  const id: number = (await getSessionActivity(pool))?.id ?? 0;
+  await setActivityVisibility(pool, id, true);
+  await addSession(pool, SATURDAY, "Avec les poussins", NOW);
+  await addSession(pool, NEXT_SATURDAY, "", NOW);
+  return id;
+}
+
+test("several families share a Saturday until its 20 seats are taken", async () => {
+  const id: number = await openSaturdays();
+  assert.equal((await createHold(pool, morning(), NOW)).priceCents, 11000);
+  // The baby takes no seat
+  assert.equal((await sessionOn(SATURDAY)).seatsLeft, 15);
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 10 }, (_, index) => createHold(pool, morning({ holderToken: tokenOf(index) }), NOW)),
+  );
+  assert.equal(attempts.filter((attempt) => attempt.status === "fulfilled").length, 3);
+  for (const attempt of attempts) if (attempt.status === "rejected") assert.equal(attempt.reason.code, "session_full");
+  const full: Session = await sessionOn(SATURDAY);
+  assert.deepEqual([full.seatsLeft, full.seatsTaken, full.families], [0, 20, 4]);
+  assert.deepEqual(await getAvailableStarts(pool, id, SATURDAY, 120, NOW), []);
+  // Expired holds give their seats back
+  assert.equal((await sessionOn(SATURDAY, minutesLater(15))).seatsLeft, 20);
+});
+
+test("the shared activity is only offered on the chosen Saturdays, at 9:30", async () => {
+  const id: number = await openSaturdays();
+  assert.deepEqual(await getAvailability(pool, id, datesOfMonth("2027-01"), 120, NOW), { [SATURDAY]: [570], [NEXT_SATURDAY]: [570] });
+  await assert.rejects(createHold(pool, morning({ date: "2027-01-30" }), NOW), { code: "session_full" });
+  await assert.rejects(createHold(pool, morning({ startMinute: 600 }), NOW), { code: "session_full" });
+  // 9:30 is 08:30 UTC, and bookings need 12 hours of notice
+  const late = new Date("2027-01-15T20:30:01Z");
+  await assert.rejects(createHold(pool, morning(), late), { code: "session_full" });
+  const visible = (sessions: Session[], now: Date): string[] => toPublicSessions(sessions, 12, now).map((item) => item.date);
+  const sessions: Session[] = await listSessions(pool, [SATURDAY, NEXT_SATURDAY], NOW);
+  assert.deepEqual([visible(sessions, NOW), visible(sessions, late)], [[SATURDAY, NEXT_SATURDAY], [NEXT_SATURDAY]]);
+  await addBlock(pool, SATURDAY, 660, 700, "Vétérinaire");
+  assert.equal((await sessionOn(SATURDAY)).isSuspended, true);
+  assert.deepEqual(visible(await listSessions(pool, [SATURDAY, SATURDAY], NOW), NOW), []);
+  await assert.rejects(createHold(pool, morning(), NOW), { code: "session_full" });
+});
+
+test("other activities start at 13:30 on these Saturdays, even when nobody booked", async () => {
+  await openSaturdays();
+  assert.equal((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW))[0], 810);
+  assert.equal((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW))[0], 600);
+  await saveDelays(pool, { minNoticeHours: 12, moveNoticeHours: 4, bufferMinutes: 180, holdMinutes: 15 });
+  try {
+    // Even a long margin does not push the afternoon back
+    await createHold(pool, morning(), NOW);
+    assert.equal((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW))[0], 810);
+  } finally {
+    await saveDelays(pool, { minNoticeHours: 12, moveNoticeHours: 4, bufferMinutes: 30, holdMinutes: 15 });
+  }
+  await assert.rejects(createHold(pool, request({ date: SATURDAY, startMinute: 660 }), NOW), { code: "slot_unavailable" });
+  await assert.rejects(createByAdmin(pool, { ...MANUAL, date: SATURDAY, startMinute: 780, allowClose: true }, NOW), code("slot_unavailable"));
+  await createByAdmin(pool, { ...MANUAL, date: SATURDAY, startMinute: 810 }, NOW);
+});
+
+test("a Saturday is refused over other reservations, and kept while families are registered", async () => {
+  await assert.rejects(addSession(pool, FRIDAY, "", NOW), refused(/un vendredi/));
+  await assert.rejects(addSession(pool, "2027-01-09", "", NOW), refused(/à venir/));
+  const { publicId } = await confirmed({ date: SATURDAY, startMinute: 660 });
+  await assert.rejects(addSession(pool, SATURDAY, "", NOW), refused(/11h00 Visite de la ferme \(Test\)/));
+  await moveByAdmin(pool, publicId, SATURDAY, 810, false, NOW);
+  await openSaturdays();
+  await assert.rejects(addSession(pool, SATURDAY, "", NOW), refused(/déjà dans la liste/));
+  await saveSessionNote(pool, SATURDAY, "Sans les poussins");
+  assert.equal((await sessionOn(SATURDAY)).note, "Sans les poussins");
+
+  const family = await confirmed(morning({ holderToken: OTHER_TOKEN }));
+  await assert.rejects(removeSession(pool, SATURDAY, NOW), refused(/familles sont inscrites/));
+  await cancelReservation(pool, family.publicId);
+  await removeSession(pool, SATURDAY, NOW);
+  assert.ok((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+});
+
+test("a family moves to another Saturday with enough seats", async () => {
+  await openSaturdays();
+  const { publicId, userId } = await confirmed(morning());
+  for (let index = 0; index < 4; index += 1) {
+    await createHold(pool, morning({ date: NEXT_SATURDAY, holderToken: tokenOf(index), party: { ...FAMILY, children: index < 3 ? 3 : 1 } }), NOW);
+  }
+  assert.equal((await sessionOn(NEXT_SATURDAY)).seatsLeft, 2);
+  await assert.rejects(moveByCustomer(pool, publicId, userId, NEXT_SATURDAY, 570, NOW), { code: "slot_unavailable" });
+  await releaseHold(pool, tokenOf(0));
+  await moveByCustomer(pool, publicId, userId, NEXT_SATURDAY, 570, NOW);
+  assert.equal((await sessionOn(SATURDAY)).families, 0);
+
+  // A cancellation by the farm lets the family choose again
+  await cancelPeriod(pool, { dateFrom: NEXT_SATURDAY, dateTo: NEXT_SATURDAY, startMinute: 0, endMinute: 1440 }, [publicId], "", NOW);
+  assert.equal((await getReservation(pool, publicId))?.status, "to_reschedule");
+  await moveByCustomer(pool, publicId, userId, SATURDAY, 570, NOW);
+});
+
+test("the admin exceeds the seats or the size of a family only on purpose", async () => {
+  const activityId: number = await openSaturdays();
+  // The times of the session replace the typed ones
+  const family: ManualBooking = { ...MANUAL, activityId, date: SATURDAY, startMinute: NaN, party: { ...FAMILY, adults: 9 }, priceCents: null };
+  await assert.rejects(createByAdmin(pool, family, NOW), code("family_too_large"));
+  await assert.rejects(createByAdmin(pool, { ...family, priceCents: 30000 }, NOW), code("family_too_large"));
+  await assert.rejects(createByAdmin(pool, { ...family, allowOverflow: true }, NOW), code("no_rate"));
+  const id: string = await createByAdmin(pool, { ...family, priceCents: 30000, allowOverflow: true }, NOW);
+  const reservation = await getReservation(pool, id);
+  assert.deepEqual([reservation?.startMinute, reservation?.endMinute, reservation?.isSession], [570, 690, true]);
+
+  const small: ManualBooking = { ...family, party: { ...FAMILY, children: 7 } };
+  await assert.rejects(createByAdmin(pool, small, NOW), code("session_full"));
+  await createByAdmin(pool, { ...small, allowOverflow: true }, NOW);
+  assert.deepEqual([(await sessionOn(SATURDAY)).seatsLeft, (await sessionOn(SATURDAY)).seatsTaken], [0, 21]);
+  await assert.rejects(moveByAdmin(pool, id, "2027-01-30", 570, true, NOW), code("no_session"));
+  await moveByAdmin(pool, id, NEXT_SATURDAY, NaN, false, NOW);
+  await assert.rejects(moveByAdmin(pool, id, SATURDAY, NaN, false, NOW), code("session_full"));
+  await moveByAdmin(pool, id, SATURDAY, NaN, false, NOW, true);
+  await assert.rejects(createByAdmin(pool, { ...MANUAL, startMinute: NaN }, NOW), code("invalid_request"));
+});
+
+test("a voucher pays a Saturday morning", async () => {
+  const activityId: number = await openSaturdays();
+  const child: Party = { ...FAMILY, babies: 0, children: 1 };
+  const { voucher, code: voucherCode } = await voucherWith({ formula: { activityId, durationMinutes: 120, party: child } });
+  assert.equal(voucher.valueCents, 4000);
+  const { publicId } = await bookedWith(morning({ party: child, voucherCode }));
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+});
+
+test("the prices and limits of the families can be changed, the usual editor is refused", async () => {
+  const id: number = await openSaturdays();
+  const rate = (await getFamilyRate(pool, id)) as FamilyRate;
+  assert.deepEqual(rate, {
+    childCents: 4000, thirdChildCents: 3000, nextChildCents: 2000, adultCents: 4000, freeAdults: 2, maxPayers: 7, capacity: 20,
+  });
+  for (const change of [{ childCents: NaN }, { adultCents: 0 }, { nextChildCents: NaN }, { capacity: 8 }]) {
+    await assert.rejects(saveFamilyRate(pool, id, { ...rate, ...change }), AdminError);
+  }
+  await assert.rejects(saveFamilyRate(pool, 1, rate), AdminError);
+  await assert.rejects(saveRates(pool, id, false, [MILKING_RATE]), AdminError);
+  await assert.rejects(deleteActivity(pool, id), AdminError);
+  await saveFamilyRate(pool, id, { ...rate, childCents: 4500, capacity: 10 });
+  try {
+    assert.equal((await createHold(pool, morning(), NOW)).priceCents, 12000);
+    assert.equal((await sessionOn(SATURDAY)).seatsLeft, 5);
+  } finally {
+    await saveFamilyRate(pool, id, rate);
+  }
 });
