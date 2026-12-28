@@ -2,12 +2,16 @@
 
 import { refresh } from "next/cache";
 import { deleteSession } from "@/lib/auth/sessions";
-import { attachCustomer, getActiveHold, saveContact } from "@/lib/booking/reservations";
+import { findBan, getBannedMessage } from "@/lib/bans";
+import type { Ban } from "@/lib/bans";
+import type { ContactFields } from "@/lib/booking/contact";
+import { attachCustomer, getActiveHold, releaseHold, saveContact } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { processCode, processContact, processResend } from "@/lib/checkout";
 import type { CheckoutItem, CodeState, ContactState } from "@/lib/checkout";
 import { getPool } from "@/lib/db/pool";
 import { readHolderToken } from "@/lib/holder-cookie";
+import { logger } from "@/lib/logger";
 import { clearSessionToken, readSessionToken } from "@/lib/session-cookie";
 
 const EXPIRED_MESSAGE = "Le délai pour terminer est écoulé. Choisissez à nouveau votre créneau.";
@@ -30,6 +34,24 @@ async function findHold(): Promise<CheckoutItem | null> {
 }
 
 /**
+ * Turn a banned person away and free their slot for the other customers.
+ *
+ * Args :
+ * contact (ContactFields): normalised details typed by the customer.
+ *
+ * Return :
+ * The message to show, or null when the person is not banned (Promise<string | null>)
+ */
+async function refuseBanned(contact: ContactFields): Promise<string | null> {
+  const ban: Ban | null = await findBan(getPool(), contact);
+  if (!ban) return null;
+  logger.info("Reservation refused by the ban list", { banId: ban.id });
+  const token: string | null = await readHolderToken();
+  if (token) await releaseHold(getPool(), token);
+  return getBannedMessage(getPool());
+}
+
+/**
  * Save the customer's details, then send a code unless this address is already signed in.
  *
  * Args :
@@ -40,7 +62,7 @@ async function findHold(): Promise<CheckoutItem | null> {
  * The messages and values to show again (Promise<ContactState>)
  */
 export async function submitContact(_previous: ContactState, form: FormData): Promise<ContactState> {
-  return processContact(form, findHold, EXPIRED_MESSAGE);
+  return processContact(form, findHold, EXPIRED_MESSAGE, refuseBanned);
 }
 
 /**

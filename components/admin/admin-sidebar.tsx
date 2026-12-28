@@ -24,6 +24,7 @@ const ITEMS: NavItem[] = [
     ],
   },
   { href: "/admin/newsletter", label: "Newsletter" },
+  { href: "/admin/bannissements", label: "Bannissements" },
   { href: "/admin/reglages", label: "Réglages" },
 ];
 

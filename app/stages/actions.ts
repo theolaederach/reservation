@@ -2,8 +2,11 @@
 
 import { redirect } from "next/navigation";
 import { after } from "next/server";
+import { findBan, getBannedMessage } from "@/lib/bans";
+import type { Ban } from "@/lib/bans";
 import { farmToday } from "@/lib/booking/time";
 import { getVisitorHash } from "@/lib/current-visitor";
+import { getPool } from "@/lib/db/pool";
 import { getStagesPool } from "@/lib/db/stages-pool";
 import { FARM } from "@/lib/farm";
 import { logger } from "@/lib/logger";
@@ -82,6 +85,20 @@ export async function submitApplication(form: FormData): Promise<SubmitResult> {
   const fields: ApplicationFields = readApplication(form, questions);
   const errors: FieldErrors = validateApplication(fields, questions, farmToday(new Date()));
   if (Object.keys(errors).length > 0) return { errors, message: "Certaines réponses sont à corriger." };
+
+  try {
+    // Checked before the CV is stored, so nothing is kept from a refused person
+    const ban: Ban | null = await findBan(getPool(), {
+      name: `${fields.firstName} ${fields.lastName}`, email: fields.email, phone: fields.phone,
+    });
+    if (ban) {
+      logger.info("Internship application refused by the ban list", { banId: ban.id });
+      return { errors: {}, message: await getBannedMessage(getPool()) };
+    }
+  } catch (error) {
+    logger.error("Ban list could not be checked", { error });
+    return { errors: {}, message: SAVE_FAILED };
+  }
 
   let cv: StoredCv | null;
   try {

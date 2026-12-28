@@ -29,6 +29,10 @@ import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { forgetVisitors } from "../lib/auth/visitor.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
+import {
+  createBan, deleteBan, findBan, getBannedMessage, listBannedUpcoming, listBans, saveBannedMessage,
+} from "../lib/bans.ts";
+import type { Ban, Identity } from "../lib/bans.ts";
 import { getAvailability, getAvailableStarts, getSettings } from "../lib/booking/calendar.ts";
 import { sendReminders } from "../lib/booking/reminders.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
@@ -137,13 +141,13 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 15);
+  assert.equal((await migrate(url, directory)).length, 16);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
+  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "bans"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -1395,4 +1399,44 @@ test("the activity of a voucher changes for the same value only", async () => {
 
   const plain = await confirmed({ date: SATURDAY, holderToken: OTHER_TOKEN });
   await assert.rejects(changeActivity(pool, plain.publicId, { ...choice, date: SATURDAY }, NOW), code("move_not_allowed"));
+});
+
+test("one matching detail is enough to be banned", async () => {
+  const nobody: Identity = { name: "", email: "", phone: "" };
+  const id: number = await createBan(pool, { name: "Zoé Dupont-Rey", email: "zoe@example.com", phone: "079 555 44 33" }, "Impolie", NOW);
+  assert.equal((await findBan(pool, { ...nobody, name: "dupont rey ZOE" }))?.id, id);
+  assert.equal((await findBan(pool, { ...nobody, email: "zoe@example.com" }))?.id, id);
+  assert.equal((await findBan(pool, { ...nobody, phone: "+41 (0)79 555 44 33" }))?.id, id);
+  assert.equal(await findBan(pool, { name: "Zoé Dupont", email: "z@example.com", phone: "079 555 44 34" }), null);
+  assert.deepEqual((await listBans(pool))[0].createdAt, NOW);
+
+  // Details left empty never match another empty value
+  await createBan(pool, { ...nobody, email: "only@example.com" }, "", NOW);
+  assert.equal(await findBan(pool, nobody), null);
+  await assert.rejects(createBan(pool, nobody, "", NOW), AdminError);
+  await assert.rejects(createBan(pool, { ...nobody, name: "--" }, "", NOW), AdminError);
+  await assert.rejects(createBan(pool, { ...nobody, email: "only@example.com" }, "", NOW), AdminError);
+
+  await deleteBan(pool, id);
+  assert.equal(await findBan(pool, { ...nobody, name: "Zoé Dupont-Rey" }), null);
+  assert.equal((await listBans(pool)).length, 1);
+});
+
+test("a ban lists the upcoming reservations without changing them", async () => {
+  const { publicId } = await confirmed();
+  await createBan(pool, { name: "", email: "", phone: "+41 79 123 45 67" }, "", NOW);
+  await createBan(pool, { name: "Autre Personne", email: "", phone: "" }, "", NOW);
+  const bans: Ban[] = await listBans(pool);
+  const upcoming = await listBannedUpcoming(pool, bans, NOW);
+  assert.deepEqual([...upcoming.values()].map((items) => items.map((item) => item.publicId)), [[publicId]]);
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+  assert.equal((await listBannedUpcoming(pool, bans, new Date("2027-01-16T09:00:00Z"))).size, 0);
+});
+
+test("the message for banned people can be changed", async () => {
+  const usual = "Une erreur s'est produite, veuillez réessayer plus tard";
+  assert.equal(await getBannedMessage(pool), usual);
+  await saveBannedMessage(pool, "Contactez la ferme.");
+  assert.equal(await getBannedMessage(pool), "Contactez la ferme.");
+  await saveBannedMessage(pool, usual);
 });

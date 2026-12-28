@@ -85,6 +85,7 @@ Ferme les Biolles, à l'adresse indiquée ci-dessus.
 | Données de connexion et journaux techniques | Sécuriser le site |
 | Inscription à la newsletter, facultative | Envoyer des nouvelles de la ferme |
 | Candidature de stage : identité, naissance, adresse, nationalité, langue, situation, réponses, dates et CV facultatif | Examiner la candidature et contacter le candidat |
+| Liste des personnes refusées : nom, courriel ou téléphone, et motif facultatif | Refuser une réservation ou une candidature **[À VALIDER : mention et motifs acceptables]** |
 
 Le client ne doit indiquer dans le commentaire que les informations de santé nécessaires à l'accueil des participants.
 
@@ -109,6 +110,7 @@ Les données ne sont pas vendues.
 | Empreinte de l'adresse IP, contre les abus | 24 heures |
 | Candidatures de stage et CV | **[À VALIDER : durée après un refus et après un stage]** |
 | Commentaires | 12 mois après l'activité **[À VALIDER]** |
+| Liste des personnes refusées | Jusqu'au retrait par la ferme **[À VALIDER : durée maximale]** |
 | Newsletter | Jusqu'à la désinscription |
 
 ### 5. Cookies

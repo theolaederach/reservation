@@ -36,6 +36,9 @@ export type CheckoutItem = {
 /** Finds the item of this browser, null when it expired. */
 type FindItem = () => Promise<CheckoutItem | null>;
 
+/** Decides whether to turn a customer away, with the message to show, or null to go on. */
+type Refuse = (contact: ContactFields) => Promise<string | null>;
+
 const CODE_MESSAGES: Record<CodeRequestResult, string> = {
   sent: "Un nouveau code a été envoyé.",
   too_soon: "Attendez une minute avant de demander un nouveau code.",
@@ -78,11 +81,14 @@ async function sendCode(email: string): Promise<CodeRequestResult> {
  * form (FormData): submitted form.
  * findItem (FindItem): finds what the customer is about to pay.
  * expiredMessage (string): message when it no longer exists.
+ * refuse (Refuse | undefined): decides whether to turn the customer away.
  *
  * Return :
  * The messages and values to show again (Promise<ContactState>)
  */
-export async function processContact(form: FormData, findItem: FindItem, expiredMessage: string): Promise<ContactState> {
+export async function processContact(
+  form: FormData, findItem: FindItem, expiredMessage: string, refuse?: Refuse,
+): Promise<ContactState> {
   const contact: ContactFields = normaliseContact({
     name: readText(form, "name"),
     email: readText(form, "email"),
@@ -97,6 +103,9 @@ export async function processContact(form: FormData, findItem: FindItem, expired
   if (Object.keys(errors).length > 0) return { errors, message: "", values };
 
   try {
+    // Checked before the item, which a refusal may delete: a new attempt then shows the same message
+    const refusal: string | null = refuse ? await refuse(contact) : null;
+    if (refusal !== null) return { errors: {}, message: refusal, values };
     const item: CheckoutItem | null = await findItem();
     if (!item) return { errors: {}, message: expiredMessage, values };
     const customer: Customer | null = await getCurrentCustomer();

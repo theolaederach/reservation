@@ -13,6 +13,8 @@ import { describePayment, STATUS_LABELS } from "@/lib/admin/labels";
 import { getPayment, listEquivalentFormulas } from "@/lib/admin/reservations";
 import type { EquivalentFormula, Payment } from "@/lib/admin/reservations";
 import { requireAdmin } from "@/lib/admin-session";
+import { findBan } from "@/lib/bans";
+import type { Ban } from "@/lib/bans";
 import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday } from "@/lib/booking/time";
@@ -42,6 +44,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
   const { contact, status } = reservation;
   const isActive: boolean = status === "confirmed" || status === "to_reschedule";
   const { voucher } = reservation;
+  const ban: Ban | null = contact ? await findBan(getPool(), contact) : null;
   const formulas: EquivalentFormula[] = isActive ? await listEquivalentFormulas(getPool(), reservation) : [];
   const refundableCents: number = payment?.status === "paid" ? payment.amountCents - payment.refundedCents : 0;
 
@@ -65,6 +68,16 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
             {contact?.phone && <div><dt className="inline font-bold">Téléphone : </dt><dd className="inline"><a className="underline" href={`tel:${contact.phone.replace(/[^\d+]/g, "")}`}>{contact.phone}</a></dd></div>}
             {contact?.comment && <div><dt className="font-bold">Message</dt><dd className="whitespace-pre-line break-words">{contact.comment}</dd></div>}
           </dl>
+          {ban && (
+            <p className="mt-4 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">
+              Cette personne correspond à un <Link href="/admin/bannissements" className="underline">bannissement</Link>.
+            </p>
+          )}
+          {contact && !ban && (
+            <p className="mt-4 text-sm">
+              <Link href={`/admin/bannissements?reservation=${publicId}`} className="underline">Bannir cette personne</Link>
+            </p>
+          )}
         </Card>
         <div className="space-y-6">
           {payment?.status === "open" && !payment.providerId && isActive && (

@@ -16,6 +16,8 @@ import { clearAdminToken, readAdminToken, requireAdmin, writeAdminToken } from "
 import { loginAdmin } from "@/lib/auth/admin";
 import type { LoginResult } from "@/lib/auth/admin";
 import { deleteSession } from "@/lib/auth/sessions";
+import { findBan } from "@/lib/bans";
+import type { Ban } from "@/lib/bans";
 import { getSettings } from "@/lib/booking/calendar";
 import { normaliseContact, validateContact } from "@/lib/booking/contact";
 import type { ContactFields } from "@/lib/booking/contact";
@@ -345,6 +347,10 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
   const isPaid: boolean = form.has("isPaid");
   let publicId: string;
   try {
+    const ban: Ban | null = form.has("ignoresBan") ? null : await findBan(getPool(), contact);
+    if (ban) {
+      return failure(`Cette personne correspond à un bannissement${ban.reason && ` (motif : ${ban.reason})`}. Cochez la case pour réserver quand même.`);
+    }
     publicId = await createByAdmin(getPool(), {
       activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, priceCents, isPaid,
       allowClose: form.has("allowClose"),

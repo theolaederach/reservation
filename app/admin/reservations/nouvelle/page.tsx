@@ -68,6 +68,7 @@ export default async function NewReservationPage() {
           </div>
           <Checkbox name="isPaid">Déjà payé</Checkbox>
           <Checkbox name="allowClose">Accepter moins que la marge habituelle</Checkbox>
+          <Checkbox name="ignoresBan">Réserver même si la personne est bannie</Checkbox>
           <p className="text-sm">Les horaires d&apos;ouverture et les âges acceptés ne sont pas vérifiés. Avec une adresse courriel, le client reçoit une confirmation.</p>
         </AdminForm>
       </Card>
