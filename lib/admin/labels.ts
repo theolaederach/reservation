@@ -12,17 +12,19 @@ export const STATUS_LABELS: Record<ReservationStatus, string> = {
  *
  * Args :
  * payment (Payment | null): payment to describe.
+ * hasVoucher (boolean): true when a voucher pays a part or everything.
  *
  * Return :
  * The description (string)
  */
-export function describePayment(payment: Payment | null): string {
-  if (!payment) return "Aucun paiement";
+export function describePayment(payment: Payment | null, hasVoucher: boolean = false): string {
+  if (!payment) return hasVoucher ? "Payé par bon" : "Aucun paiement";
   const place: string = payment.providerId ? "en ligne" : "sur place";
   let text: string = `Non abouti (${payment.status})`;
   if (payment.status === "paid") text = `Payé ${place}`;
   else if (["open", "pending"].includes(payment.status)) text = payment.providerId ? "Paiement en cours" : "À payer sur place";
   if (payment.refundedCents > 0) text += `, ${formatPrice(payment.refundedCents)} remboursés`;
+  if (hasVoucher) text += ", avec un bon";
   return payment.isTest ? `${text} (test)` : text;
 }
 

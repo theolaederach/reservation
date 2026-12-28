@@ -9,7 +9,7 @@ import type { EntryKind } from "@/lib/admin/calendar";
 import { AdminError, readAmount, readCount, readText, readTime, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import {
-  cancelReservation, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+  cancelReservation, changeActivity, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "@/lib/admin/reservations";
 import type { Payment } from "@/lib/admin/reservations";
 import { clearAdminToken, readAdminToken, requireAdmin, writeAdminToken } from "@/lib/admin-session";
@@ -99,6 +99,20 @@ async function notifyChange(publicId: string, notice: ChangeNotice): Promise<str
 }
 
 /**
+ * Find the voucher that a cancellation gave back.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The code, undefined when there is none or it stays used (Promise<string | undefined>)
+ */
+async function getReturnedCode(publicId: string): Promise<string | undefined> {
+  const voucher = (await getReservation(getPool(), publicId))?.voucher;
+  return voucher?.isReturned ? voucher.code : undefined;
+}
+
+/**
  * Open the panel with the shared password.
  *
  * Args :
@@ -166,6 +180,36 @@ export async function moveReservation(publicId: string, form: FormData): Promise
 }
 
 /**
+ * Change the activity of a reservation made with a voucher, for the same value.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ * form (FormData): new activity with its duration, date and time.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function changeReservationActivity(publicId: string, form: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const startMinute: number = readTime(form, "start");
+  // The choice is written as "activity-duration"
+  const [activityId, durationMinutes] = (readText(form, "formula").match(/^(\d{1,9})-(\d{1,4})$/) ?? []).slice(1).map(Number);
+  if (Number.isNaN(startMinute) || !activityId || !durationMinutes) return failure("Indiquez l'activité et l'heure.");
+  try {
+    await changeActivity(getPool(), publicId, {
+      activityId, durationMinutes, date: readText(form, "date"), startMinute, allowClose: form.has("allowClose"),
+    });
+    refreshCalendarLater();
+    const mail: string = await notifyChange(publicId, { kind: "activity_changed" });
+    refresh();
+    return { isOk: true, message: `Activité modifiée. ${mail}` };
+  } catch (error) {
+    if (error instanceof BookingError && error.code === "no_rate") return failure("Cette activité n'a pas la même valeur que le bon.");
+    return explain(error);
+  }
+}
+
+/**
  * Cancel for the farm and ask the customer to agree on another date.
  *
  * Args :
@@ -192,16 +236,17 @@ export async function postponeReservation(publicId: string): Promise<ActionResul
  *
  * Args :
  * publicId (string): public identifier of the reservation.
+ * form (FormData): tells whether the voucher can be used again.
  *
  * Return :
  * The result to display (Promise<ActionResult>)
  */
-export async function cancelByAdmin(publicId: string): Promise<ActionResult> {
+export async function cancelByAdmin(publicId: string, form: FormData): Promise<ActionResult> {
   await requireAdmin();
   try {
-    if (!(await cancelReservation(getPool(), publicId))) throw new BookingError("move_not_allowed");
+    if (!(await cancelReservation(getPool(), publicId, form.has("returnsVoucher")))) throw new BookingError("move_not_allowed");
     refreshCalendarLater();
-    const mail: string = await notifyChange(publicId, { kind: "cancelled" });
+    const mail: string = await notifyChange(publicId, { kind: "cancelled", returnedCode: await getReturnedCode(publicId) });
     refresh();
     return { isOk: true, message: `Réservation annulée. ${mail}` };
   } catch (error) {
@@ -232,10 +277,11 @@ export async function refundReservation(publicId: string, form: FormData): Promi
     if (result === "unknown") {
       return failure("Mollie n'a pas répondu clairement. Vérifiez dans Mollie si le remboursement existe avant de réessayer.");
     }
-    const isCancelled: boolean = form.has("cancel") && (await cancelReservation(getPool(), publicId));
+    const isCancelled: boolean = form.has("cancel") && (await cancelReservation(getPool(), publicId, form.has("returnsVoucher")));
     refreshCalendarLater();
     const mail: string = await notifyChange(publicId, {
       kind: "refunded", amountCents, isOnline: payment.providerId !== null, isCancelled,
+      returnedCode: await getReturnedCode(publicId),
     });
     refresh();
     return {

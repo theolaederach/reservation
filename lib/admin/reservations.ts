@@ -6,8 +6,8 @@ import type { ContactFields } from "../booking/contact.ts";
 import { BookingError } from "../booking/errors.ts";
 import { countPeople, getQuotes, isValidParty } from "../booking/pricing.ts";
 import type { Party } from "../booking/pricing.ts";
-import { getReminderAfterMove, getRates } from "../booking/reservations.ts";
-import type { ReservationStatus } from "../booking/reservations.ts";
+import { getReminderAfterMove, getRates, getReservation } from "../booking/reservations.ts";
+import type { Reservation, ReservationStatus } from "../booking/reservations.ts";
 import { farmToday, isValidDate } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
 import { logger } from "../logger.ts";
@@ -37,7 +37,10 @@ export type ReservationLine = {
   people: number;
   priceCents: number;
   payment: Payment | null;
+  hasVoucher: boolean;
 };
+
+export type EquivalentFormula = { activityId: number; title: string; durationMinutes: number };
 
 export type ManualBooking = {
   activityId: number;
@@ -51,7 +54,7 @@ export type ManualBooking = {
   allowClose: boolean;
 };
 
-const PAYMENT_COLUMNS = `p.id AS payment_id, p.mollie_id, p.status AS payment_status, p.amount_cents, p.refunded_cents, p.is_test`;
+export const PAYMENT_COLUMNS = `p.id AS payment_id, p.mollie_id, p.status AS payment_status, p.amount_cents, p.refunded_cents, p.is_test`;
 const PAYMENT_JOIN = "LEFT JOIN payments p ON p.id = (SELECT MAX(id) FROM payments WHERE reservation_id = r.id)";
 
 /**
@@ -63,7 +66,7 @@ const PAYMENT_JOIN = "LEFT JOIN payments p ON p.id = (SELECT MAX(id) FROM paymen
  * Return :
  * The payment, or null when there is none (Payment | null)
  */
-function toPayment(row: RowDataPacket): Payment | null {
+export function toPayment(row: RowDataPacket): Payment | null {
   if (row.payment_id === null) return null;
   return {
     id: row.payment_id, providerId: row.mollie_id, status: row.payment_status, amountCents: row.amount_cents,
@@ -114,7 +117,7 @@ export async function listReservations(
     publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
     endMinute: row.end_minute, name: row.contact_name ?? "", phone: row.contact_phone ?? "",
     people: row.babies + row.children + row.juniors + row.teens + row.adults, priceCents: row.price_cents,
-    payment: toPayment(row),
+    payment: toPayment(row), hasVoucher: row.voucher_id !== null,
   }));
 }
 
@@ -242,16 +245,108 @@ export async function postponeByFarm(pool: Pool, publicId: string, now: Date = n
  * Args :
  * pool (Pool): database pool.
  * publicId (string): public identifier of the reservation.
+ * returnsVoucher (boolean): true to let the customer use their voucher again.
  *
  * Return :
  * True when the reservation changed (Promise<boolean>)
  */
-export async function cancelReservation(pool: Pool, publicId: string): Promise<boolean> {
+export async function cancelReservation(pool: Pool, publicId: string, returnsVoucher: boolean = false): Promise<boolean> {
   const [result] = await pool.query<ResultSetHeader>(
-    "UPDATE reservations SET status = 'cancelled' WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule')",
-    [publicId],
+    `UPDATE reservations SET status = 'cancelled', voucher_returned = (? AND voucher_id IS NOT NULL)
+     WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule')`,
+    [returnsVoucher, publicId],
   );
   return result.affectedRows > 0;
+}
+
+/**
+ * Compute the value to keep when the activity of a voucher changes.
+ *
+ * Args :
+ * priceCents (number): full price of the reservation.
+ * voucherCents (number): value of the voucher.
+ *
+ * Return :
+ * The highest of both, so extras already paid are never lost (number)
+ */
+const getTargetCents = (priceCents: number, voucherCents: number): number => Math.max(priceCents, voucherCents);
+
+/**
+ * List the activities that a customer can take instead, for the same value and group.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * reservation (Reservation): reservation made with an activity voucher.
+ *
+ * Return :
+ * The other activities and durations, none without such a voucher (Promise<EquivalentFormula[]>)
+ */
+export async function listEquivalentFormulas(
+  db: Queryable, { priceCents, voucher, party, activityId, startMinute, endMinute }:
+  Pick<Reservation, "priceCents" | "voucher" | "party" | "activityId" | "startMinute" | "endMinute">,
+): Promise<EquivalentFormula[]> {
+  if (voucher?.kind !== "activity") return [];
+  const targetCents: number = getTargetCents(priceCents, voucher.valueCents);
+  const [activities] = await db.query<RowDataPacket[]>("SELECT id, title FROM activities WHERE is_active ORDER BY position, id");
+  const formulas: EquivalentFormula[] = [];
+  for (const activity of activities) {
+    for (const quote of getQuotes(await getRates(db, activity.id), party)) {
+      const isCurrent: boolean = activity.id === activityId && quote.durationMinutes === endMinute - startMinute;
+      if (quote.priceCents === targetCents && !isCurrent) {
+        formulas.push({ activityId: activity.id, title: activity.title, durationMinutes: quote.durationMinutes });
+      }
+    }
+  }
+  return formulas;
+}
+
+/**
+ * Change the activity of a reservation made with a voucher, for the same value.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * choice (object): new activity, duration, date and start. allowClose accepts less than the usual margin.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function changeActivity(
+  pool: Pool, publicId: string,
+  choice: { activityId: number; durationMinutes: number; date: string; startMinute: number; allowClose: boolean },
+  now: Date = new Date(),
+): Promise<void> {
+  const { activityId, durationMinutes, date, startMinute } = choice;
+  const endMinute: number = startMinute + durationMinutes;
+  if (!isValidDate(date) || date < farmToday(now) || !(endMinute <= 1440)) throw new BookingError("invalid_request");
+  await withTransaction(pool, async (connection) => {
+    await lockDate(connection, date);
+    await connection.query("SELECT id FROM reservations WHERE public_id = ? FOR UPDATE", [publicId]);
+    const reservation: Reservation | null = await getReservation(connection, publicId);
+    if (!reservation?.voucher || !["confirmed", "to_reschedule"].includes(reservation.status)) {
+      throw new BookingError("move_not_allowed");
+    }
+    const formulas: EquivalentFormula[] = await listEquivalentFormulas(connection, reservation);
+    if (!formulas.some((formula) => formula.activityId === activityId && formula.durationMinutes === durationMinutes)) {
+      throw new BookingError("no_rate");
+    }
+    await checkPeriod(connection, date, startMinute, endMinute, choice.allowClose, now, reservation.id);
+    // The customer pays nothing more: a value left by a smaller group is covered by the voucher
+    const addedCents: number =
+      getTargetCents(reservation.priceCents, reservation.voucher.valueCents) - reservation.priceCents;
+    // The programme belongs to the previous activity
+    await connection.query("DELETE FROM reservation_options WHERE reservation_id = ?", [reservation.id]);
+    await connection.query(
+      `UPDATE reservations SET activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+         price_cents = price_cents + ?, voucher_cents = voucher_cents + ?, calendar_sequence = calendar_sequence + 1,
+         reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
+      [
+        activityId, date, startMinute, endMinute, addedCents, addedCents, getReminderAfterMove(date, startMinute, now),
+        reservation.id,
+      ],
+    );
+  });
 }
 
 /**

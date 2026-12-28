@@ -18,9 +18,13 @@ import {
   addBlock, addClosure, countReservations, getLastCalendarRead, listEntries, listOnlineBlocks, removeEntry, saveSpecialPeriod,
 } from "../lib/admin/calendar.ts";
 import {
-  cancelReservation, createByAdmin, getPayment, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+  cancelReservation, changeActivity, createByAdmin, getPayment, listEquivalentFormulas, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "../lib/admin/reservations.ts";
 import type { ManualBooking, Payment } from "../lib/admin/reservations.ts";
+import {
+  createVoucher, getVoucherPayment, listVouchers, refundVoucher, setVoucherDisabled, updateVoucher,
+} from "../lib/admin/vouchers.ts";
+import type { ManualVoucher, VoucherView } from "../lib/admin/vouchers.ts";
 import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.ts";
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { forgetVisitors } from "../lib/auth/visitor.ts";
@@ -53,7 +57,14 @@ import {
 } from "../lib/newsletter/newsletters.ts";
 import { sendNewsletters } from "../lib/newsletter/send.ts";
 import { countSubscribers, ensureCustomer, isSubscribed, setSubscription } from "../lib/newsletter/subscription.ts";
-import { processPendingPayments, startPayment, syncPayment } from "../lib/payments/payments.ts";
+import {
+  confirmWithVoucher, processPendingPayments, startPayment, startVoucherPayment, syncPayment,
+} from "../lib/payments/payments.ts";
+import { findUsableVoucher, getVoucher } from "../lib/vouchers/lookup.ts";
+import type { Voucher } from "../lib/vouchers/lookup.ts";
+import {
+  attachBuyer, createDraft, getActiveDraft, listCustomerVouchers, saveBuyer,
+} from "../lib/vouchers/purchase.ts";
 
 const url: string = process.env.TEST_DATABASE_URL ?? "";
 const databaseName: string = url ? new URL(url).pathname.slice(1) : "";
@@ -126,13 +137,13 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 14);
+  assert.equal((await migrate(url, directory)).length, 15);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
 });
 
 beforeEach(async () => {
-  for (const table of ["newsletters", "payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
+  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -1141,4 +1152,247 @@ test("a new address gets one account, subscribed only on request", async () => {
   await setSubscription(pool, userId, true, NOW);
   assert.deepEqual([await isSubscribed(pool, userId), await isSubscribed(pool, otherId)], [true, false]);
   assert.equal(await countSubscribers(pool), 1);
+});
+
+const VOUCHER: ManualVoucher = {
+  formula: { activityId: 1, durationMinutes: 60, party: PARTY }, valueCents: null, isGift: false, name: "Paul",
+  email: "paul@example.com", phone: "", recipientMessage: "Joyeux anniversaire", farmNote: "Payé en espèces", expiresOn: null,
+};
+const OTHER_TOKEN = "b".repeat(64);
+
+/**
+ * Create a voucher in the panel and read it.
+ *
+ * Args :
+ * changes (Partial<ManualVoucher>): differences from the default voucher.
+ *
+ * Return :
+ * The voucher and its code (Promise<{ voucher: Voucher; code: string }>)
+ */
+async function voucherWith(changes: Partial<ManualVoucher> = {}): Promise<{ voucher: Voucher; code: string }> {
+  const voucher = (await getVoucher(pool, await createVoucher(pool, { ...VOUCHER, ...changes }, NOW), NOW)) as Voucher;
+  return { voucher, code: voucher.code as string };
+}
+
+/**
+ * Book with a voucher that pays everything.
+ *
+ * Args :
+ * changes (Partial<HoldRequest>): differences from the default request.
+ *
+ * Return :
+ * The reservation and customer identifiers (Promise<{ publicId: string; userId: number }>)
+ */
+async function bookedWith(changes: Partial<HoldRequest>): Promise<{ publicId: string; userId: number }> {
+  const result = await verified(changes);
+  await confirmWithVoucher(pool, result.publicId, changes.holderToken ?? TOKEN, async () => {}, NOW);
+  return result;
+}
+
+/**
+ * Buy a voucher online, up to the payment page.
+ *
+ * Return :
+ * The voucher and buyer identifiers (Promise<{ publicId: string; userId: number }>)
+ */
+async function buying(): Promise<{ publicId: string; userId: number }> {
+  const publicId: string = await createDraft(
+    pool, { slug: "visite", durationMinutes: 60, party: PARTY, recipientMessage: "Bravo <b>", holderToken: TOKEN }, NOW,
+  );
+  await saveBuyer(pool, publicId, TOKEN, { name: "Marie", email: "marie@example.com", phone: "0791234567", comment: "Note" }, false, NOW);
+  const userId: number = await attachBuyer(pool, publicId, TOKEN, "marie@example.com", NOW);
+  await startVoucherPayment(pool, providerWith("open"), publicId, TOKEN, NOW);
+  return { publicId, userId };
+}
+
+const viewOf = async (view: VoucherView, now: Date = NOW): Promise<number> => (await listVouchers(pool, view, "", now)).length;
+
+test("a paid voucher gets one code and each email leaves once, even in parallel", async () => {
+  process.env.MAIL_NOTIFY = "farm@example.com";
+  const { publicId, userId } = await buying();
+  assert.equal((await getVoucher(pool, publicId))?.code, null);
+  assert.equal(await getActiveDraft(pool, TOKEN, NOW), null);
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  await Promise.all(Array.from({ length: 5 }, () => syncPayment(pool, providerWith("paid"), PAYMENT_ID, send)));
+  const voucher = (await getVoucher(pool, publicId)) as Voucher;
+  assert.deepEqual([voucher.status, voucher.valueCents, voucher.farmNote], ["active", 8000, "Note"]);
+  assert.deepEqual(mails.map((mail) => mail.to).sort(), ["farm@example.com", "marie@example.com"]);
+  const own: Mail | undefined = mails.find((mail) => mail.to === "marie@example.com");
+  assert.ok(own?.text.includes(voucher.code as string) && own.html.includes("Bravo &lt;b&gt;"));
+  assert.ok(!own?.text.includes("Note"));
+  assert.deepEqual((await listCustomerVouchers(pool, userId)).map((item) => item.publicId), [publicId]);
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, send);
+  assert.equal((await getVoucher(pool, publicId))?.code, voucher.code);
+  assert.equal(mails.length, 2);
+});
+
+test("a failed purchase gives no code, late money still does", async () => {
+  delete process.env.MAIL_NOTIFY;
+  const { publicId } = await buying();
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => assert.fail("no email expected"));
+  assert.deepEqual([(await getVoucher(pool, publicId))?.status, (await getVoucher(pool, publicId))?.code], ["released", null]);
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  assert.equal((await getVoucher(pool, publicId))?.status, "active");
+});
+
+test("the recurring task recovers purchases and deletes unpaid ones", async () => {
+  delete process.env.MAIL_NOTIFY;
+  const { publicId } = await buying();
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), async () => {}, NOW)).checked, 1);
+  assert.equal((await getVoucher(pool, publicId))?.status, "active");
+  await createDraft(pool, { slug: "visite", durationMinutes: 60, party: PARTY, recipientMessage: "", holderToken: OTHER_TOKEN }, NOW);
+  assert.equal((await deleteExpiredData(pool, minutesLater(31 * 24 * 60))).vouchers, 1);
+  assert.equal((await getVoucher(pool, publicId))?.status, "active");
+});
+
+test("a purchase needs a real formula and a verified address", async () => {
+  const draft = { slug: "visite", durationMinutes: 60, party: PARTY, recipientMessage: "", holderToken: TOKEN };
+  await assert.rejects(createDraft(pool, { ...draft, durationMinutes: 45 }, NOW), code("invalid_request"));
+  await assert.rejects(createDraft(pool, { ...draft, recipientMessage: "a".repeat(301) }, NOW), code("invalid_request"));
+  const publicId: string = await createDraft(pool, draft, NOW);
+  await assert.rejects(startVoucherPayment(pool, providerWith("open"), publicId, TOKEN, NOW), code("hold_expired"));
+  await assert.rejects(startVoucherPayment(pool, providerWith("open"), publicId, OTHER_TOKEN, NOW), code("hold_expired"));
+});
+
+test("a voucher bought with a simulated payment is refused in live mode", async () => {
+  delete process.env.MAIL_NOTIFY;
+  const key: string | undefined = process.env.MOLLIE_API_KEY;
+  const { publicId } = await buying();
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  const typed: string = (await getVoucher(pool, publicId))?.code ?? "";
+  try {
+    process.env.MOLLIE_API_KEY = "test_abc";
+    assert.ok("voucher" in (await findUsableVoucher(pool, typed, null, NOW)));
+    process.env.MOLLIE_API_KEY = "live_abc";
+    assert.deepEqual(await findUsableVoucher(pool, typed, null, NOW), { refusal: "test" });
+  } finally {
+    if (key === undefined) delete process.env.MOLLIE_API_KEY;
+    else process.env.MOLLIE_API_KEY = key;
+  }
+});
+
+test("only one of many simultaneous bookings uses a voucher", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const attempts = await Promise.allSettled(OPEN_DATES.map((date, index) =>
+    createHold(pool, request({ date, voucherCode, holderToken: String(index).padStart(32, "0") }), NOW)));
+  assert.equal(attempts.filter((attempt) => attempt.status === "fulfilled").length, 1);
+  for (const attempt of attempts) if (attempt.status === "rejected") assert.equal(attempt.reason.code, "voucher_unusable");
+});
+
+test("an expired hold gives the voucher back, and its own browser can choose again", async () => {
+  const { code: voucherCode } = await voucherWith();
+  await createHold(pool, request({ voucherCode }), NOW);
+  await createHold(pool, request({ voucherCode, startMinute: 660 }), NOW);
+  assert.ok("voucher" in (await findUsableVoucher(pool, voucherCode, TOKEN, NOW)));
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, OTHER_TOKEN, NOW), { refusal: "in_use" });
+  await createHold(pool, request({ voucherCode, date: SATURDAY, holderToken: OTHER_TOKEN }), minutesLater(15));
+});
+
+test("a voucher confirms without payment and works once", async () => {
+  process.env.MAIL_NOTIFY = "farm@example.com";
+  const { voucher, code: voucherCode } = await voucherWith();
+  const { publicId } = await verified({ voucherCode });
+  await assert.rejects(confirmWithVoucher(pool, publicId, OTHER_TOKEN, async () => {}, NOW), code("hold_expired"));
+  // A mail failure never undoes the booking, the recurring task tries again
+  await confirmWithVoucher(pool, publicId, TOKEN, async () => { throw new Error("SMTP down"); }, NOW);
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), send, NOW)).checked, 1);
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), send, NOW)).checked, 0);
+  assert.equal(mails.length, 2);
+  await assert.rejects(createHold(pool, request({ voucherCode, date: SATURDAY }), NOW), code("voucher_unusable"));
+  assert.deepEqual([await viewOf("valid"), await viewOf("used")], [0, 1]);
+  await assert.rejects(setVoucherDisabled(pool, voucher.publicId, true, NOW), AdminError);
+  await assert.rejects(refundVoucher(pool, providerWith("paid"), voucher.publicId, NOW), AdminError);
+});
+
+test("extras are paid online, a smaller formula costs nothing", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const { publicId } = await verified({ voucherCode, durationMinutes: 90 });
+  await assert.rejects(confirmWithVoucher(pool, publicId, TOKEN, async () => {}, NOW), code("hold_expired"));
+  const amounts: number[] = [];
+  const provider: PaymentProvider = {
+    ...providerWith("open"),
+    create: async (payment) => { amounts.push(payment.amountCents); return providerWith("open").create(payment); },
+  };
+  await startPayment(pool, provider, publicId, TOKEN, NOW);
+  assert.deepEqual(amounts, [4000]);
+
+  const { code: large } = await voucherWith({ formula: { activityId: 1, durationMinutes: 120, party: PARTY } });
+  const smaller = await bookedWith({ voucherCode: large, date: SATURDAY, holderToken: OTHER_TOKEN });
+  const reservation = await getReservation(pool, smaller.publicId);
+  assert.deepEqual([reservation?.priceCents, reservation?.voucher?.coveredCents], [8000, 8000]);
+});
+
+test("a voucher follows its activity, its end date and its state", async () => {
+  const { voucher, code: voucherCode } = await voucherWith({ expiresOn: FRIDAY });
+  await assert.rejects(createHold(pool, request({ voucherCode, slug: "alpagas" }), NOW), code("voucher_unusable"));
+  await assert.rejects(createHold(pool, request({ voucherCode, date: SATURDAY }), NOW), code("voucher_too_late"));
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, null, minutesLater(6 * 24 * 60)), { refusal: "expired" });
+  assert.equal(await viewOf("expired", minutesLater(6 * 24 * 60)), 1);
+  await setVoucherDisabled(pool, voucher.publicId, true, NOW);
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, null, NOW), { refusal: "disabled" });
+  await setVoucherDisabled(pool, voucher.publicId, false, NOW);
+  await updateVoucher(pool, voucher.publicId, { expiresOn: SATURDAY, recipientMessage: "", farmNote: "" }, NOW);
+  const { publicId, userId } = await bookedWith({ voucherCode });
+  // The customer cannot escape the end date by moving, unless the farm cancelled
+  await assert.rejects(moveByCustomer(pool, publicId, userId, "2027-01-20", 600, NOW), code("voucher_too_late"));
+  await postponeByFarm(pool, publicId, NOW);
+  await moveByCustomer(pool, publicId, userId, "2027-01-20", 600, NOW);
+  assert.deepEqual(await findUsableVoucher(pool, "ABCD", null, NOW), { refusal: "unknown" });
+});
+
+test("a discount works on any activity and never pays anything back", async () => {
+  const { code: voucherCode } = await voucherWith({ formula: null, valueCents: 2000, isGift: true });
+  const { publicId } = await verified({ voucherCode, slug: "alpagas" });
+  assert.equal((await getReservation(pool, publicId))?.voucher?.coveredCents, 2000);
+  const { voucher, code: large } = await voucherWith({ formula: null, valueCents: 50000, isGift: true });
+  const free = await bookedWith({ voucherCode: large, date: SATURDAY, holderToken: OTHER_TOKEN });
+  assert.equal((await getReservation(pool, free.publicId))?.voucher?.coveredCents, 8000);
+  assert.equal(await getVoucherPayment(pool, voucher.id), null);
+  await assert.rejects(voucherWith({ formula: null, valueCents: 0 }), AdminError);
+  await assert.rejects(voucherWith({ formula: { activityId: 1, durationMinutes: 45, party: PARTY } }), AdminError);
+});
+
+test("the farm decides whether a cancellation gives the voucher back", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const kept = await bookedWith({ voucherCode });
+  await cancelReservation(pool, kept.publicId, true);
+  const lost = await bookedWith({ voucherCode });
+  await cancelReservation(pool, lost.publicId);
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, null, NOW), { refusal: "used" });
+});
+
+test("a refunded voucher stops working, a refusal by Mollie keeps it", async () => {
+  delete process.env.MAIL_NOTIFY;
+  const { publicId } = await buying();
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  const failing = (error: Error): PaymentProvider => ({ ...providerWith("paid"), refund: async () => { throw error; } });
+  await assert.rejects(refundVoucher(pool, failing(new PaymentRefusedError("no balance")), publicId, NOW), AdminError);
+  assert.equal((await getVoucher(pool, publicId))?.isDisabled, false);
+  // Nobody knows whether the money left, so the voucher stays blocked
+  await assert.rejects(refundVoucher(pool, failing(new Error("timeout")), publicId, NOW), AdminError);
+  assert.equal((await getVoucher(pool, publicId))?.isDisabled, true);
+  assert.equal(await refundVoucher(pool, providerWith("paid"), publicId, NOW), 8000);
+  await assert.rejects(refundVoucher(pool, providerWith("paid"), publicId, NOW), AdminError);
+  await assert.rejects(setVoucherDisabled(pool, publicId, false, NOW), AdminError);
+});
+
+test("the activity of a voucher changes for the same value only", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const { publicId } = await bookedWith({ voucherCode });
+  const before = (await getReservation(pool, publicId))!;
+  const formulas = await listEquivalentFormulas(pool, before);
+  assert.ok(formulas.some((formula) => formula.activityId === 4 && formula.durationMinutes === 60));
+  assert.ok(!formulas.some((formula) => formula.activityId === 1));
+  const choice = { activityId: 4, durationMinutes: 60, date: FRIDAY, startMinute: 600, allowClose: false };
+  await assert.rejects(changeActivity(pool, publicId, { ...choice, activityId: 5, durationMinutes: 90 }, NOW), code("no_rate"));
+  await changeActivity(pool, publicId, choice, NOW);
+  const changed = await getReservation(pool, publicId);
+  assert.deepEqual([changed?.slug, changed?.priceCents, changed?.calendarSequence], ["alpagas", 8000, 1]);
+
+  const plain = await confirmed({ date: SATURDAY, holderToken: OTHER_TOKEN });
+  await assert.rejects(changeActivity(pool, plain.publicId, { ...choice, date: SATURDAY }, NOW), code("move_not_allowed"));
 });

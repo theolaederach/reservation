@@ -32,7 +32,7 @@ alex.l@fermelesbiolles.ch, +41 76 822 97 09
 ### 5. Déplacement par le client
 
 - Le client peut déplacer sa réservation une fois, jusqu'à 4 heures avant l'activité. La nouvelle date doit être à au moins 12 heures.
-- L'activité, la durée et le groupe restent identiques.
+- L'activité, la durée et le groupe restent identiques. Pour une réservation faite avec un bon, voir le point 10.
 - Le site ne propose pas de remboursement automatique. Toute demande doit être adressée à la ferme.
 
 ### 6. Absence ou empêchement tardif
@@ -56,6 +56,17 @@ alex.l@fermelesbiolles.ch, +41 76 822 97 09
 
 Le droit suisse s'applique. Les fors impératifs prévus par la loi sont réservés. **[À VALIDER : for souhaité.]**
 
+### 10. Bons
+
+Cette section est déjà publiée sur `/conditions`.
+
+- Un bon est valable 2 ans dès son achat. L'activité doit avoir lieu avant cette échéance. **[À VALIDER : une validité courte peut être contestable.]**
+- Un bon s'utilise en une seule fois, pour une seule réservation. Si l'activité choisie coûte moins que le bon, la différence n'est pas rendue.
+- Il est possible d'ajouter des personnes ou du temps lors de la réservation, en payant la différence.
+- Les bons ne sont pas remboursés. **[À VALIDER : que se passe-t-il si la ferme ne peut plus fournir l'activité ?]**
+- L'activité peut être changée jusqu'au jour même, si la nouvelle activité a la même valeur que le bon et selon les disponibilités. Il faut prévenir la ferme avant la visite, par courriel ou par message.
+- Le code donne droit au bon : la première personne qui le saisit peut l'utiliser.
+
 ## Politique de confidentialité
 
 ### 1. Responsable du traitement
@@ -69,6 +80,7 @@ Ferme les Biolles, à l'adresse indiquée ci-dessus.
 | Nom, courriel, téléphone | Gérer la réservation et contacter le client |
 | Activité, date, nombre de personnes et tranches d'âge | Préparer l'activité et calculer le prix |
 | Commentaire facultatif | Adapter l'activité |
+| Bon : acheteur, code, contenu, message au bénéficiaire et remarque facultatifs | Créer, envoyer et utiliser le bon |
 | État et référence du paiement | Confirmer, comptabiliser ou rembourser |
 | Données de connexion et journaux techniques | Sécuriser le site |
 | Inscription à la newsletter, facultative | Envoyer des nouvelles de la ferme |
@@ -91,7 +103,8 @@ Les données ne sont pas vendues.
 | Données | Durée |
 | --- | --- |
 | Réservations et pièces comptables | 10 ans |
-| Réservations non payées | 30 jours **[À VALIDER]** |
+| Bons payés | 10 ans **[À VALIDER]** |
+| Réservations et bons non payés | 30 jours **[À VALIDER]** |
 | Codes de connexion (valables 10 minutes) | 1 heure |
 | Empreinte de l'adresse IP, contre les abus | 24 heures |
 | Candidatures de stage et CV | **[À VALIDER : durée après un refus et après un stage]** |

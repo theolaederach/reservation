@@ -7,7 +7,9 @@ export type BookingErrorCode =
   | "too_many_holds"
   | "hold_expired"
   | "reservation_not_found"
-  | "move_not_allowed";
+  | "move_not_allowed"
+  | "voucher_unusable"
+  | "voucher_too_late";
 
 /** Expected refusal that the interface can explain to the customer. */
 export class BookingError extends Error {

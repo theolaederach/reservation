@@ -74,7 +74,7 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
                 </span>
                 <span className="text-sm sm:text-right">
                   <strong className="block">{STATUS_LABELS[line.status]}</strong>
-                  {formatPrice(line.priceCents)}, {describePayment(line.payment)}
+                  {formatPrice(line.priceCents)}, {describePayment(line.payment, line.hasVoucher)}
                 </span>
               </Link>
             </li>

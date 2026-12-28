@@ -71,6 +71,7 @@ The tests erase `reservation_test` and `stages_test`, never the development data
 | `lib/admin/` | Admin panel: reservations, calendar, activities, photos and settings |
 | `lib/auth/` | Login codes and sessions |
 | `lib/payments/` | Mollie calls and payment results |
+| `lib/vouchers/` | Codes, value, purchase and state of the vouchers |
 | `lib/mail/` | Email content and sending |
 | `lib/newsletter/` | Subscriptions, drafts and sending of the newsletters |
 | `lib/farm-calendar/` | Reservations copied to the farm's online calendar |
@@ -110,6 +111,17 @@ Connect the phone to the same network and open the `Network` address shown by `n
 ### Customer area
 
 At `/mes-reservations`, customers sign in with their email and a code. They can move a booking once, up to 4 hours before, or choose a new date after a cancellation by the farm. The answer is the same for an unknown address, so nobody can check who booked.
+
+### Vouchers
+
+Customers buy a voucher for an activity at `/bons/offrir`, and use its code at `/bons`. The farm creates others in `/admin/bons`: activity vouchers, or discounts in CHF.
+
+- A voucher works once. The customer pays any extra online, and gets nothing back when the booking costs less.
+- An activity voucher guarantees its formula: a later price increase costs nothing.
+- The state "used" is never stored: it comes from the reservation that refers to the voucher. An expired hold therefore gives it back.
+- When a reservation is cancelled for good, the admin chooses whether the voucher works again.
+- To change the activity, the customer contacts the farm. The reservation page of the panel only offers activities of the same value.
+- A voucher bought in Mollie's test mode is refused in live mode. Discounts and vouchers created in the panel are not: disable the ones made for tests before going live.
 
 ### Farm calendar
 
@@ -235,11 +247,11 @@ In the Manager, open **Outils avancés** > **Planificateur de tâches** and call
 https://reservation.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
-It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. It also deletes expired sessions, login codes after 1 hour, and unpaid reservations after 30 days. Slot availability does not depend on it: expired holds are ignored on each request.
+It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. It also deletes expired sessions, login codes after 1 hour, and unpaid reservations and vouchers after 30 days. Slot availability does not depend on it: expired holds are ignored on each request.
 
 ### 7. Check, then go live _(planned)_
 
-1. In test mode, try a successful, a failed and an abandoned payment, then a move and an admin refund.
+1. In test mode, try a successful, a failed and an abandoned payment, then a move and an admin refund. Buy a voucher and use it.
 2. Check that the confirmation and reminder emails arrive.
 3. Hold a slot from two different networks, such as Wi-Fi and mobile data. `SELECT COUNT(DISTINCT visitor_hash) FROM reservations` must return 2. With 1, all visitors share the same limits: do not go live. With 0, the limits do not apply.
 4. Complete the launch checklist in [`docs/TODO.md`](docs/TODO.md).

@@ -5,29 +5,31 @@ import type { Pool, ResultSetHeader } from "mysql2/promise";
  *
  * Args :
  * pool (Pool): database pool.
- * reservationId (number): reservation concerned by the email.
+ * id (number): reservation or voucher concerned by the email.
  * column (string): column that records the sending.
  * send (function): sends the email.
+ * table (string): table of the row, reservations by default.
  *
  * Return :
  * Nothing (Promise<void>)
  */
 export async function sendOnce(
   pool: Pool,
-  reservationId: number,
+  id: number,
   column: "confirmation_sent_at" | "farm_notified_at" | "reminder_sent_at",
   send: () => Promise<void>,
+  table: "reservations" | "vouchers" = "reservations",
 ): Promise<void> {
   const [claimed] = await pool.query<ResultSetHeader>(
-    `UPDATE reservations SET ${column} = UTC_TIMESTAMP() WHERE id = ? AND ${column} IS NULL`,
-    [reservationId],
+    `UPDATE ${table} SET ${column} = UTC_TIMESTAMP() WHERE id = ? AND ${column} IS NULL`,
+    [id],
   );
   if (claimed.affectedRows === 0) return;
   try {
     await send();
   } catch (error) {
     // Give the claim back, so the next attempt can send it
-    await pool.query(`UPDATE reservations SET ${column} = NULL WHERE id = ?`, [reservationId]);
+    await pool.query(`UPDATE ${table} SET ${column} = NULL WHERE id = ?`, [id]);
     throw error;
   }
 }

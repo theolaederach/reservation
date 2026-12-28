@@ -64,6 +64,7 @@ export async function moveOwnReservation(publicId: string, date: string, startMi
     await sendMoveMails(before);
   } catch (error) {
     if (error instanceof BookingError) {
+      if (error.code === "voucher_too_late") return "Cette date dépasse la validité de votre bon. Choisissez une date plus proche.";
       return error.code === "slot_unavailable"
         ? "Ce créneau vient d'être pris. Choisissez une autre heure."
         : "Cette réservation ne peut plus être déplacée en ligne. Contactez la ferme.";
