@@ -73,6 +73,7 @@ The tests erase `reservation_test` and `stages_test`, never the development data
 | `lib/payments/` | Mollie calls and payment results |
 | `lib/vouchers/` | Codes, value, purchase and state of the vouchers. `pdf.ts` draws the printed voucher |
 | `assets/vouchers/` | Logo of the printed voucher |
+| `lib/wave.ts` | Curve of the farm's yellow and green wave, shared by the site and the printed voucher |
 | `lib/mail/` | Email content and sending |
 | `lib/newsletter/` | Subscriptions, drafts and sending of the newsletters |
 | `lib/farm-calendar/` | Reservations copied to the farm's online calendar |

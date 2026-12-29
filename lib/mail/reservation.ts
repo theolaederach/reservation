@@ -5,6 +5,7 @@ import { getDueCents } from "../booking/reservations.ts";
 import type { Reservation } from "../booking/reservations.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatPrice, formatTime } from "../format.ts";
+import { MAIL_BAND } from "./band.ts";
 import type { Mail } from "./mailer.ts";
 
 const PARTY_LABELS: Record<keyof Party, string> = {
@@ -133,7 +134,7 @@ export function composeMail(
     subject,
     text: [...intro, facts.map(([label, value]) => `${label} : ${value}`).join("\n"), ...(link ? [`${link.label} : ${link.url}`] : []), ...outro].join("\n\n"),
     html:
-      `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${intro.map(paragraph).join("")}` +
+      `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${MAIL_BAND}${intro.map(paragraph).join("")}` +
       `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${button}${outro.map(paragraph).join("")}</div>`,
   };
 }

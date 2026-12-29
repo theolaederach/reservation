@@ -85,6 +85,7 @@
 
 ### Main site
 
+- [ ] Add the farm's yellow (`#f0f213`) and its wave to the Infomaniac site, if its editor allows a third colour
 
 ## Not retained
 

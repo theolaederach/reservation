@@ -7,6 +7,7 @@ import { farmToday } from "../booking/time.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatDuration, formatPrice } from "../format.ts";
 import { describeParty } from "../mail/reservation.ts";
+import { WAVE, WAVE_PATHS } from "../wave.ts";
 import type { Voucher } from "./lookup.ts";
 
 type Document = InstanceType<typeof PDFDocument>;
@@ -15,7 +16,7 @@ type Box = { x: number; y: number; width: number; height: number };
 type TextStyle = { font: FontName; size: number; minSize?: number; color?: string; align?: "left" | "center" };
 type Point = [number, number];
 
-const COLORS = { meadow: "#a3d252", bark: "#503d42", barkDark: "#3c2e32", forest: "#526929", test: "#991b1b" } as const;
+const COLORS = { meadow: "#a3d252", sun: "#f0f213", bark: "#503d42", barkDark: "#3c2e32", forest: "#526929", test: "#991b1b" } as const;
 
 const FONT_FILES: Record<FontName, string> = {
   title: "mulish/files/mulish-latin-400-normal.woff",
@@ -29,6 +30,8 @@ const FONT_FILES: Record<FontName, string> = {
 const PAGE = { width: 841.89, height: 595.28 } as const;
 const BAR: Box = { x: 33, y: 27, width: 776, height: 66 };
 const CARD: Box = { x: 33, y: 114, width: 776, height: 448 };
+// Height of the wave at the bottom of the card, under the QR code
+const WAVE_HEIGHT = 125;
 const STUB_WIDTH = 225;
 const PHOTO_SIZE = 165;
 const PHOTO_PIXELS = 700;
@@ -106,7 +109,7 @@ function writeText(doc: Document, text: string, box: Box, style: TextStyle): num
 }
 
 /**
- * Draw what both sides share: green page, brown bar with the logo, and white ticket with its stub.
+ * Draw what both sides share: green page, brown bar with the logo, and white ticket with its wave and stub.
  *
  * Args :
  * doc (Document): PDF being written.
@@ -126,7 +129,16 @@ function drawTicket(doc: Document, stubX: number): void {
     });
 
   doc.roundedRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).fill("#ffffff");
-  doc.moveTo(stubX, CARD.y + 18).lineTo(stubX, CARD.y + CARD.height - 18).lineWidth(2).dash(6, { space: 5 }).stroke(COLORS.meadow).undash();
+  // The wave is stretched to the card, and cut at its round corners
+  doc.save().roundedRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).clip()
+    .translate(CARD.x, CARD.y + CARD.height - WAVE_HEIGHT).scale(CARD.width / WAVE.width, WAVE_HEIGHT / WAVE.height);
+  doc.path(WAVE_PATHS.sun).fill(COLORS.sun);
+  doc.path(WAVE_PATHS.line).fill("#ffffff");
+  doc.path(WAVE_PATHS.meadow).fill(COLORS.meadow);
+  doc.restore();
+  // Hide the thin white line left between the green of the wave and the green of the page
+  doc.roundedRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).lineWidth(1.5).stroke(COLORS.meadow);
+  doc.moveTo(stubX, CARD.y + 18).lineTo(stubX, CARD.y + CARD.height - 18).lineWidth(2).dash(6, { space: 5 }).stroke(COLORS.bark).undash();
   // Notches of a ticket
   for (const y of [CARD.y, CARD.y + CARD.height]) doc.circle(stubX, y, 13).fill(COLORS.meadow);
 }

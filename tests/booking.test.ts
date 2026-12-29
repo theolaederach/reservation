@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildGoogleCalendarUrl, buildIcs } from "../lib/booking/ics.ts";
+import { MAIL_BAND } from "../lib/mail/band.ts";
 import { buildChangeMail, buildFarmMail, buildFarmMoveMail } from "../lib/mail/reservation.ts";
 import { getMoveRefusal } from "../lib/booking/reservations.ts";
 import type { Reservation } from "../lib/booking/reservations.ts";
@@ -129,6 +130,7 @@ test("the Google Calendar link contains the event", () => {
 test("customer text is escaped in emails", () => {
   const mail = buildFarmMail(RESERVATION, "farm@example.com", true);
   assert.ok(!mail.html.includes("<script>") && !mail.html.includes("<b>"));
+  assert.ok(mail.html.includes(MAIL_BAND));
   assert.match(mail.subject, /^\[TEST\] /);
 });
 

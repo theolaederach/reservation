@@ -1,6 +1,7 @@
-import { CODE_MINUTES } from "../auth/login-codes";
-import { FARM } from "../farm";
-import type { Mail } from "./mailer";
+import { CODE_MINUTES } from "../auth/login-codes.ts";
+import { FARM } from "../farm.ts";
+import { MAIL_BAND } from "./band.ts";
+import type { Mail } from "./mailer.ts";
 
 /**
  * Write the email that contains a login code.
@@ -26,7 +27,7 @@ export function buildLoginCodeMail(to: string, code: string, isForAdmin: boolean
     to,
     subject: `${code} est votre code - ${FARM.name}`,
     text: [intro, code, validity, ignore, signature].join("\n\n"),
-    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#000">
+    html: `<div style="font-family:Arial,sans-serif;max-width:480px;margin:auto;color:#000">${MAIL_BAND}
   <p>${intro}</p>
   <p style="font-size:32px;font-weight:bold;letter-spacing:6px;background:#e8f4d4;padding:16px;text-align:center">${code}</p>
   <p>${validity}</p>
