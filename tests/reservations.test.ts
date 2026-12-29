@@ -18,13 +18,26 @@ import {
   addBlock, addClosure, countReservations, getLastCalendarRead, listEntries, listOnlineBlocks, removeEntry, saveSpecialPeriod,
 } from "../lib/admin/calendar.ts";
 import {
-  cancelReservation, createByAdmin, getPayment, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+  cancelReservation, changeActivity, createByAdmin, getPayment, listEquivalentFormulas, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "../lib/admin/reservations.ts";
 import type { ManualBooking, Payment } from "../lib/admin/reservations.ts";
-import { isAdminSession, loginAdmin, setAdminPassword } from "../lib/auth/admin.ts";
+import {
+  createVoucher, getVoucherPayment, listVouchers, refundVoucher, setVoucherDisabled, updateVoucher,
+} from "../lib/admin/vouchers.ts";
+import type { ManualVoucher, VoucherView } from "../lib/admin/vouchers.ts";
+import {
+  changeAdminPassword, createAdminAccount, deleteAdminAccount, listAdminAccounts, resetAdminPassword, setMainAdminPassword,
+} from "../lib/auth/admin-accounts.ts";
+import { checkAdminCredentials, getSessionAdmin, openAdminSession } from "../lib/auth/admin.ts";
+import { addSession, getFamilyRate, getSessionActivity, removeSession, saveFamilyRate, saveSessionNote } from "../lib/admin/sessions.ts";
+import type { FamilyRate } from "../lib/admin/sessions.ts";
 import { requestLoginCode, verifyLoginCode } from "../lib/auth/login-codes.ts";
 import { forgetVisitors } from "../lib/auth/visitor.ts";
 import { createCustomerSession, deleteSession, getSessionCustomer } from "../lib/auth/sessions.ts";
+import {
+  createBan, deleteBan, findBan, getBannedMessage, listBannedUpcoming, listBans, saveBannedMessage,
+} from "../lib/bans.ts";
+import type { Ban, Identity } from "../lib/bans.ts";
 import { getAvailability, getAvailableStarts, getSettings } from "../lib/booking/calendar.ts";
 import { sendReminders } from "../lib/booking/reminders.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
@@ -34,6 +47,8 @@ import {
   settlePayment,
 } from "../lib/booking/reservations.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
+import { listSessions, toPublicSessions } from "../lib/booking/sessions.ts";
+import type { Session } from "../lib/booking/sessions.ts";
 import type { Interval } from "../lib/booking/slots.ts";
 import { listSpecialPeriods } from "../lib/booking/special-periods.ts";
 import { datesOfMonth } from "../lib/booking/time.ts";
@@ -42,6 +57,7 @@ import type { CalendarClient } from "../lib/farm-calendar/caldav.ts";
 import { importBlocks } from "../lib/farm-calendar/import.ts";
 import { syncCalendar } from "../lib/farm-calendar/sync.ts";
 import { getActivity } from "../lib/content/activities.ts";
+import { deleteExpiredData } from "../lib/db/cleanup.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
@@ -52,7 +68,14 @@ import {
 } from "../lib/newsletter/newsletters.ts";
 import { sendNewsletters } from "../lib/newsletter/send.ts";
 import { countSubscribers, ensureCustomer, isSubscribed, setSubscription } from "../lib/newsletter/subscription.ts";
-import { processPendingPayments, startPayment, syncPayment } from "../lib/payments/payments.ts";
+import {
+  confirmWithVoucher, processPendingPayments, startPayment, startVoucherPayment, syncPayment,
+} from "../lib/payments/payments.ts";
+import { findUsableVoucher, getVoucher } from "../lib/vouchers/lookup.ts";
+import type { Voucher } from "../lib/vouchers/lookup.ts";
+import {
+  attachBuyer, createDraft, getActiveDraft, listCustomerVouchers, saveBuyer,
+} from "../lib/vouchers/purchase.ts";
 
 const url: string = process.env.TEST_DATABASE_URL ?? "";
 const databaseName: string = url ? new URL(url).pathname.slice(1) : "";
@@ -125,13 +148,15 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 14);
+  assert.equal((await migrate(url, directory)).length, 18);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
+  // Vouchers must not download the starting photos of the main site during the tests
+  await pool.query("UPDATE activities SET photo_url = NULL");
 });
 
 beforeEach(async () => {
-  for (const table of ["newsletters", "payments", "reservations", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks"]) {
+  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "session_dates", "bans", "admin_accounts", "admin_login_attempts"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -495,14 +520,14 @@ async function paying(): Promise<string> {
 }
 
 test("a paid payment confirms once and sends each email once, even in parallel", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const publicId: string = await paying();
   const mails: Mail[] = [];
   const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
   await Promise.all(Array.from({ length: 5 }, () => syncPayment(pool, providerWith("paid"), PAYMENT_ID, send)));
   assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
   assert.deepEqual(mails.map((mail) => mail.to).sort(), [`${publicId}@example.com`, "farm@example.com"].sort());
-  assert.match(mails.find((mail) => mail.attachments)?.attachments?.[0].content ?? "", /DTSTART:20270115T090000Z/);
+  assert.match(String(mails.find((mail) => mail.attachments)?.attachments?.[0].content), /DTSTART:20270115T090000Z/);
 });
 
 test("open and pending payments keep the slot, final failures free it", async () => {
@@ -518,7 +543,7 @@ test("open and pending payments keep the slot, final failures free it", async ()
 });
 
 test("a failed email is sent by the next attempt, without repeating the other", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const publicId: string = await paying();
   const sent: string[] = [];
   const send = (isDown: boolean) => async (mail: Mail): Promise<void> => {
@@ -541,7 +566,7 @@ test("a payment that cannot be created gives the hold back without extra time", 
 });
 
 test("the recurring task recovers lost webhooks and interrupted payments", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const lost: string = await paying();
   assert.equal((await processPendingPayments(pool, providerWith("paid"), async () => {}, NOW)).checked, 1);
   assert.equal((await getReservation(pool, lost))?.status, "confirmed");
@@ -551,8 +576,41 @@ test("the recurring task recovers lost webhooks and interrupted payments", async
   assert.equal((await processPendingPayments(pool, providerWith("open"), async () => {}, minutesLater(15))).freed, 1);
 });
 
+test("expired sessions and old codes are deleted, valid ones stay", async () => {
+  const { userId } = await verified();
+  const token: string = await createCustomerSession(pool, userId, NOW);
+  await requestLoginCode(pool, "old@example.com", null, async () => {}, NOW);
+  const early = await deleteExpiredData(pool, minutesLater(60));
+  assert.deepEqual([early.sessions, early.codes], [0, 0]);
+  assert.ok(await getSessionCustomer(pool, token, minutesLater(60)));
+  const late = await deleteExpiredData(pool, minutesLater(30 * 24 * 60));
+  assert.deepEqual([late.sessions, late.codes], [1, 1]);
+});
+
+test("unpaid reservations are deleted after 30 days, never those that received money", async () => {
+  const month: number = 30 * 24 * 60;
+  const failed: string = await paying();
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
+  const abandoned = await createHold(pool, request(), NOW);
+  const { publicId: kept } = await confirmed({ startMinute: 810, holderToken: "b".repeat(64) });
+  assert.equal((await deleteExpiredData(pool, minutesLater(month))).reservations, 0);
+  assert.equal((await deleteExpiredData(pool, minutesLater(month + 1))).reservations, 2);
+  assert.equal(await getReservation(pool, failed), null);
+  assert.equal(await getReservation(pool, abandoned.publicId), null);
+  assert.equal((await getReservation(pool, kept))?.status, "confirmed");
+});
+
+test("a released reservation whose money arrived late is kept", async () => {
+  delete process.env.MAIL_FROM;
+  const publicId: string = await paying();
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  assert.equal((await deleteExpiredData(pool, minutesLater(60 * 24 * 60))).reservations, 0);
+  assert.equal((await getReservation(pool, publicId))?.status, "released");
+});
+
 test("money received for a freed slot is reported to the farm once", async () => {
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const publicId: string = await paying();
   await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => {});
   const subjects: string[] = [];
@@ -612,26 +670,190 @@ test("the reminder of an unpaid booking asks to pay at the farm", async () => {
 
 const code = (expected: string) => (error: { code?: string }): boolean => error.code === expected;
 
-test("the admin password opens a session, locks after 10 failures and closes old sessions when changed", async () => {
-  assert.deepEqual(await loginAdmin(pool, "x", NOW), { error: "not_configured" });
-  await assert.rejects(setAdminPassword(pool, "too short"));
-  await setAdminPassword(pool, "correct horse battery");
-  const login = await loginAdmin(pool, "correct horse battery", NOW);
-  assert.ok("token" in login);
-  assert.equal(await isAdminSession(pool, login.token, NOW), true);
-  assert.equal(await isAdminSession(pool, login.token, minutesLater(8 * 1440)), false);
-  // Parallel guesses share the same limit
-  const guesses = await Promise.all(Array.from({ length: 12 }, () => loginAdmin(pool, "wrong", NOW)));
-  assert.equal(guesses.filter((guess) => "error" in guess && guess.error === "wrong_password").length, 10);
-  assert.deepEqual(await loginAdmin(pool, "correct horse battery", minutesLater(14)), { error: "locked" });
-  assert.ok("token" in (await loginAdmin(pool, "correct horse battery", minutesLater(16))));
-  await setAdminPassword(pool, "another long password");
-  assert.equal(await isAdminSession(pool, login.token, NOW), false);
+const MAIN_EMAIL = "main@example.com";
+const HELPER_EMAIL = "helper@example.com";
+const PASSWORD = "correct horse battery";
+const refused = (message: RegExp) => (error: unknown): boolean => error instanceof AdminError && message.test(error.message);
+
+/**
+ * Check a password without a known visitor.
+ *
+ * Args :
+ * email (string): address of the account.
+ * password (string): typed password.
+ * now (Date): instant of the attempt.
+ *
+ * Return :
+ * "right", or the reason of the refusal (Promise<string>)
+ */
+async function tryPassword(email: string, password: string, now: Date = NOW): Promise<string> {
+  const result = await checkAdminCredentials(pool, { email, password }, null, now);
+  return "error" in result ? result.error : "right";
+}
+
+/**
+ * Request a code for the panel and catch it.
+ *
+ * Args :
+ * email (string): address of the account.
+ * now (Date): instant of the request.
+ *
+ * Return :
+ * The code (Promise<string>)
+ */
+async function adminCode(email: string, now: Date = NOW): Promise<string> {
+  let code: string = "";
+  assert.equal(await requestLoginCode(pool, email, null, async (value) => { code = value; }, now, "admin"), "sent");
+  return code;
+}
+
+/**
+ * Sign an admin in with both steps.
+ *
+ * Args :
+ * email (string): address of the account.
+ * password (string): password of the account.
+ * now (Date): instant of the login.
+ * isRemembered (boolean): true for a session of 7 days.
+ *
+ * Return :
+ * The session token (Promise<string>)
+ */
+async function signIn(email: string, password: string = PASSWORD, now: Date = NOW, isRemembered: boolean = false): Promise<string> {
+  const result = await openAdminSession(pool, { email, password, code: await adminCode(email, now) }, isRemembered, null, now);
+  assert.ok("token" in result);
+  return result.token;
+}
+
+test("the panel opens with the address, the password and a code that works once", async () => {
+  delete process.env.ADMIN_EMAIL;
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD), "not_configured");
+  await assert.rejects(setMainAdminPassword(pool, PASSWORD), /ADMIN_EMAIL/);
+  process.env.ADMIN_EMAIL = " Main@Example.com ";
+  await assert.rejects(setMainAdminPassword(pool, "too short"));
+  await setMainAdminPassword(pool, PASSWORD);
+
+  assert.equal(await tryPassword(MAIN_EMAIL, "wrong"), "wrong_credentials");
+  assert.equal(await tryPassword("unknown@example.com", PASSWORD), "wrong_credentials");
+  assert.equal(await tryPassword("MAIN@example.com", PASSWORD), "right");
+
+  const code: string = await adminCode(MAIN_EMAIL);
+  const open = (changes: object, now: Date = NOW) =>
+    openAdminSession(pool, { email: MAIN_EMAIL, password: PASSWORD, code, ...changes }, false, null, now);
+  assert.deepEqual(await open({ password: "wrong" }), { error: "wrong_credentials" });
+  assert.deepEqual(await open({ code: code === "000000" ? "000001" : "000000" }), { error: "wrong_code" });
+  assert.deepEqual(await open({}, minutesLater(10)), { error: "wrong_code" });
+  assert.ok("token" in (await open({})));
+  assert.deepEqual(await open({}), { error: "wrong_code" });
+});
+
+test("customer codes and admin codes never replace each other", async () => {
+  const forCustomer: string = (await requestCode(NOW)).code;
+  const forAdmin: string = await adminCode(EMAIL);
+  if (forCustomer !== forAdmin) {
+    assert.equal(await verifyLoginCode(pool, EMAIL, forCustomer, NOW, "admin"), false);
+    assert.equal(await verifyLoginCode(pool, EMAIL, forAdmin, NOW), false);
+  }
+  assert.equal(await verifyLoginCode(pool, EMAIL, forCustomer, NOW), true);
+  assert.equal(await verifyLoginCode(pool, EMAIL, forAdmin, NOW, "admin"), true);
+});
+
+test("an admin session lasts 12 hours, or 7 days when remembered", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  await setMainAdminPassword(pool, PASSWORD);
+  const short: string = await signIn(MAIN_EMAIL);
+  const long: string = await signIn(MAIN_EMAIL, PASSWORD, minutesLater(2), true);
+  assert.deepEqual([(await getSessionAdmin(pool, short, minutesLater(719)))?.email, await getSessionAdmin(pool, short, minutesLater(720))], [MAIN_EMAIL, null]);
+  assert.ok(await getSessionAdmin(pool, long, minutesLater(7 * 1440)));
+  assert.equal(await getSessionAdmin(pool, long, minutesLater(7 * 1440 + 2)), null);
+});
+
+test("10 wrong passwords block one address only, known or not", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  await setMainAdminPassword(pool, PASSWORD);
+  await createAdminAccount(pool, HELPER_EMAIL, PASSWORD, NOW);
+  for (const email of [MAIN_EMAIL, "unknown@example.com"]) {
+    // Parallel guesses share the same limit
+    const guesses: string[] = await Promise.all(Array.from({ length: 12 }, () => tryPassword(email, "wrong")));
+    assert.equal(guesses.filter((guess) => guess === "wrong_credentials").length, 10);
+    assert.equal(guesses.filter((guess) => guess === "locked").length, 2);
+  }
+  assert.equal(await tryPassword(HELPER_EMAIL, PASSWORD), "right");
+  // A refused attempt does not make the wait longer
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD, minutesLater(14)), "locked");
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD, minutesLater(15)), "right");
+  // The server's command removes the block
+  await Promise.all(Array.from({ length: 10 }, () => tryPassword(MAIN_EMAIL, "wrong", minutesLater(20))));
+  await setMainAdminPassword(pool, PASSWORD);
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD, minutesLater(20)), "right");
+});
+
+test("one visitor gets 20 wrong passwords per hour, whatever the addresses", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  const guess = async (index: number, visitor: string, now: Date): Promise<string> => {
+    const result = await checkAdminCredentials(pool, { email: `person${index}@example.com`, password: "wrong" }, visitor, now);
+    return "error" in result ? result.error : "right";
+  };
+  const guesses: string[] = await Promise.all(Array.from({ length: 22 }, (_, index) => guess(index, VISITOR, NOW)));
+  assert.equal(guesses.filter((result) => result === "visitor_limit").length, 2);
+  assert.equal(await guess(30, "e".repeat(64), NOW), "wrong_credentials");
+  assert.equal(await guess(31, VISITOR, minutesLater(60)), "wrong_credentials");
+  await deleteExpiredData(pool, minutesLater(24 * 60 + 1));
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT COUNT(*) AS total FROM admin_login_attempts");
+  assert.equal(rows[0].total, 1);
+});
+
+test("a temporary password must be replaced, which closes the other sessions", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  const id: number = await createAdminAccount(pool, " Helper@Example.com ", PASSWORD, NOW);
+  await assert.rejects(createAdminAccount(pool, HELPER_EMAIL, PASSWORD, NOW), refused(/déjà un compte/));
+  await assert.rejects(createAdminAccount(pool, MAIN_EMAIL, PASSWORD, NOW), refused(/compte principal/));
+  await assert.rejects(createAdminAccount(pool, "not an address", PASSWORD, NOW), refused(/adresse/));
+  await assert.rejects(createAdminAccount(pool, "short@example.com", "too short", NOW), refused(/12/));
+
+  const kept: string = await signIn(HELPER_EMAIL);
+  const other: string = await signIn(HELPER_EMAIL, PASSWORD, minutesLater(2));
+  const account = await getSessionAdmin(pool, kept, NOW);
+  assert.deepEqual([account?.isMain, account?.mustChangePassword], [false, true]);
+  const next: string = "another long password";
+  await assert.rejects(changeAdminPassword(pool, id, kept, { current: "wrong", next }, NOW), refused(/incorrect/));
+  await assert.rejects(changeAdminPassword(pool, id, kept, { current: PASSWORD, next: PASSWORD }, NOW), refused(/différent/));
+  await changeAdminPassword(pool, id, kept, { current: PASSWORD, next }, NOW);
+  assert.equal((await getSessionAdmin(pool, kept, NOW))?.mustChangePassword, false);
+  assert.equal(await getSessionAdmin(pool, other, NOW), null);
+  assert.equal(await tryPassword(HELPER_EMAIL, PASSWORD), "wrong_credentials");
+
+  await resetAdminPassword(pool, id, PASSWORD, NOW);
+  assert.equal(await getSessionAdmin(pool, kept, NOW), null);
+  const again: string = await signIn(HELPER_EMAIL, PASSWORD, minutesLater(4));
+  assert.equal((await getSessionAdmin(pool, again, NOW))?.mustChangePassword, true);
+  await deleteAdminAccount(pool, id);
+  assert.equal(await getSessionAdmin(pool, again, NOW), null);
+  assert.equal(await tryPassword(HELPER_EMAIL, PASSWORD), "wrong_credentials");
+});
+
+test("the main account follows ADMIN_EMAIL and cannot be deleted from the panel", async () => {
+  process.env.ADMIN_EMAIL = MAIN_EMAIL;
+  await setMainAdminPassword(pool, PASSWORD);
+  const helperId: number = await createAdminAccount(pool, HELPER_EMAIL, PASSWORD, NOW);
+  const mainId: number = (await listAdminAccounts(pool)).find((account) => account.isMain)?.id ?? 0;
+  const token: string = await signIn(MAIN_EMAIL);
+  const helperToken: string = await signIn(HELPER_EMAIL);
+  await assert.rejects(deleteAdminAccount(pool, mainId), refused(/serveur/));
+  await assert.rejects(resetAdminPassword(pool, mainId, PASSWORD), refused(/serveur/));
+
+  process.env.ADMIN_EMAIL = HELPER_EMAIL;
+  assert.equal(await getSessionAdmin(pool, token, NOW), null);
+  assert.equal(await tryPassword(MAIN_EMAIL, PASSWORD), "wrong_credentials");
+  assert.equal((await getSessionAdmin(pool, helperToken, NOW))?.isMain, true);
+  await assert.rejects(deleteAdminAccount(pool, helperId), refused(/serveur/));
+  await deleteAdminAccount(pool, mainId);
+  assert.deepEqual((await listAdminAccounts(pool)).map((account) => account.email), [HELPER_EMAIL]);
 });
 
 test("a customer session never opens the panel", async () => {
   const { userId } = await verified();
-  assert.equal(await isAdminSession(pool, await createCustomerSession(pool, userId, NOW), NOW), false);
+  assert.equal(await getSessionAdmin(pool, await createCustomerSession(pool, userId, NOW), NOW), null);
 });
 
 test("the admin moves outside opening hours but never over another reservation", async () => {
@@ -652,7 +874,7 @@ test("a cancellation by the farm frees the slot and gives 12 months", async () =
   assert.equal(await postponeByFarm(pool, publicId, NOW), "2028-01-11");
   await assert.rejects(postponeByFarm(pool, publicId, NOW), code("move_not_allowed"));
   assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).includes(600));
-  assert.deepEqual((await listReservations(pool, "todo", "", NOW)).map((line) => line.publicId), [publicId]);
+  assert.deepEqual((await listReservations(pool, "todo", "", NOW)).lines.map((line) => line.publicId), [publicId]);
   await moveByCustomer(pool, publicId, userId, SATURDAY, 600, NOW);
   assert.equal((await getReservation(pool, publicId))?.customerMoves, 0);
   assert.equal(await cancelReservation(pool, publicId), true);
@@ -677,7 +899,7 @@ test("the admin records bookings with the usual or a free price", async () => {
 });
 
 test("refunds never exceed the payment and a refusal gives the amount back", async () => {
-  delete process.env.MAIL_NOTIFY;
+  delete process.env.MAIL_FROM;
   const publicId: string = await paying();
   await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
   const id: number = (await getReservation(pool, publicId))?.id ?? 0;
@@ -697,9 +919,31 @@ test("refunds never exceed the payment and a refusal gives the amount back", asy
 test("searches treat wildcards as plain text and hide abandoned holds", async () => {
   await createByAdmin(pool, MANUAL, NOW);
   await verified({ date: SATURDAY });
-  assert.equal((await listReservations(pool, "upcoming", "pau", NOW)).length, 1);
-  assert.equal((await listReservations(pool, "upcoming", "%", NOW)).length, 0);
-  assert.equal((await listReservations(pool, "upcoming", "Test", NOW)).length, 0);
+  assert.equal((await listReservations(pool, "upcoming", "pau", NOW)).total, 1);
+  assert.equal((await listReservations(pool, "upcoming", "%", NOW)).total, 0);
+  assert.equal((await listReservations(pool, "upcoming", "Test", NOW)).total, 0);
+});
+
+test("reservations are listed latest visit first, 20 per page", async () => {
+  // 45 past visits, on different days
+  const past: string[] = Array.from({ length: 45 }, (_, index) => new Date(Date.UTC(2026, 10, 1 + index)).toISOString().slice(0, 10));
+  await createByAdmin(pool, MANUAL, NOW);
+  await pool.query("INSERT INTO reservations (public_id, activity_id, status, date, start_minute, end_minute, price_cents) VALUES ?", [
+    past.map((date, index) => [`past-${index}`, 1, index % 2 ? "confirmed" : "cancelled", date, 600, 660, 8000]),
+  ]);
+  await verified({ date: SATURDAY });
+  const pages = await Promise.all([1, 2, 3, 99].map((page) => listReservations(pool, "all", "", NOW, page)));
+  assert.deepEqual(pages.map(({ lines, page }) => [page, lines.length]), [[1, 20], [2, 20], [3, 6], [3, 6]]);
+  assert.deepEqual([pages[0].total, pages[0].pageCount], [46, 3]);
+  // The abandoned hold stays out
+  assert.deepEqual(pages.slice(0, 3).flatMap(({ lines }) => lines.map((line) => line.date)), [FRIDAY, ...past.toReversed()]);
+  // The coming visits start with the next one
+  await createByAdmin(pool, { ...MANUAL, date: "2027-02-05" }, NOW);
+  await createByAdmin(pool, { ...MANUAL, date: "2027-01-13" }, NOW);
+  const coming = await listReservations(pool, "upcoming", "", NOW);
+  assert.deepEqual(coming.lines.map((line) => line.date), ["2027-01-13", FRIDAY, "2027-02-05"]);
+  const empty = await listReservations(pool, "todo", "", NOW, 5);
+  assert.deepEqual([empty.lines.length, empty.page, empty.pageCount], [0, 1, 1]);
 });
 
 test("blocks and closures change the public calendar until removed", async () => {
@@ -940,7 +1184,7 @@ test("a calendar that cannot be read keeps the known blocks", async () => {
 
 test("the farm receives one email about a reservation overlapped by an event", async () => {
   process.env.APP_URL = "https://reservation.example.com";
-  process.env.MAIL_NOTIFY = "farm@example.com";
+  process.env.MAIL_FROM = "farm@example.com";
   const mails: Mail[] = [];
   const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
   const { client, events } = fakeCalendar();
@@ -1107,4 +1351,449 @@ test("a new address gets one account, subscribed only on request", async () => {
   await setSubscription(pool, userId, true, NOW);
   assert.deepEqual([await isSubscribed(pool, userId), await isSubscribed(pool, otherId)], [true, false]);
   assert.equal(await countSubscribers(pool), 1);
+});
+
+const VOUCHER: ManualVoucher = {
+  formula: { activityId: 1, durationMinutes: 60, party: PARTY }, valueCents: null, isGift: false, name: "Paul",
+  email: "paul@example.com", phone: "", recipientMessage: "Joyeux anniversaire", farmNote: "Payé en espèces", expiresOn: null,
+};
+const OTHER_TOKEN = "b".repeat(64);
+
+/**
+ * Create a voucher in the panel and read it.
+ *
+ * Args :
+ * changes (Partial<ManualVoucher>): differences from the default voucher.
+ *
+ * Return :
+ * The voucher and its code (Promise<{ voucher: Voucher; code: string }>)
+ */
+async function voucherWith(changes: Partial<ManualVoucher> = {}): Promise<{ voucher: Voucher; code: string }> {
+  const voucher = (await getVoucher(pool, await createVoucher(pool, { ...VOUCHER, ...changes }, NOW), NOW)) as Voucher;
+  return { voucher, code: voucher.code as string };
+}
+
+/**
+ * Book with a voucher that pays everything.
+ *
+ * Args :
+ * changes (Partial<HoldRequest>): differences from the default request.
+ *
+ * Return :
+ * The reservation and customer identifiers (Promise<{ publicId: string; userId: number }>)
+ */
+async function bookedWith(changes: Partial<HoldRequest>): Promise<{ publicId: string; userId: number }> {
+  const result = await verified(changes);
+  await confirmWithVoucher(pool, result.publicId, changes.holderToken ?? TOKEN, async () => {}, NOW);
+  return result;
+}
+
+/**
+ * Buy a voucher online, up to the payment page.
+ *
+ * Return :
+ * The voucher and buyer identifiers (Promise<{ publicId: string; userId: number }>)
+ */
+async function buying(): Promise<{ publicId: string; userId: number }> {
+  const publicId: string = await createDraft(
+    pool, { slug: "visite", durationMinutes: 60, party: PARTY, recipientMessage: "Bravo <b>", holderToken: TOKEN }, NOW,
+  );
+  await saveBuyer(pool, publicId, TOKEN, { name: "Marie", email: "marie@example.com", phone: "0791234567", comment: "Note" }, false, NOW);
+  const userId: number = await attachBuyer(pool, publicId, TOKEN, "marie@example.com", NOW);
+  await startVoucherPayment(pool, providerWith("open"), publicId, TOKEN, NOW);
+  return { publicId, userId };
+}
+
+const viewOf = async (view: VoucherView, now: Date = NOW): Promise<number> => (await listVouchers(pool, view, "", now)).length;
+
+test("a paid voucher gets one code and each email leaves once, even in parallel", async () => {
+  process.env.MAIL_FROM = "farm@example.com";
+  const { publicId, userId } = await buying();
+  assert.equal((await getVoucher(pool, publicId))?.code, null);
+  assert.equal(await getActiveDraft(pool, TOKEN, NOW), null);
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  await Promise.all(Array.from({ length: 5 }, () => syncPayment(pool, providerWith("paid"), PAYMENT_ID, send)));
+  const voucher = (await getVoucher(pool, publicId)) as Voucher;
+  assert.deepEqual([voucher.status, voucher.valueCents, voucher.farmNote], ["active", 8000, "Note"]);
+  assert.deepEqual(mails.map((mail) => mail.to).sort(), ["farm@example.com", "marie@example.com"]);
+  const own: Mail | undefined = mails.find((mail) => mail.to === "marie@example.com");
+  assert.ok(own?.text.includes(voucher.code as string) && own.html.includes("Bravo &lt;b&gt;"));
+  assert.ok(!own?.text.includes("Note"));
+  assert.deepEqual(own?.attachments?.map((file) => [file.filename, String(file.content).slice(0, 5)]), [["bon-ferme-les-biolles.pdf", "%PDF-"]]);
+  assert.equal(mails.find((mail) => mail.to === "farm@example.com")?.attachments, undefined);
+  assert.deepEqual((await listCustomerVouchers(pool, userId)).map((item) => item.publicId), [publicId]);
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, send);
+  assert.equal((await getVoucher(pool, publicId))?.code, voucher.code);
+  assert.equal(mails.length, 2);
+});
+
+test("a failed purchase gives no code, late money still does", async () => {
+  delete process.env.MAIL_FROM;
+  const { publicId } = await buying();
+  await syncPayment(pool, providerWith("expired"), PAYMENT_ID, async () => assert.fail("no email expected"));
+  assert.deepEqual([(await getVoucher(pool, publicId))?.status, (await getVoucher(pool, publicId))?.code], ["released", null]);
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  assert.equal((await getVoucher(pool, publicId))?.status, "active");
+});
+
+test("the recurring task recovers purchases and deletes unpaid ones", async () => {
+  delete process.env.MAIL_FROM;
+  const { publicId } = await buying();
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), async () => {}, NOW)).checked, 1);
+  assert.equal((await getVoucher(pool, publicId))?.status, "active");
+  await createDraft(pool, { slug: "visite", durationMinutes: 60, party: PARTY, recipientMessage: "", holderToken: OTHER_TOKEN }, NOW);
+  assert.equal((await deleteExpiredData(pool, minutesLater(31 * 24 * 60))).vouchers, 1);
+  assert.equal((await getVoucher(pool, publicId))?.status, "active");
+});
+
+test("a purchase needs a real formula and a verified address", async () => {
+  const draft = { slug: "visite", durationMinutes: 60, party: PARTY, recipientMessage: "", holderToken: TOKEN };
+  await assert.rejects(createDraft(pool, { ...draft, durationMinutes: 45 }, NOW), code("invalid_request"));
+  await assert.rejects(createDraft(pool, { ...draft, recipientMessage: "a".repeat(301) }, NOW), code("invalid_request"));
+  const publicId: string = await createDraft(pool, draft, NOW);
+  await assert.rejects(startVoucherPayment(pool, providerWith("open"), publicId, TOKEN, NOW), code("hold_expired"));
+  await assert.rejects(startVoucherPayment(pool, providerWith("open"), publicId, OTHER_TOKEN, NOW), code("hold_expired"));
+});
+
+test("a voucher bought with a simulated payment is refused in live mode", async () => {
+  delete process.env.MAIL_FROM;
+  const key: string | undefined = process.env.MOLLIE_API_KEY;
+  const { publicId } = await buying();
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  const typed: string = (await getVoucher(pool, publicId))?.code ?? "";
+  try {
+    process.env.MOLLIE_API_KEY = "test_abc";
+    assert.ok("voucher" in (await findUsableVoucher(pool, typed, null, NOW)));
+    process.env.MOLLIE_API_KEY = "live_abc";
+    assert.deepEqual(await findUsableVoucher(pool, typed, null, NOW), { refusal: "test" });
+  } finally {
+    if (key === undefined) delete process.env.MOLLIE_API_KEY;
+    else process.env.MOLLIE_API_KEY = key;
+  }
+});
+
+test("only one of many simultaneous bookings uses a voucher", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const attempts = await Promise.allSettled(OPEN_DATES.map((date, index) =>
+    createHold(pool, request({ date, voucherCode, holderToken: String(index).padStart(32, "0") }), NOW)));
+  assert.equal(attempts.filter((attempt) => attempt.status === "fulfilled").length, 1);
+  for (const attempt of attempts) if (attempt.status === "rejected") assert.equal(attempt.reason.code, "voucher_unusable");
+});
+
+test("an expired hold gives the voucher back, and its own browser can choose again", async () => {
+  const { code: voucherCode } = await voucherWith();
+  await createHold(pool, request({ voucherCode }), NOW);
+  await createHold(pool, request({ voucherCode, startMinute: 660 }), NOW);
+  assert.ok("voucher" in (await findUsableVoucher(pool, voucherCode, TOKEN, NOW)));
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, OTHER_TOKEN, NOW), { refusal: "in_use" });
+  await createHold(pool, request({ voucherCode, date: SATURDAY, holderToken: OTHER_TOKEN }), minutesLater(15));
+});
+
+test("a voucher confirms without payment and works once", async () => {
+  process.env.MAIL_FROM = "farm@example.com";
+  const { voucher, code: voucherCode } = await voucherWith();
+  const { publicId } = await verified({ voucherCode });
+  await assert.rejects(confirmWithVoucher(pool, publicId, OTHER_TOKEN, async () => {}, NOW), code("hold_expired"));
+  // A mail failure never undoes the booking, the recurring task tries again
+  await confirmWithVoucher(pool, publicId, TOKEN, async () => { throw new Error("SMTP down"); }, NOW);
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), send, NOW)).checked, 1);
+  assert.equal((await processPendingPayments(pool, providerWith("paid"), send, NOW)).checked, 0);
+  assert.equal(mails.length, 2);
+  await assert.rejects(createHold(pool, request({ voucherCode, date: SATURDAY }), NOW), code("voucher_unusable"));
+  assert.deepEqual([await viewOf("valid"), await viewOf("used")], [0, 1]);
+  await assert.rejects(setVoucherDisabled(pool, voucher.publicId, true, NOW), AdminError);
+  await assert.rejects(refundVoucher(pool, providerWith("paid"), voucher.publicId, NOW), AdminError);
+});
+
+test("extras are paid online, a smaller formula costs nothing", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const { publicId } = await verified({ voucherCode, durationMinutes: 90 });
+  await assert.rejects(confirmWithVoucher(pool, publicId, TOKEN, async () => {}, NOW), code("hold_expired"));
+  const amounts: number[] = [];
+  const provider: PaymentProvider = {
+    ...providerWith("open"),
+    create: async (payment) => { amounts.push(payment.amountCents); return providerWith("open").create(payment); },
+  };
+  await startPayment(pool, provider, publicId, TOKEN, NOW);
+  assert.deepEqual(amounts, [4000]);
+
+  const { code: large } = await voucherWith({ formula: { activityId: 1, durationMinutes: 120, party: PARTY } });
+  const smaller = await bookedWith({ voucherCode: large, date: SATURDAY, holderToken: OTHER_TOKEN });
+  const reservation = await getReservation(pool, smaller.publicId);
+  assert.deepEqual([reservation?.priceCents, reservation?.voucher?.coveredCents], [8000, 8000]);
+});
+
+test("a voucher follows its activity, its end date and its state", async () => {
+  const { voucher, code: voucherCode } = await voucherWith({ expiresOn: FRIDAY });
+  await assert.rejects(createHold(pool, request({ voucherCode, slug: "alpagas" }), NOW), code("voucher_unusable"));
+  await assert.rejects(createHold(pool, request({ voucherCode, date: SATURDAY }), NOW), code("voucher_too_late"));
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, null, minutesLater(6 * 24 * 60)), { refusal: "expired" });
+  assert.equal(await viewOf("expired", minutesLater(6 * 24 * 60)), 1);
+  await setVoucherDisabled(pool, voucher.publicId, true, NOW);
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, null, NOW), { refusal: "disabled" });
+  await setVoucherDisabled(pool, voucher.publicId, false, NOW);
+  await updateVoucher(pool, voucher.publicId, { expiresOn: SATURDAY, recipientMessage: "", farmNote: "" }, NOW);
+  const { publicId, userId } = await bookedWith({ voucherCode });
+  // The customer cannot escape the end date by moving, unless the farm cancelled
+  await assert.rejects(moveByCustomer(pool, publicId, userId, "2027-01-20", 600, NOW), code("voucher_too_late"));
+  await postponeByFarm(pool, publicId, NOW);
+  await moveByCustomer(pool, publicId, userId, "2027-01-20", 600, NOW);
+  assert.deepEqual(await findUsableVoucher(pool, "ABCD", null, NOW), { refusal: "unknown" });
+});
+
+test("a discount works on any activity and never pays anything back", async () => {
+  const { code: voucherCode } = await voucherWith({ formula: null, valueCents: 2000, isGift: true });
+  const { publicId } = await verified({ voucherCode, slug: "alpagas" });
+  assert.equal((await getReservation(pool, publicId))?.voucher?.coveredCents, 2000);
+  const { voucher, code: large } = await voucherWith({ formula: null, valueCents: 50000, isGift: true });
+  const free = await bookedWith({ voucherCode: large, date: SATURDAY, holderToken: OTHER_TOKEN });
+  assert.equal((await getReservation(pool, free.publicId))?.voucher?.coveredCents, 8000);
+  assert.equal(await getVoucherPayment(pool, voucher.id), null);
+  await assert.rejects(voucherWith({ formula: null, valueCents: 0 }), AdminError);
+  await assert.rejects(voucherWith({ formula: { activityId: 1, durationMinutes: 45, party: PARTY } }), AdminError);
+});
+
+test("the farm decides whether a cancellation gives the voucher back", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const kept = await bookedWith({ voucherCode });
+  await cancelReservation(pool, kept.publicId, true);
+  const lost = await bookedWith({ voucherCode });
+  await cancelReservation(pool, lost.publicId);
+  assert.deepEqual(await findUsableVoucher(pool, voucherCode, null, NOW), { refusal: "used" });
+});
+
+test("a refunded voucher stops working, a refusal by Mollie keeps it", async () => {
+  delete process.env.MAIL_FROM;
+  const { publicId } = await buying();
+  await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async () => {});
+  const failing = (error: Error): PaymentProvider => ({ ...providerWith("paid"), refund: async () => { throw error; } });
+  await assert.rejects(refundVoucher(pool, failing(new PaymentRefusedError("no balance")), publicId, NOW), AdminError);
+  assert.equal((await getVoucher(pool, publicId))?.isDisabled, false);
+  // Nobody knows whether the money left, so the voucher stays blocked
+  await assert.rejects(refundVoucher(pool, failing(new Error("timeout")), publicId, NOW), AdminError);
+  assert.equal((await getVoucher(pool, publicId))?.isDisabled, true);
+  assert.equal(await refundVoucher(pool, providerWith("paid"), publicId, NOW), 8000);
+  await assert.rejects(refundVoucher(pool, providerWith("paid"), publicId, NOW), AdminError);
+  await assert.rejects(setVoucherDisabled(pool, publicId, false, NOW), AdminError);
+});
+
+test("the activity of a voucher changes for the same value only", async () => {
+  const { code: voucherCode } = await voucherWith();
+  const { publicId } = await bookedWith({ voucherCode });
+  const before = (await getReservation(pool, publicId))!;
+  const formulas = await listEquivalentFormulas(pool, before);
+  assert.ok(formulas.some((formula) => formula.activityId === 4 && formula.durationMinutes === 60));
+  assert.ok(!formulas.some((formula) => formula.activityId === 1));
+  const choice = { activityId: 4, durationMinutes: 60, date: FRIDAY, startMinute: 600, allowClose: false };
+  await assert.rejects(changeActivity(pool, publicId, { ...choice, activityId: 5, durationMinutes: 90 }, NOW), code("no_rate"));
+  await changeActivity(pool, publicId, choice, NOW);
+  const changed = await getReservation(pool, publicId);
+  assert.deepEqual([changed?.slug, changed?.priceCents, changed?.calendarSequence], ["alpagas", 8000, 1]);
+
+  const plain = await confirmed({ date: SATURDAY, holderToken: OTHER_TOKEN });
+  await assert.rejects(changeActivity(pool, plain.publicId, { ...choice, date: SATURDAY }, NOW), code("move_not_allowed"));
+});
+
+test("one matching detail is enough to be banned", async () => {
+  const nobody: Identity = { name: "", email: "", phone: "" };
+  const id: number = await createBan(pool, { name: "Zoé Dupont-Rey", email: "zoe@example.com", phone: "079 555 44 33" }, "Impolie", NOW);
+  assert.equal((await findBan(pool, { ...nobody, name: "dupont rey ZOE" }))?.id, id);
+  assert.equal((await findBan(pool, { ...nobody, email: "zoe@example.com" }))?.id, id);
+  assert.equal((await findBan(pool, { ...nobody, phone: "+41 (0)79 555 44 33" }))?.id, id);
+  assert.equal(await findBan(pool, { name: "Zoé Dupont", email: "z@example.com", phone: "079 555 44 34" }), null);
+  assert.deepEqual((await listBans(pool))[0].createdAt, NOW);
+
+  // Details left empty never match another empty value
+  await createBan(pool, { ...nobody, email: "only@example.com" }, "", NOW);
+  assert.equal(await findBan(pool, nobody), null);
+  await assert.rejects(createBan(pool, nobody, "", NOW), AdminError);
+  await assert.rejects(createBan(pool, { ...nobody, name: "--" }, "", NOW), AdminError);
+  await assert.rejects(createBan(pool, { ...nobody, email: "only@example.com" }, "", NOW), AdminError);
+
+  await deleteBan(pool, id);
+  assert.equal(await findBan(pool, { ...nobody, name: "Zoé Dupont-Rey" }), null);
+  assert.equal((await listBans(pool)).length, 1);
+});
+
+test("a ban lists the upcoming reservations without changing them", async () => {
+  const { publicId } = await confirmed();
+  await createBan(pool, { name: "", email: "", phone: "+41 79 123 45 67" }, "", NOW);
+  await createBan(pool, { name: "Autre Personne", email: "", phone: "" }, "", NOW);
+  const bans: Ban[] = await listBans(pool);
+  const upcoming = await listBannedUpcoming(pool, bans, NOW);
+  assert.deepEqual([...upcoming.values()].map((items) => items.map((item) => item.publicId)), [[publicId]]);
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+  assert.equal((await listBannedUpcoming(pool, bans, new Date("2027-01-16T09:00:00Z"))).size, 0);
+});
+
+test("the message for banned people can be changed", async () => {
+  const usual = "Une erreur s'est produite, veuillez réessayer plus tard";
+  assert.equal(await getBannedMessage(pool), usual);
+  await saveBannedMessage(pool, "Contactez la ferme.");
+  assert.equal(await getBannedMessage(pool), "Contactez la ferme.");
+  await saveBannedMessage(pool, usual);
+});
+
+const NEXT_SATURDAY = "2027-01-23";
+const FAMILY: Party = { babies: 1, children: 3, juniors: 0, teens: 0, adults: 2 };
+const morning = (changes: Partial<HoldRequest> = {}): HoldRequest =>
+  request({ slug: "samedi-matin", date: SATURDAY, startMinute: 570, durationMinutes: 120, party: FAMILY, ...changes });
+const tokenOf = (index: number): string => String(index).padStart(32, "0");
+const sessionOn = async (date: string, now: Date = NOW): Promise<Session> => (await listSessions(pool, [date, date], now))[0];
+
+/**
+ * Publish the shared activity and give it two Saturdays.
+ *
+ * Return :
+ * The identifier of the activity (Promise<number>)
+ */
+async function openSaturdays(): Promise<number> {
+  const id: number = (await getSessionActivity(pool))?.id ?? 0;
+  await setActivityVisibility(pool, id, true);
+  await addSession(pool, SATURDAY, "Avec les poussins", NOW);
+  await addSession(pool, NEXT_SATURDAY, "", NOW);
+  return id;
+}
+
+test("several families share a Saturday until its 20 seats are taken", async () => {
+  const id: number = await openSaturdays();
+  assert.equal((await createHold(pool, morning(), NOW)).priceCents, 11000);
+  // The baby takes no seat
+  assert.equal((await sessionOn(SATURDAY)).seatsLeft, 15);
+  const attempts = await Promise.allSettled(
+    Array.from({ length: 10 }, (_, index) => createHold(pool, morning({ holderToken: tokenOf(index) }), NOW)),
+  );
+  assert.equal(attempts.filter((attempt) => attempt.status === "fulfilled").length, 3);
+  for (const attempt of attempts) if (attempt.status === "rejected") assert.equal(attempt.reason.code, "session_full");
+  const full: Session = await sessionOn(SATURDAY);
+  assert.deepEqual([full.seatsLeft, full.seatsTaken, full.families], [0, 20, 4]);
+  assert.deepEqual(await getAvailableStarts(pool, id, SATURDAY, 120, NOW), []);
+  // Expired holds give their seats back
+  assert.equal((await sessionOn(SATURDAY, minutesLater(15))).seatsLeft, 20);
+});
+
+test("the shared activity is only offered on the chosen Saturdays, at 9:30", async () => {
+  const id: number = await openSaturdays();
+  assert.deepEqual(await getAvailability(pool, id, datesOfMonth("2027-01"), 120, NOW), { [SATURDAY]: [570], [NEXT_SATURDAY]: [570] });
+  await assert.rejects(createHold(pool, morning({ date: "2027-01-30" }), NOW), { code: "session_full" });
+  await assert.rejects(createHold(pool, morning({ startMinute: 600 }), NOW), { code: "session_full" });
+  // 9:30 is 08:30 UTC, and bookings need 12 hours of notice
+  const late = new Date("2027-01-15T20:30:01Z");
+  await assert.rejects(createHold(pool, morning(), late), { code: "session_full" });
+  const visible = (sessions: Session[], now: Date): string[] => toPublicSessions(sessions, 12, now).map((item) => item.date);
+  const sessions: Session[] = await listSessions(pool, [SATURDAY, NEXT_SATURDAY], NOW);
+  assert.deepEqual([visible(sessions, NOW), visible(sessions, late)], [[SATURDAY, NEXT_SATURDAY], [NEXT_SATURDAY]]);
+  await addBlock(pool, SATURDAY, 660, 700, "Vétérinaire");
+  assert.equal((await sessionOn(SATURDAY)).isSuspended, true);
+  assert.deepEqual(visible(await listSessions(pool, [SATURDAY, SATURDAY], NOW), NOW), []);
+  await assert.rejects(createHold(pool, morning(), NOW), { code: "session_full" });
+});
+
+test("other activities start at 13:30 on these Saturdays, even when nobody booked", async () => {
+  await openSaturdays();
+  assert.equal((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW))[0], 810);
+  assert.equal((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW))[0], 600);
+  await saveDelays(pool, { minNoticeHours: 12, moveNoticeHours: 4, bufferMinutes: 180, holdMinutes: 15 });
+  try {
+    // Even a long margin does not push the afternoon back
+    await createHold(pool, morning(), NOW);
+    assert.equal((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW))[0], 810);
+  } finally {
+    await saveDelays(pool, { minNoticeHours: 12, moveNoticeHours: 4, bufferMinutes: 30, holdMinutes: 15 });
+  }
+  await assert.rejects(createHold(pool, request({ date: SATURDAY, startMinute: 660 }), NOW), { code: "slot_unavailable" });
+  await assert.rejects(createByAdmin(pool, { ...MANUAL, date: SATURDAY, startMinute: 780, allowClose: true }, NOW), code("slot_unavailable"));
+  await createByAdmin(pool, { ...MANUAL, date: SATURDAY, startMinute: 810 }, NOW);
+});
+
+test("a Saturday is refused over other reservations, and kept while families are registered", async () => {
+  await assert.rejects(addSession(pool, FRIDAY, "", NOW), refused(/un vendredi/));
+  await assert.rejects(addSession(pool, "2027-01-09", "", NOW), refused(/à venir/));
+  const { publicId } = await confirmed({ date: SATURDAY, startMinute: 660 });
+  await assert.rejects(addSession(pool, SATURDAY, "", NOW), refused(/11h00 Visite de la ferme \(Test\)/));
+  await moveByAdmin(pool, publicId, SATURDAY, 810, false, NOW);
+  await openSaturdays();
+  await assert.rejects(addSession(pool, SATURDAY, "", NOW), refused(/déjà dans la liste/));
+  await saveSessionNote(pool, SATURDAY, "Sans les poussins");
+  assert.equal((await sessionOn(SATURDAY)).note, "Sans les poussins");
+
+  const family = await confirmed(morning({ holderToken: OTHER_TOKEN }));
+  await assert.rejects(removeSession(pool, SATURDAY, NOW), refused(/familles sont inscrites/));
+  await cancelReservation(pool, family.publicId);
+  await removeSession(pool, SATURDAY, NOW);
+  assert.ok((await getAvailableStarts(pool, 1, SATURDAY, 60, NOW)).includes(600));
+});
+
+test("a family moves to another Saturday with enough seats", async () => {
+  await openSaturdays();
+  const { publicId, userId } = await confirmed(morning());
+  for (let index = 0; index < 4; index += 1) {
+    await createHold(pool, morning({ date: NEXT_SATURDAY, holderToken: tokenOf(index), party: { ...FAMILY, children: index < 3 ? 3 : 1 } }), NOW);
+  }
+  assert.equal((await sessionOn(NEXT_SATURDAY)).seatsLeft, 2);
+  await assert.rejects(moveByCustomer(pool, publicId, userId, NEXT_SATURDAY, 570, NOW), { code: "slot_unavailable" });
+  await releaseHold(pool, tokenOf(0));
+  await moveByCustomer(pool, publicId, userId, NEXT_SATURDAY, 570, NOW);
+  assert.equal((await sessionOn(SATURDAY)).families, 0);
+
+  // A cancellation by the farm lets the family choose again
+  await cancelPeriod(pool, { dateFrom: NEXT_SATURDAY, dateTo: NEXT_SATURDAY, startMinute: 0, endMinute: 1440 }, [publicId], "", NOW);
+  assert.equal((await getReservation(pool, publicId))?.status, "to_reschedule");
+  await moveByCustomer(pool, publicId, userId, SATURDAY, 570, NOW);
+});
+
+test("the admin exceeds the seats or the size of a family only on purpose", async () => {
+  const activityId: number = await openSaturdays();
+  // The times of the session replace the typed ones
+  const family: ManualBooking = { ...MANUAL, activityId, date: SATURDAY, startMinute: NaN, party: { ...FAMILY, adults: 9 }, priceCents: null };
+  await assert.rejects(createByAdmin(pool, family, NOW), code("family_too_large"));
+  await assert.rejects(createByAdmin(pool, { ...family, priceCents: 30000 }, NOW), code("family_too_large"));
+  await assert.rejects(createByAdmin(pool, { ...family, allowOverflow: true }, NOW), code("no_rate"));
+  const id: string = await createByAdmin(pool, { ...family, priceCents: 30000, allowOverflow: true }, NOW);
+  const reservation = await getReservation(pool, id);
+  assert.deepEqual([reservation?.startMinute, reservation?.endMinute, reservation?.isSession], [570, 690, true]);
+
+  const small: ManualBooking = { ...family, party: { ...FAMILY, children: 7 } };
+  await assert.rejects(createByAdmin(pool, small, NOW), code("session_full"));
+  await createByAdmin(pool, { ...small, allowOverflow: true }, NOW);
+  assert.deepEqual([(await sessionOn(SATURDAY)).seatsLeft, (await sessionOn(SATURDAY)).seatsTaken], [0, 21]);
+  await assert.rejects(moveByAdmin(pool, id, "2027-01-30", 570, true, NOW), code("no_session"));
+  await moveByAdmin(pool, id, NEXT_SATURDAY, NaN, false, NOW);
+  await assert.rejects(moveByAdmin(pool, id, SATURDAY, NaN, false, NOW), code("session_full"));
+  await moveByAdmin(pool, id, SATURDAY, NaN, false, NOW, true);
+  await assert.rejects(createByAdmin(pool, { ...MANUAL, startMinute: NaN }, NOW), code("invalid_request"));
+});
+
+test("a voucher pays a Saturday morning", async () => {
+  const activityId: number = await openSaturdays();
+  const child: Party = { ...FAMILY, babies: 0, children: 1 };
+  const { voucher, code: voucherCode } = await voucherWith({ formula: { activityId, durationMinutes: 120, party: child } });
+  assert.equal(voucher.valueCents, 4000);
+  const { publicId } = await bookedWith(morning({ party: child, voucherCode }));
+  assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
+});
+
+test("the prices and limits of the families can be changed, the usual editor is refused", async () => {
+  const id: number = await openSaturdays();
+  const rate = (await getFamilyRate(pool, id)) as FamilyRate;
+  assert.deepEqual(rate, {
+    childCents: 4000, thirdChildCents: 3000, nextChildCents: 2000, adultCents: 4000, freeAdults: 2, maxPayers: 7, capacity: 20,
+  });
+  for (const change of [{ childCents: NaN }, { adultCents: 0 }, { nextChildCents: NaN }, { capacity: 8 }]) {
+    await assert.rejects(saveFamilyRate(pool, id, { ...rate, ...change }), AdminError);
+  }
+  await assert.rejects(saveFamilyRate(pool, 1, rate), AdminError);
+  await assert.rejects(saveRates(pool, id, false, [MILKING_RATE]), AdminError);
+  await assert.rejects(deleteActivity(pool, id), AdminError);
+  await saveFamilyRate(pool, id, { ...rate, childCents: 4500, capacity: 10 });
+  try {
+    assert.equal((await createHold(pool, morning(), NOW)).priceCents, 12000);
+    assert.equal((await sessionOn(SATURDAY)).seatsLeft, 5);
+  } finally {
+    await saveFamilyRate(pool, id, rate);
+  }
 });

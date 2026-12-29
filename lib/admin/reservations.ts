@@ -6,15 +6,20 @@ import type { ContactFields } from "../booking/contact.ts";
 import { BookingError } from "../booking/errors.ts";
 import { countPeople, getQuotes, isValidParty } from "../booking/pricing.ts";
 import type { Party } from "../booking/pricing.ts";
-import { getReminderAfterMove, getRates } from "../booking/reservations.ts";
-import type { ReservationStatus } from "../booking/reservations.ts";
+import { getReminderAfterMove, getRates, getReservation } from "../booking/reservations.ts";
+import type { Reservation, ReservationStatus } from "../booking/reservations.ts";
+import { isSessionActivity, listSessions, SESSION_END, SESSION_MORNING_END, SESSION_START } from "../booking/sessions.ts";
+import type { Session } from "../booking/sessions.ts";
+import type { Interval } from "../booking/slots.ts";
 import { farmToday, isValidDate } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
 import { logger } from "../logger.ts";
+import { locatePage, PAGE_SIZE } from "./pages.ts";
+import type { ListPage } from "./pages.ts";
 import { PaymentRefusedError } from "../payments/mollie.ts";
 import type { PaymentProvider } from "../payments/mollie.ts";
 
-export type ListView = "upcoming" | "todo" | "past" | "cancelled";
+export type ListView = "all" | "upcoming" | "todo" | "past" | "cancelled";
 
 export type Payment = {
   id: number;
@@ -37,7 +42,10 @@ export type ReservationLine = {
   people: number;
   priceCents: number;
   payment: Payment | null;
+  hasVoucher: boolean;
 };
+
+export type EquivalentFormula = { activityId: number; title: string; durationMinutes: number };
 
 export type ManualBooking = {
   activityId: number;
@@ -49,9 +57,21 @@ export type ManualBooking = {
   priceCents: number | null;
   isPaid: boolean;
   allowClose: boolean;
+  // True to exceed the seats of a session or the size of a family
+  allowOverflow?: boolean;
 };
 
-const PAYMENT_COLUMNS = `p.id AS payment_id, p.mollie_id, p.status AS payment_status, p.amount_cents, p.refunded_cents, p.is_test`;
+type WantedPeriod = {
+  activityId: number;
+  date: string;
+  startMinute: number;
+  endMinute: number;
+  people: number;
+  allowClose: boolean;
+  allowOverflow: boolean;
+};
+
+export const PAYMENT_COLUMNS = `p.id AS payment_id, p.mollie_id, p.status AS payment_status, p.amount_cents, p.refunded_cents, p.is_test`;
 const PAYMENT_JOIN = "LEFT JOIN payments p ON p.id = (SELECT MAX(id) FROM payments WHERE reservation_id = r.id)";
 
 /**
@@ -63,7 +83,7 @@ const PAYMENT_JOIN = "LEFT JOIN payments p ON p.id = (SELECT MAX(id) FROM paymen
  * Return :
  * The payment, or null when there is none (Payment | null)
  */
-function toPayment(row: RowDataPacket): Payment | null {
+export function toPayment(row: RowDataPacket): Payment | null {
   if (row.payment_id === null) return null;
   return {
     id: row.payment_id, providerId: row.mollie_id, status: row.payment_status, amountCents: row.amount_cents,
@@ -72,50 +92,58 @@ function toPayment(row: RowDataPacket): Payment | null {
 }
 
 /**
- * List reservations for the panel.
+ * List reservations for the panel, latest visit first. The coming ones start with the next visit.
  *
  * Args :
  * db (Queryable): pool or transaction connection.
  * view (ListView): group of reservations to show.
  * search (string): name, email or phone, which searches every group when set.
  * now (Date): current instant.
+ * wantedPage (number): page to show, the first one is 1.
  *
  * Return :
- * At most 200 reservations (Promise<ReservationLine[]>)
+ * One page of reservations (Promise<ListPage<ReservationLine>>)
  */
 export async function listReservations(
-  db: Queryable, view: ListView, search: string = "", now: Date = new Date(),
-): Promise<ReservationLine[]> {
+  db: Queryable, view: ListView, search: string = "", now: Date = new Date(), wantedPage: number = 1,
+): Promise<ListPage<ReservationLine>> {
   const today: string = farmToday(now);
   // Money received for a slot that is no longer reserved needs an answer
   const orphan: string = "(r.status = 'released' AND p.status = 'paid' AND p.refunded_cents < p.amount_cents)";
-  const views: Record<ListView, [string, unknown[], string]> = {
-    upcoming: ["r.status IN ('confirmed', 'awaiting_payment') AND r.date >= ?", [today], "ASC"],
-    todo: [`r.status = 'to_reschedule' OR ${orphan}`, [], "ASC"],
-    past: ["r.status = 'confirmed' AND r.date < ?", [today], "DESC"],
-    cancelled: ["r.status = 'cancelled'", [], "DESC"],
+  // Abandoned bookings never show, unless they were paid
+  const known: string = `(r.status NOT IN ('hold', 'released') OR ${orphan})`;
+  const views: Record<ListView, [string, unknown[]]> = {
+    all: [known, []],
+    upcoming: ["r.status IN ('confirmed', 'awaiting_payment') AND r.date >= ?", [today]],
+    todo: [`r.status = 'to_reschedule' OR ${orphan}`, []],
+    past: ["r.status = 'confirmed' AND r.date < ?", [today]],
+    cancelled: ["r.status = 'cancelled'", []],
   };
-  let [condition, values, order] = views[view];
+  let [condition, values] = views[view];
+  const order: string = view === "upcoming" && !search ? "ASC" : "DESC";
   if (search) {
     // Escape the wildcards, so they are searched as plain characters
     const pattern: string = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-    condition = `(r.status NOT IN ('hold', 'released') OR ${orphan})
+    condition = `${known}
       AND (r.contact_name LIKE ? OR r.contact_email LIKE ? OR r.contact_phone LIKE ?)`;
     values = [pattern, pattern, pattern];
-    order = "DESC";
   }
+  const [counts] = await db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM reservations r ${PAYMENT_JOIN} WHERE ${condition}`, values);
+  const total: number = counts[0].total;
+  const { page, pageCount, offset } = locatePage(total, wantedPage);
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT r.*, a.title, ${PAYMENT_COLUMNS} FROM reservations r
      JOIN activities a ON a.id = r.activity_id ${PAYMENT_JOIN}
-     WHERE ${condition} ORDER BY r.date ${order}, r.start_minute ${order} LIMIT 200`,
-    values,
+     WHERE ${condition} ORDER BY r.date ${order}, r.start_minute ${order}, r.id ${order} LIMIT ? OFFSET ?`,
+    [...values, PAGE_SIZE, offset],
   );
-  return rows.map((row) => ({
+  const lines: ReservationLine[] = rows.map((row) => ({
     publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
     endMinute: row.end_minute, name: row.contact_name ?? "", phone: row.contact_phone ?? "",
     people: row.babies + row.children + row.juniors + row.teens + row.adults, priceCents: row.price_cents,
-    payment: toPayment(row),
+    payment: toPayment(row), hasVoucher: row.voucher_id !== null,
   }));
+  return { lines, total, page, pageCount };
 }
 
 /**
@@ -141,26 +169,39 @@ export async function getPayment(db: Queryable, reservationId: number): Promise<
  *
  * Args :
  * connection (PoolConnection): connection that locked the date.
- * date (string): local date as "YYYY-MM-DD".
- * startMinute (number): start in minutes since midnight.
- * endMinute (number): end in minutes since midnight.
- * allowClose (boolean): true to accept less than the usual margin.
+ * wanted (WantedPeriod): activity, date, times and seats. A shared session ignores the times.
  * now (Date): current instant.
  * ignoredReservationId (number): reservation being moved, 0 for none.
  *
  * Return :
- * Nothing, an error explains a refusal (Promise<void>)
+ * The period to reserve, an error explains a refusal (Promise<Interval>)
  */
 async function checkPeriod(
-  connection: PoolConnection, date: string, startMinute: number, endMinute: number, allowClose: boolean, now: Date,
-  ignoredReservationId: number = 0,
-): Promise<void> {
+  connection: PoolConnection, wanted: WantedPeriod, now: Date, ignoredReservationId: number = 0,
+): Promise<Interval> {
+  const { activityId, date, people, allowClose, allowOverflow } = wanted;
+  const isShared: boolean = await isSessionActivity(connection, activityId);
+  const start: number = isShared ? SESSION_START : wanted.startMinute;
+  const end: number = isShared ? SESSION_END : wanted.endMinute;
+  // The comparison is false when a time is missing
+  if (!(start < end && end <= 1440)) throw new BookingError("invalid_request");
+
+  const [session]: Session[] = await listSessions(connection, [date, date], now, ignoredReservationId);
+  if (isShared) {
+    if (session?.activityId !== activityId) throw new BookingError("no_session");
+    if (people > session.seatsLeft && !allowOverflow) throw new BookingError("session_full");
+  } else if (session && start < SESSION_MORNING_END) {
+    throw new BookingError("slot_unavailable");
+  }
+
   const settings: Settings = await getSettings(connection);
   const busy = await getBusyPeriods(connection, [date, date], now, ignoredReservationId);
   const touches = (margin: number): boolean =>
-    busy.some((period) => startMinute < period.end + margin && endMinute > period.start - margin);
+    busy.some((period) => start < period.end + margin && end > period.start - margin);
   if (touches(0)) throw new BookingError("slot_unavailable");
-  if (!allowClose && touches(settings.bufferMinutes)) throw new BookingError("slot_too_close");
+  // The times of a session are fixed, so the margin is not a choice
+  if (!isShared && !allowClose && touches(settings.bufferMinutes)) throw new BookingError("slot_too_close");
+  return { start, end };
 }
 
 /**
@@ -170,15 +211,17 @@ async function checkPeriod(
  * pool (Pool): database pool.
  * publicId (string): public identifier of the reservation.
  * date (string): new local date as "YYYY-MM-DD".
- * startMinute (number): new start in minutes since midnight.
+ * startMinute (number): new start in minutes since midnight, ignored for a shared session.
  * allowClose (boolean): true to accept less than the usual margin.
  * now (Date): current instant.
+ * allowOverflow (boolean): true to exceed the seats of a session.
  *
  * Return :
  * Nothing (Promise<void>)
  */
 export async function moveByAdmin(
   pool: Pool, publicId: string, date: string, startMinute: number, allowClose: boolean, now: Date = new Date(),
+  allowOverflow: boolean = false,
 ): Promise<void> {
   if (!isValidDate(date) || date < farmToday(now)) throw new BookingError("invalid_request");
   await withTransaction(pool, async (connection) => {
@@ -189,13 +232,15 @@ export async function moveByAdmin(
     );
     const reservation: RowDataPacket | undefined = rows[0];
     if (!reservation) throw new BookingError("move_not_allowed");
-    const endMinute: number = startMinute + reservation.end_minute - reservation.start_minute;
-    if (endMinute > 1440) throw new BookingError("invalid_request");
-    await checkPeriod(connection, date, startMinute, endMinute, allowClose, now, reservation.id);
+    const { start, end } = await checkPeriod(connection, {
+      activityId: reservation.activity_id, date, startMinute,
+      endMinute: startMinute + reservation.end_minute - reservation.start_minute,
+      people: reservation.children + reservation.juniors + reservation.teens + reservation.adults, allowClose, allowOverflow,
+    }, now, reservation.id);
     await connection.query(
       `UPDATE reservations SET date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
          calendar_sequence = calendar_sequence + 1, reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
-      [date, startMinute, endMinute, getReminderAfterMove(date, startMinute, now), reservation.id],
+      [date, start, end, getReminderAfterMove(date, start, now), reservation.id],
     );
   });
 }
@@ -242,16 +287,110 @@ export async function postponeByFarm(pool: Pool, publicId: string, now: Date = n
  * Args :
  * pool (Pool): database pool.
  * publicId (string): public identifier of the reservation.
+ * returnsVoucher (boolean): true to let the customer use their voucher again.
  *
  * Return :
  * True when the reservation changed (Promise<boolean>)
  */
-export async function cancelReservation(pool: Pool, publicId: string): Promise<boolean> {
+export async function cancelReservation(pool: Pool, publicId: string, returnsVoucher: boolean = false): Promise<boolean> {
   const [result] = await pool.query<ResultSetHeader>(
-    "UPDATE reservations SET status = 'cancelled' WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule')",
-    [publicId],
+    `UPDATE reservations SET status = 'cancelled', voucher_returned = (? AND voucher_id IS NOT NULL)
+     WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule')`,
+    [returnsVoucher, publicId],
   );
   return result.affectedRows > 0;
+}
+
+/**
+ * Compute the value to keep when the activity of a voucher changes.
+ *
+ * Args :
+ * priceCents (number): full price of the reservation.
+ * voucherCents (number): value of the voucher.
+ *
+ * Return :
+ * The highest of both, so extras already paid are never lost (number)
+ */
+const getTargetCents = (priceCents: number, voucherCents: number): number => Math.max(priceCents, voucherCents);
+
+/**
+ * List the activities that a customer can take instead, for the same value and group.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * reservation (Reservation): reservation made with an activity voucher.
+ *
+ * Return :
+ * The other activities and durations, none without such a voucher (Promise<EquivalentFormula[]>)
+ */
+export async function listEquivalentFormulas(
+  db: Queryable, { priceCents, voucher, party, activityId, startMinute, endMinute }:
+  Pick<Reservation, "priceCents" | "voucher" | "party" | "activityId" | "startMinute" | "endMinute">,
+): Promise<EquivalentFormula[]> {
+  if (voucher?.kind !== "activity") return [];
+  const targetCents: number = getTargetCents(priceCents, voucher.valueCents);
+  const [activities] = await db.query<RowDataPacket[]>("SELECT id, title FROM activities WHERE is_active ORDER BY position, id");
+  const formulas: EquivalentFormula[] = [];
+  for (const activity of activities) {
+    for (const quote of getQuotes(await getRates(db, activity.id), party)) {
+      const isCurrent: boolean = activity.id === activityId && quote.durationMinutes === endMinute - startMinute;
+      if (quote.priceCents === targetCents && !isCurrent) {
+        formulas.push({ activityId: activity.id, title: activity.title, durationMinutes: quote.durationMinutes });
+      }
+    }
+  }
+  return formulas;
+}
+
+/**
+ * Change the activity of a reservation made with a voucher, for the same value.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * choice (object): new activity, duration, date and start. allowClose accepts less than the usual margin, allowOverflow more people than the seats.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function changeActivity(
+  pool: Pool, publicId: string,
+  choice: { activityId: number; durationMinutes: number; date: string; startMinute: number; allowClose: boolean; allowOverflow?: boolean },
+  now: Date = new Date(),
+): Promise<void> {
+  const { activityId, durationMinutes, date, startMinute } = choice;
+  if (!isValidDate(date) || date < farmToday(now)) throw new BookingError("invalid_request");
+  await withTransaction(pool, async (connection) => {
+    await lockDate(connection, date);
+    await connection.query("SELECT id FROM reservations WHERE public_id = ? FOR UPDATE", [publicId]);
+    const reservation: Reservation | null = await getReservation(connection, publicId);
+    if (!reservation?.voucher || !["confirmed", "to_reschedule"].includes(reservation.status)) {
+      throw new BookingError("move_not_allowed");
+    }
+    const formulas: EquivalentFormula[] = await listEquivalentFormulas(connection, reservation);
+    if (!formulas.some((formula) => formula.activityId === activityId && formula.durationMinutes === durationMinutes)) {
+      throw new BookingError("no_rate");
+    }
+    const { start, end } = await checkPeriod(connection, {
+      activityId, date, startMinute, endMinute: startMinute + durationMinutes, people: countPeople(reservation.party),
+      allowClose: choice.allowClose, allowOverflow: choice.allowOverflow ?? false,
+    }, now, reservation.id);
+    // The customer pays nothing more: a value left by a smaller group is covered by the voucher
+    const addedCents: number =
+      getTargetCents(reservation.priceCents, reservation.voucher.valueCents) - reservation.priceCents;
+    // The programme belongs to the previous activity
+    await connection.query("DELETE FROM reservation_options WHERE reservation_id = ?", [reservation.id]);
+    await connection.query(
+      `UPDATE reservations SET activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+         price_cents = price_cents + ?, voucher_cents = voucher_cents + ?, calendar_sequence = calendar_sequence + 1,
+         reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
+      [
+        activityId, date, start, end, addedCents, addedCents, getReminderAfterMove(date, start, now),
+        reservation.id,
+      ],
+    );
+  });
 }
 
 /**
@@ -266,21 +405,25 @@ export async function cancelReservation(pool: Pool, publicId: string): Promise<b
  * The public identifier of the reservation (Promise<string>)
  */
 export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Date = new Date()): Promise<string> {
-  const { party, contact, date, startMinute, durationMinutes } = booking;
-  const endMinute: number = startMinute + durationMinutes;
+  const { party, contact, date, startMinute } = booking;
   const people: number = countPeople(party);
-  if (!isValidDate(date) || date < farmToday(now) || durationMinutes <= 0 || endMinute > 1440 || !isValidParty(party) || people === 0) {
+  if (!isValidDate(date) || date < farmToday(now) || !isValidParty(party) || people === 0) {
     throw new BookingError("invalid_request");
   }
   return withTransaction(pool, async (connection) => {
-    const priceCents: number | undefined =
-      booking.priceCents ??
-      getQuotes(await getRates(connection, booking.activityId), party).find(
-        (quote) => quote.durationMinutes === durationMinutes,
-      )?.priceCents;
+    const isShared: boolean = await isSessionActivity(connection, booking.activityId);
+    const durationMinutes: number = isShared ? SESSION_END - SESSION_START : booking.durationMinutes;
+    const usualCents: number | undefined = getQuotes(await getRates(connection, booking.activityId), party)
+      .find((quote) => quote.durationMinutes === durationMinutes)?.priceCents;
+    // A family above the limit needs the agreement of the admin, then a price
+    if (isShared && usualCents === undefined && !booking.allowOverflow) throw new BookingError("family_too_large");
+    const priceCents: number | undefined = booking.priceCents ?? usualCents;
     if (priceCents === undefined) throw new BookingError("no_rate");
     await lockDate(connection, date);
-    await checkPeriod(connection, date, startMinute, endMinute, booking.allowClose, now);
+    const { start, end } = await checkPeriod(connection, {
+      activityId: booking.activityId, date, startMinute, endMinute: startMinute + durationMinutes, people,
+      allowClose: booking.allowClose, allowOverflow: booking.allowOverflow ?? false,
+    }, now);
 
     let userId: number | null = null;
     if (contact.email) {
@@ -299,7 +442,7 @@ export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Dat
           adults, price_cents, contact_name, contact_email, contact_phone, comment, created_at)
        VALUES (?, ?, ?, 'confirmed', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        publicId, booking.activityId, userId, date, startMinute, endMinute, party.babies, party.children, party.juniors,
+        publicId, booking.activityId, userId, date, start, end, party.babies, party.children, party.juniors,
         party.teens, party.adults, priceCents, contact.name, contact.email || null, contact.phone,
         contact.comment || null, now,
       ],

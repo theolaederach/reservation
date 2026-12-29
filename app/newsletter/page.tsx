@@ -43,7 +43,7 @@ export default async function NewsletterPage() {
         ) : (
           <>
             <p>Connectez-vous avec votre adresse courriel pour activer ou désactiver la newsletter de la ferme.</p>
-            <LoginForm nextId={null} isForNewsletter />
+            <LoginForm next={null} isForNewsletter />
           </>
         )}
       </div>

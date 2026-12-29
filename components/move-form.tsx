@@ -2,7 +2,9 @@
 
 import { useState, useTransition } from "react";
 import { moveOwnReservation } from "@/app/reservation/[publicId]/deplacer/actions";
+import { SessionPicker } from "@/components/session-picker";
 import { SlotCalendar } from "@/components/slot-calendar";
+import { SESSION_START } from "@/lib/booking/sessions";
 import { formatDate, formatTime } from "@/lib/format";
 
 /**
@@ -13,11 +15,12 @@ import { formatDate, formatTime } from "@/lib/format";
  * slug (string): address of the activity.
  * durationMinutes (number): length, which stays the same.
  * today (string): local date as "YYYY-MM-DD".
+ * sessionPeople (number | null): seats needed for a shared session, null for a usual activity.
  *
  * Return :
  * The form (JSX.Element)
  */
-export function MoveForm({ publicId, slug, durationMinutes, today }: { publicId: string; slug: string; durationMinutes: number; today: string }) {
+export function MoveForm({ publicId, slug, durationMinutes, today, sessionPeople }: { publicId: string; slug: string; durationMinutes: number; today: string; sessionPeople: number | null }) {
   const [slot, setSlot] = useState<{ date: string | null; start: number | null }>({ date: null, start: null });
   const [message, setMessage] = useState<string>("");
   const [refreshKey, setRefreshKey] = useState<number>(0);
@@ -34,21 +37,33 @@ export function MoveForm({ publicId, slug, durationMinutes, today }: { publicId:
     });
   };
 
+  const select = (newDate: string | null, newStart: number | null): void => {
+    setMessage("");
+    setSlot({ date: newDate, start: newStart });
+  };
+
   return (
     <div className="space-y-5">
-      <SlotCalendar
-        slug={slug}
-        durationMinutes={durationMinutes}
-        today={today}
-        refreshKey={refreshKey}
-        movedReservationId={publicId}
-        date={date}
-        startMinute={start}
-        onSelect={(newDate, newStart) => {
-          setMessage("");
-          setSlot({ date: newDate, start: newStart });
-        }}
-      />
+      {sessionPeople === null ? (
+        <SlotCalendar
+          slug={slug}
+          durationMinutes={durationMinutes}
+          today={today}
+          refreshKey={refreshKey}
+          movedReservationId={publicId}
+          date={date}
+          startMinute={start}
+          onSelect={select}
+        />
+      ) : (
+        <SessionPicker
+          people={sessionPeople}
+          refreshKey={refreshKey}
+          movedReservationId={publicId}
+          date={date}
+          onSelect={(newDate) => select(newDate, SESSION_START)}
+        />
+      )}
       {message && <p role="alert" className="appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
       {date !== null && start !== null && <p>Nouvelle date : <strong>{formatDate(date)} à {formatTime(start)}</strong></p>}
       <button type="button" disabled={isPending || date === null || start === null} onClick={submit} className="w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">

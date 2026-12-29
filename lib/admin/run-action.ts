@@ -1,5 +1,6 @@
 import { refresh } from "next/cache";
 import { requireAdmin } from "../admin-session";
+import type { AdminAccount } from "../auth/admin-accounts";
 import { logger } from "../logger";
 import { AdminError } from "./forms";
 import type { ActionResult } from "./forms";
@@ -9,14 +10,17 @@ import type { ActionResult } from "./forms";
  *
  * Args :
  * work (function): change to run, which returns the success message.
+ * guard (function): check of the admin, stricter or looser for some pages.
  *
  * Return :
  * The result to display (Promise<ActionResult>)
  */
-export async function runAction(work: () => Promise<string>): Promise<ActionResult> {
-  await requireAdmin();
+export async function runAction(
+  work: (admin: AdminAccount) => Promise<string>, guard: () => Promise<AdminAccount> = requireAdmin,
+): Promise<ActionResult> {
+  const admin: AdminAccount = await guard();
   try {
-    const message: string = await work();
+    const message: string = await work(admin);
     refresh();
     return { isOk: true, message };
   } catch (error) {

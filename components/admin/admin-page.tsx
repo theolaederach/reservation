@@ -1,6 +1,9 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
-import { signOutAdmin } from "@/app/admin/actions";
+import { AdminSidebar } from "@/components/admin/admin-sidebar";
+import { StatusBadge } from "@/components/status-badge";
+import { getCurrentAdmin } from "@/lib/admin-session";
+import type { AdminAccount } from "@/lib/auth/admin-accounts";
+import type { Tone } from "@/lib/tone";
 
 /**
  * Frame of the panel pages: navigation, title and content.
@@ -10,26 +13,18 @@ import { signOutAdmin } from "@/app/admin/actions";
  * children (ReactNode): content.
  *
  * Return :
- * The frame (JSX.Element)
+ * The frame (Promise<JSX.Element>)
  */
-export function AdminPage({ title, children }: { title: string; children: ReactNode }) {
-  const linkStyle: string = "pressable rounded px-3 py-2 hover:bg-meadow-light";
+export async function AdminPage({ title, children }: { title: string; children: ReactNode }) {
+  const admin: AdminAccount | null = await getCurrentAdmin();
   return (
-    <div className="mx-auto max-w-6xl px-4 py-8">
-      <nav aria-label="Administration" className="flex flex-wrap items-center gap-1 rounded-lg bg-white p-2 text-sm font-bold shadow">
-        <Link href="/admin" className={linkStyle}>Réservations</Link>
-        <Link href="/admin/reservations/nouvelle" className={linkStyle}>Nouvelle réservation</Link>
-        <Link href="/admin/agenda" className={linkStyle}>Agenda</Link>
-        <Link href="/admin/annulation" className={linkStyle}>Annulation</Link>
-        <Link href="/admin/activites" className={linkStyle}>Activités</Link>
-        <Link href="/admin/newsletter" className={linkStyle}>Newsletter</Link>
-        <Link href="/admin/reglages" className={linkStyle}>Réglages</Link>
-        <form action={signOutAdmin} className="ml-auto">
-          <button type="submit" className={linkStyle}>Se déconnecter</button>
-        </form>
-      </nav>
-      <h1 className="mt-8 text-4xl font-semibold text-bark-dark">{title}</h1>
-      <div className="mt-6 space-y-6">{children}</div>
+    <div className="mx-auto grid max-w-6xl gap-6 px-4 py-8 lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8">
+      <aside className="print:hidden"><AdminSidebar isMain={admin?.isMain ?? false} isLocked={admin?.mustChangePassword ?? true} /></aside>
+      {/* Without a minimum of 0, wide content would push the page on small screens */}
+      <div className="min-w-0">
+        <h1 className="break-words text-4xl font-semibold text-bark-dark">{title}</h1>
+        <div className="mt-6 space-y-6">{children}</div>
+      </div>
     </div>
   );
 }
@@ -39,15 +34,16 @@ export function AdminPage({ title, children }: { title: string; children: ReactN
  *
  * Args :
  * title (string | undefined): title of the card.
+ * tone (Tone | undefined): colour of the title, when it is a state.
  * children (ReactNode): content.
  *
  * Return :
  * The card (JSX.Element)
  */
-export function Card({ title, children }: { title?: string; children: ReactNode }) {
+export function Card({ title, tone, children }: { title?: string; tone?: Tone; children: ReactNode }) {
   return (
     <section className="rounded-lg bg-white p-5 shadow-xl sm:p-6">
-      {title && <h2 className="mb-4 text-xl font-semibold">{title}</h2>}
+      {title && <h2 className="mb-4 text-xl font-semibold">{tone ? <StatusBadge tone={tone} label={title} /> : title}</h2>}
       {children}
     </section>
   );

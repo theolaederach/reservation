@@ -1,12 +1,31 @@
 import type { NextRequest } from "next/server";
-import { getAvailability } from "@/lib/booking/calendar";
+import { getAvailability, getSettings } from "@/lib/booking/calendar";
+import type { Settings } from "@/lib/booking/calendar";
 import type { Reservation } from "@/lib/booking/reservations";
+import { listSessions, toPublicSessions } from "@/lib/booking/sessions";
+import type { PublicSession } from "@/lib/booking/sessions";
 import { addMonths, datesOfMonth, farmToday } from "@/lib/booking/time";
 import { getActivity } from "@/lib/content/activities";
 import type { Activity } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { logger } from "@/lib/logger";
 import { getOwnedReservation } from "@/lib/owned-reservation";
+
+/**
+ * List the shared sessions of a month, to explain why the mornings are closed.
+ *
+ * Args :
+ * month (string): month as "YYYY-MM".
+ * now (Date): current instant.
+ *
+ * Return :
+ * The sessions, in date order (Promise<PublicSession[]>)
+ */
+async function getMonthSessions(month: string, now: Date): Promise<PublicSession[]> {
+  const dates: string[] = datesOfMonth(month);
+  const settings: Settings = await getSettings(getPool());
+  return toPublicSessions(await listSessions(getPool(), [dates[0], dates[dates.length - 1]], now), settings.minNoticeHours, now);
+}
 
 /**
  * Give the free start times to move a reservation of the signed-in customer.
@@ -32,7 +51,7 @@ async function getMoveAvailability(publicId: string, month: string, now: Date): 
     days[reservation.date] = days[reservation.date].filter((start) => start !== startMinute);
     if (days[reservation.date].length === 0) delete days[reservation.date];
   }
-  return Response.json({ days }, { headers: { "Cache-Control": "no-store" } });
+  return Response.json({ days, sessions: await getMonthSessions(month, now) }, { headers: { "Cache-Control": "no-store" } });
 }
 
 /**
@@ -42,7 +61,7 @@ async function getMoveAvailability(publicId: string, month: string, now: Date): 
  * request (NextRequest): query with month as "YYYY-MM", then slug and duration in minutes, or the reservation to move.
  *
  * Return :
- * The start times per date, as JSON (Promise<Response>)
+ * The start times per date and the shared sessions, as JSON (Promise<Response>)
  */
 export async function GET(request: NextRequest): Promise<Response> {
   const query: URLSearchParams = request.nextUrl.searchParams;
@@ -63,7 +82,7 @@ export async function GET(request: NextRequest): Promise<Response> {
     const days: Record<string, number[]> = await getAvailability(
       getPool(), activity.id, datesOfMonth(month), duration, now,
     );
-    return Response.json({ days }, { headers: { "Cache-Control": "no-store" } });
+    return Response.json({ days, sessions: await getMonthSessions(month, now) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     logger.error("Availability request failed", { error, month, duration });
     return Response.json({ error: "server_error" }, { status: 500 });

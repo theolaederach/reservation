@@ -98,7 +98,7 @@ export async function getActivity(db: Queryable, slug: string): Promise<Activity
 }
 
 /**
- * List the age bands offered in the booking form, youngest first.
+ * List every age band, youngest first.
  *
  * Args :
  * db (Queryable): pool or transaction connection.
@@ -115,6 +115,21 @@ export async function listAgeBands(db: Queryable): Promise<AgeBand[]> {
     if (row.min_age === 0) ages = "non compté";
     return { code: row.code, label: row.label, ages };
   });
+}
+
+/**
+ * List the age bands that a form asks for, youngest first.
+ *
+ * Babies never count, so nobody has to declare them. Older reservations may still contain some.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ *
+ * Return :
+ * The age bands from 1 year (Promise<AgeBand[]>)
+ */
+export async function listCountedBands(db: Queryable): Promise<AgeBand[]> {
+  return (await listAgeBands(db)).filter((band) => band.code !== "babies");
 }
 
 /**

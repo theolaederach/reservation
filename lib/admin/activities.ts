@@ -27,6 +27,8 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
   position: number;
   photoUrl: string | null;
   isPackage: boolean;
+  // True when several families share a session
+  isSession: boolean;
   rates: Rate[];
   optionLabels: string[];
   excludedAges: AgeCode[];
@@ -34,7 +36,7 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
 };
 
 // Addresses used by the site itself, which would hide an activity with the same one
-export const RESERVED_SLUGS: string[] = ["admin", "api", "conditions", "mes-reservations", "newsletter", "photos", "reservation"];
+export const RESERVED_SLUGS: string[] = ["admin", "api", "bons", "conditions", "mes-reservations", "newsletter", "photos", "reservation", "stages"];
 export const MAX_DURATION_MINUTES = 720;
 const MAX_PEOPLE = 999;
 
@@ -74,7 +76,8 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
   return {
     id, slug: row.slug, title: row.title, summary: row.summary, description: row.description,
     priceNote: row.price_note ?? "", photoUrl: row.photo_url, position: row.position,
-    isActive: Boolean(row.is_active), isPackage: row.pricing_model !== "grid",
+    isActive: Boolean(row.is_active), isPackage: row.pricing_model === "package" || row.pricing_model === "per_person",
+    isSession: row.session_capacity !== null,
     rates: rates.sort((a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes),
     optionLabels: options.map((option) => option.label),
     excludedAges: toExcludedAges(row),
@@ -218,13 +221,14 @@ export async function deleteActivity(pool: Pool, id: number): Promise<void> {
   try {
     await withTransaction(pool, async (connection) => {
       const row: RowDataPacket = await lockActivity(connection, id);
+      if (row.session_capacity !== null) throw new AdminError("Cette activité ne peut pas être supprimée. Masquez sa page.");
       await connection.query("DELETE FROM activities WHERE id = ?", [id]);
       await deletePhoto(connection, row.photo_url);
     });
   } catch (error) {
     // Reservations keep a link to their activity, abandoned ones included
     if ((error as { code?: string }).code === "ER_ROW_IS_REFERENCED_2") {
-      throw new AdminError("Des réservations sont liées à cette activité. Masquez-la au lieu de la supprimer.");
+      throw new AdminError("Des réservations ou des bons sont liés à cette activité. Masquez-la au lieu de la supprimer.");
     }
     throw error;
   }
@@ -299,6 +303,7 @@ export async function saveRates(pool: Pool, id: number, isPackage: boolean, rate
   validateRates(rates);
   await withTransaction(pool, async (connection) => {
     const row: RowDataPacket = await lockActivity(connection, id);
+    if (row.session_capacity !== null) throw new AdminError("Cette activité a un tarif par famille.");
     if (rates.length === 0 && row.is_active) throw new AdminError("Une page publiée a besoin d'au moins un tarif.");
     await connection.query("UPDATE activities SET pricing_model = ? WHERE id = ?", [isPackage ? "package" : "grid", id]);
     await connection.query("DELETE FROM rates WHERE activity_id = ?", [id]);

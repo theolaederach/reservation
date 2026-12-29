@@ -26,8 +26,8 @@ async function sendMoveMails(before: Reservation): Promise<void> {
   try {
     const moved: Reservation | null = await getReservation(getPool(), before.publicId);
     if (!moved) return;
-    const farmAddress: string | undefined = process.env.MAIL_NOTIFY;
-    if (!farmAddress) logger.warn("MAIL_NOTIFY is not set, the farm is not notified");
+    const farmAddress: string | undefined = process.env.MAIL_FROM;
+    if (!farmAddress) logger.warn("MAIL_FROM is not set, the farm is not notified");
     const results = await Promise.allSettled([
       sendMail(buildChangeMail(moved, { kind: "moved", isByCustomer: true })),
       farmAddress ? sendMail(buildFarmMoveMail(moved, farmAddress, before)) : undefined,
@@ -64,8 +64,9 @@ export async function moveOwnReservation(publicId: string, date: string, startMi
     await sendMoveMails(before);
   } catch (error) {
     if (error instanceof BookingError) {
+      if (error.code === "voucher_too_late") return "Cette date dépasse la validité de votre bon. Choisissez une date plus proche.";
       return error.code === "slot_unavailable"
-        ? "Ce créneau vient d'être pris. Choisissez une autre heure."
+        ? "Cette date n'est plus disponible. Choisissez-en une autre."
         : "Cette réservation ne peut plus être déplacée en ligne. Contactez la ferme.";
     }
     logger.error("Customer move failed", { error, publicId });

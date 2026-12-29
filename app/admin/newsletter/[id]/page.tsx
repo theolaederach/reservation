@@ -9,7 +9,7 @@ import { AdminPage, Card } from "@/components/admin/admin-page";
 import { NewsletterFields } from "@/components/admin/newsletter-fields";
 import { PhotoInput } from "@/components/admin/photo-input";
 import { MAX_PHOTO_BYTES } from "@/lib/admin/images";
-import { describeSending } from "@/lib/admin/labels";
+import { describeSending, getSendingTone } from "@/lib/admin/labels";
 import { requireAdmin } from "@/lib/admin-session";
 import { getPool } from "@/lib/db/pool";
 import { formatCount } from "@/lib/format";
@@ -42,7 +42,7 @@ export default async function AdminNewsletterPage({ params }: PageProps<"/admin/
 
   return (
     <AdminPage title={newsletter.subject}>
-      <Card title={describeSending(newsletter)}>
+      <Card title={describeSending(newsletter)} tone={getSendingTone(newsletter)}>
         <div className="space-y-4">
           {isDraft && (
             <p className="text-sm">

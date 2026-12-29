@@ -1,3 +1,4 @@
+import { getDueCents } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import type { AgeBand } from "@/lib/content/activities";
 import { formatDate, formatPrice, formatTime } from "@/lib/format";
@@ -24,7 +25,15 @@ export function ReservationSummary({ reservation, ageBands }: { reservation: Res
     ["Groupe", group],
   ];
   if (reservation.options.length > 0) rows.push(["Programme", reservation.options.join(", ")]);
-  rows.push(["Total", formatPrice(reservation.priceCents)]);
+  const { voucher } = reservation;
+  if (voucher) {
+    rows.push(
+      ["Prix", formatPrice(reservation.priceCents)], ["Bon", `${voucher.code} : - ${formatPrice(voucher.coveredCents)}`],
+      ["En plus du bon", formatPrice(getDueCents(reservation))],
+    );
+  } else {
+    rows.push(["Total", formatPrice(reservation.priceCents)]);
+  }
 
   return (
     <dl className="divide-y divide-bark/20">

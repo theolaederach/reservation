@@ -65,6 +65,19 @@ export function hashVisitor(address: string): string {
 }
 
 /**
+ * Hash the address of a login attempt with the server's secret, so typed addresses are never stored.
+ *
+ * Args :
+ * email (string): normalised address.
+ *
+ * Return :
+ * The HMAC in hexadecimal (string)
+ */
+export function hashAdminEmail(email: string): string {
+  return signText(`admin:${email}`);
+}
+
+/**
  * Sign the unsubscribe link of a subscriber, so nobody can guess the link of someone else.
  *
  * Args :

@@ -3,13 +3,14 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { giveUpSlot } from "@/app/reservation/actions";
-import { signOut } from "@/app/reservation/verification-actions";
+import { payReservation } from "@/app/reservation/payment-actions";
+import { resendCode, signOut, submitCode, submitContact } from "@/app/reservation/verification-actions";
 import { Countdown } from "@/components/countdown";
 import { ReservationSummary } from "@/components/reservation-summary";
 import { VerificationSteps } from "@/components/verification-steps";
 import type { Customer } from "@/lib/auth/sessions";
 import { getSettings } from "@/lib/booking/calendar";
-import { getActiveHold, getReservationBeingPaid } from "@/lib/booking/reservations";
+import { getActiveHold, getDueCents, getReservationBeingPaid } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
@@ -48,6 +49,7 @@ export default async function ReservationPage() {
   }
 
   const customer: Customer | null = await getCurrentCustomer();
+  const { moveNoticeHours } = await getSettings(getPool());
   const secondsLeft: number = Math.max(1, Math.ceil(((hold.expiresAt?.getTime() ?? 0) - now.getTime()) / 1000));
 
   return (
@@ -77,9 +79,18 @@ export default async function ReservationPage() {
           initial={hold.contact ?? { name: customer?.name ?? "", email: customer?.email ?? "", phone: customer?.phone ?? "", comment: "" }}
           savedEmail={hold.contact?.email ?? null}
           isVerified={hold.userId !== null}
-          priceCents={hold.priceCents}
-          moveNoticeHours={(await getSettings(getPool())).moveNoticeHours}
+          priceCents={getDueCents(hold)}
           isPaymentAvailable={isPaymentConfigured()}
+          texts={{
+            commentHelp: "Par exemple : visite en allemand ou en anglais, animaux préférés, besoins particuliers.",
+            rules: [
+              `Vous pourrez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} h avant.`,
+              `À moins de ${moveNoticeHours} h ou en cas d'absence, le montant payé n'est pas remboursé${hold.voucher ? " et le bon est perdu" : ""}.`,
+              hold.voucher ? "Les bons ne sont pas remboursés." : "Pour toute demande de remboursement, contactez la ferme.",
+            ],
+            paymentHelp: "Vous allez payer sur la page sécurisée de Mollie. Votre créneau reste bloqué pendant le paiement.",
+          }}
+          actions={{ submitContact, submitCode, resendCode, pay: payReservation }}
         />
       </section>
     </div>

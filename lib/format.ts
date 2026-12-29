@@ -97,3 +97,16 @@ export function formatDate(date: string): string {
     timeZone: "UTC", weekday: "long", day: "numeric", month: "long", year: "numeric",
   }).format(new Date(`${date}T00:00:00Z`));
 }
+
+/**
+ * Write a date in digits.
+ *
+ * Args :
+ * date (string): date as "YYYY-MM-DD".
+ *
+ * Return :
+ * The date, such as "15.01.2027" (string)
+ */
+export function formatShortDate(date: string): string {
+  return date.split("-").reverse().join(".");
+}

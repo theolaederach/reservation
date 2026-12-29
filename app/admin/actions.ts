@@ -9,13 +9,17 @@ import type { EntryKind } from "@/lib/admin/calendar";
 import { AdminError, readAmount, readCount, readText, readTime, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import {
-  cancelReservation, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+  cancelReservation, changeActivity, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "@/lib/admin/reservations";
 import type { Payment } from "@/lib/admin/reservations";
 import { clearAdminToken, readAdminToken, requireAdmin, writeAdminToken } from "@/lib/admin-session";
-import { loginAdmin } from "@/lib/auth/admin";
-import type { LoginResult } from "@/lib/auth/admin";
+import { checkAdminCredentials, openAdminSession } from "@/lib/auth/admin";
+import type { Credentials, CredentialsError, LoginResult } from "@/lib/auth/admin";
+import { requestLoginCode } from "@/lib/auth/login-codes";
+import type { CodeRequestResult } from "@/lib/auth/login-codes";
 import { deleteSession } from "@/lib/auth/sessions";
+import { findBan } from "@/lib/bans";
+import type { Ban } from "@/lib/bans";
 import { getSettings } from "@/lib/booking/calendar";
 import { normaliseContact, validateContact } from "@/lib/booking/contact";
 import type { ContactFields } from "@/lib/booking/contact";
@@ -24,22 +28,36 @@ import type { BookingErrorCode } from "@/lib/booking/errors";
 import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday, isValidDate } from "@/lib/booking/time";
+import { getVisitorHash } from "@/lib/current-visitor";
 import { getPool } from "@/lib/db/pool";
 import { refreshCalendarLater, syncFarmCalendar } from "@/lib/farm-calendar/refresh";
 import type { FarmSync } from "@/lib/farm-calendar/refresh";
 import { formatPrice } from "@/lib/format";
 import { logger } from "@/lib/logger";
+import { buildLoginCodeMail } from "@/lib/mail/login-code";
 import { sendMail } from "@/lib/mail/mailer";
 import type { Mail } from "@/lib/mail/mailer";
 import { buildChangeMail, buildConfirmationMail } from "@/lib/mail/reservation";
 import type { ChangeNotice } from "@/lib/mail/reservation";
 import { mollie } from "@/lib/payments/mollie";
 
+export type AdminLoginState = { step: "credentials" | "code"; message: string; isError: boolean };
+
+const LOGIN_ERRORS: Record<CredentialsError | "wrong_code", string> = {
+  wrong_credentials: "Adresse ou mot de passe incorrect.",
+  wrong_code: "Ce code est faux ou n'est plus valable. Après 5 essais, demandez un nouveau code.",
+  locked: "Trop d'essais. Attendez 15 minutes avant de recommencer.",
+  visitor_limit: "Trop d'essais depuis votre connexion. Réessayez dans une heure.",
+  not_configured: "Le compte principal n'est pas configuré. Définissez ADMIN_EMAIL sur le serveur.",
+};
 const ERRORS: Partial<Record<BookingErrorCode, string>> = {
   invalid_request: "Vérifiez la date, l'heure et le groupe. La date ne peut pas être passée.",
-  slot_unavailable: "Une autre réservation ou un blocage occupe déjà cette plage.",
+  slot_unavailable: "Une autre réservation, un blocage ou un samedi matin à la ferme occupe déjà cette plage.",
   slot_too_close: "Il manque la marge habituelle avec une autre réservation. Cochez la case pour l'accepter.",
   no_rate: "Aucun tarif ne correspond à ce groupe et à cette durée. Indiquez un prix.",
+  no_session: "Ce jour n'est pas un samedi matin à la ferme. Ajoutez-le d'abord dans « Samedis matin ».",
+  session_full: "Il ne reste pas assez de places ce samedi. Cochez la case pour accepter le dépassement.",
+  family_too_large: "Ce groupe dépasse la limite de personnes payantes. Cochez la case pour accepter le dépassement et indiquez un prix.",
   move_not_allowed: "L'état de cette réservation ne le permet plus. Rechargez la page.",
 };
 const SERVER_ERROR: ActionResult = { isOk: false, message: "Une erreur est survenue. Rechargez la page pour vérifier l'état actuel." };
@@ -99,30 +117,102 @@ async function notifyChange(publicId: string, notice: ChangeNotice): Promise<str
 }
 
 /**
- * Open the panel with the shared password.
+ * Find the voucher that a cancellation gave back.
  *
  * Args :
- * form (FormData): submitted password.
+ * publicId (string): public identifier of the reservation.
  *
  * Return :
- * The reason of a refusal (Promise<ActionResult>)
+ * The code, undefined when there is none or it stays used (Promise<string | undefined>)
  */
-export async function signInAdmin(form: FormData): Promise<ActionResult> {
+async function getReturnedCode(publicId: string): Promise<string | undefined> {
+  const voucher = (await getReservation(getPool(), publicId))?.voucher;
+  return voucher?.isReturned ? voucher.code : undefined;
+}
+
+/**
+ * Read the address and the password sent by the login form.
+ *
+ * Args :
+ * credentials (Credentials): values from the browser, so their types prove nothing.
+ *
+ * Return :
+ * Two texts (Credentials)
+ */
+function readCredentials(credentials: Credentials): Credentials {
+  return { email: String(credentials?.email ?? ""), password: String(credentials?.password ?? "") };
+}
+
+/**
+ * Turn the refusal of a login step into a message.
+ *
+ * Args :
+ * step (string): step to show.
+ * error (string): reason of the refusal.
+ *
+ * Return :
+ * The state of the form (AdminLoginState)
+ */
+function refuseLogin(step: AdminLoginState["step"], error: CredentialsError | "wrong_code"): AdminLoginState {
+  if (error === "locked" || error === "visitor_limit") logger.warn("Admin login limited", { reason: error });
+  if (error === "not_configured") logger.error("ADMIN_EMAIL is missing or is not a valid address");
+  return { step, message: LOGIN_ERRORS[error], isError: true };
+}
+
+/**
+ * First login step: check the address and the password, then send a code.
+ *
+ * Args :
+ * typed (Credentials): address and password.
+ *
+ * Return :
+ * The next step, or the reason of a refusal (Promise<AdminLoginState>)
+ */
+export async function askAdminCode(typed: Credentials): Promise<AdminLoginState> {
   try {
-    const password: FormDataEntryValue | null = form.get("password");
-    const result: LoginResult = await loginAdmin(getPool(), typeof password === "string" ? password : "");
-    if ("error" in result) {
-      const messages: Record<typeof result.error, string> = {
-        wrong_password: "Mot de passe incorrect.",
-        locked: "Trop d'essais. Attendez 15 minutes avant de recommencer.",
-        not_configured: "Aucun mot de passe n'est défini. Lancez « npm run admin:set-password » sur le serveur.",
-      };
-      if (result.error === "locked") logger.warn("Admin login locked");
-      return failure(messages[result.error]);
+    const visitorHash: string | null = await getVisitorHash();
+    const checked = await checkAdminCredentials(getPool(), readCredentials(typed), visitorHash);
+    if ("error" in checked) return refuseLogin("credentials", checked.error);
+    const { email } = checked.account;
+    const result: CodeRequestResult = await requestLoginCode(
+      getPool(), email, visitorHash, (code) => sendMail(buildLoginCodeMail(email, code, true)), new Date(), "admin",
+    );
+    if (result === "sent") {
+      return { step: "code", message: "Un code vient de partir. Vérifiez aussi vos courriers indésirables.", isError: false };
     }
-    await writeAdminToken(result.token);
+    if (result === "too_soon") {
+      return { step: "code", message: "Un code est déjà parti il y a moins d'une minute. Utilisez-le, ou attendez pour en demander un autre.", isError: false };
+    }
+    return { step: "credentials", message: "Trop de codes demandés. Réessayez dans une heure.", isError: true };
   } catch (error) {
-    return explain(error);
+    logger.error("Admin login code could not be sent", { error });
+    return { step: "credentials", message: "Le code n'a pas pu être envoyé. Réessayez dans quelques instants.", isError: true };
+  }
+}
+
+/**
+ * Second login step: open the panel with the code received by email.
+ *
+ * Args :
+ * typed (Credentials): address and password of the first step, checked again.
+ * typedCode (string): code typed by the admin.
+ * isRemembered (boolean): true to stay signed in for 7 days.
+ *
+ * Return :
+ * The reason of a refusal, a success opens the panel (Promise<AdminLoginState>)
+ */
+export async function signInAdmin(typed: Credentials, typedCode: string, isRemembered: boolean): Promise<AdminLoginState> {
+  const code: string = String(typedCode).replace(/\s/g, "");
+  if (!/^\d{6}$/.test(code)) return { step: "code", message: "Le code contient 6 chiffres.", isError: true };
+  try {
+    const result: LoginResult = await openAdminSession(
+      getPool(), { ...readCredentials(typed), code }, isRemembered === true, await getVisitorHash(),
+    );
+    if ("error" in result) return refuseLogin(result.error === "wrong_code" ? "code" : "credentials", result.error);
+    await writeAdminToken(result.token, isRemembered === true);
+  } catch (error) {
+    logger.error("Admin login failed", { error });
+    return { step: "code", message: "Le code n'a pas pu être vérifié. Réessayez dans quelques instants.", isError: true };
   }
   redirect("/admin");
 }
@@ -152,15 +242,47 @@ export async function signOutAdmin(): Promise<void> {
  */
 export async function moveReservation(publicId: string, form: FormData): Promise<ActionResult> {
   await requireAdmin();
-  const startMinute: number = readTime(form, "start");
-  if (Number.isNaN(startMinute)) return failure("Indiquez une heure.");
   try {
-    await moveByAdmin(getPool(), publicId, readText(form, "date"), startMinute, form.has("allowClose"));
+    // A shared session has fixed times, so its form sends no start
+    await moveByAdmin(
+      getPool(), publicId, readText(form, "date"), readTime(form, "start"), form.has("allowClose"), new Date(), form.has("allowOverflow"),
+    );
     refreshCalendarLater();
     const mail: string = await notifyChange(publicId, { kind: "moved", isByCustomer: false });
     refresh();
     return { isOk: true, message: `Réservation déplacée. ${mail}` };
   } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Change the activity of a reservation made with a voucher, for the same value.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ * form (FormData): new activity with its duration, date and time.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function changeReservationActivity(publicId: string, form: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const startMinute: number = readTime(form, "start");
+  // The choice is written as "activity-duration"
+  const [activityId, durationMinutes] = (readText(form, "formula").match(/^(\d{1,9})-(\d{1,4})$/) ?? []).slice(1).map(Number);
+  if (Number.isNaN(startMinute) || !activityId || !durationMinutes) return failure("Indiquez l'activité et l'heure.");
+  try {
+    await changeActivity(getPool(), publicId, {
+      activityId, durationMinutes, date: readText(form, "date"), startMinute,
+      allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"),
+    });
+    refreshCalendarLater();
+    const mail: string = await notifyChange(publicId, { kind: "activity_changed" });
+    refresh();
+    return { isOk: true, message: `Activité modifiée. ${mail}` };
+  } catch (error) {
+    if (error instanceof BookingError && error.code === "no_rate") return failure("Cette activité n'a pas la même valeur que le bon.");
     return explain(error);
   }
 }
@@ -192,16 +314,17 @@ export async function postponeReservation(publicId: string): Promise<ActionResul
  *
  * Args :
  * publicId (string): public identifier of the reservation.
+ * form (FormData): tells whether the voucher can be used again.
  *
  * Return :
  * The result to display (Promise<ActionResult>)
  */
-export async function cancelByAdmin(publicId: string): Promise<ActionResult> {
+export async function cancelByAdmin(publicId: string, form: FormData): Promise<ActionResult> {
   await requireAdmin();
   try {
-    if (!(await cancelReservation(getPool(), publicId))) throw new BookingError("move_not_allowed");
+    if (!(await cancelReservation(getPool(), publicId, form.has("returnsVoucher")))) throw new BookingError("move_not_allowed");
     refreshCalendarLater();
-    const mail: string = await notifyChange(publicId, { kind: "cancelled" });
+    const mail: string = await notifyChange(publicId, { kind: "cancelled", returnedCode: await getReturnedCode(publicId) });
     refresh();
     return { isOk: true, message: `Réservation annulée. ${mail}` };
   } catch (error) {
@@ -232,10 +355,11 @@ export async function refundReservation(publicId: string, form: FormData): Promi
     if (result === "unknown") {
       return failure("Mollie n'a pas répondu clairement. Vérifiez dans Mollie si le remboursement existe avant de réessayer.");
     }
-    const isCancelled: boolean = form.has("cancel") && (await cancelReservation(getPool(), publicId));
+    const isCancelled: boolean = form.has("cancel") && (await cancelReservation(getPool(), publicId, form.has("returnsVoucher")));
     refreshCalendarLater();
     const mail: string = await notifyChange(publicId, {
       kind: "refunded", amountCents, isOnline: payment.providerId !== null, isCancelled,
+      returnedCode: await getReturnedCode(publicId),
     });
     refresh();
     return {
@@ -293,17 +417,22 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
   const priceCents: number | null = readText(form, "price") ? readAmount(form, "price") : null;
   const activityId: number = readCount(form, "activity");
   const durationMinutes: number = readCount(form, "duration");
-  if ([startMinute, activityId, durationMinutes].some(Number.isNaN)) return failure("Indiquez l'activité, l'heure et la durée.");
+  // The start stays empty for a shared session, and is checked with the period
+  if ([activityId, durationMinutes].some(Number.isNaN)) return failure("Indiquez l'activité et la durée.");
   if (Number.isNaN(priceCents)) return failure("Indiquez un prix valable, par exemple 80 ou 82.50.");
 
   const isPaid: boolean = form.has("isPaid");
   let publicId: string;
   try {
+    const ban: Ban | null = form.has("ignoresBan") ? null : await findBan(getPool(), contact);
+    if (ban) {
+      return failure(`Cette personne correspond à un bannissement${ban.reason && ` (motif : ${ban.reason})`}. Cochez la case pour réserver quand même.`);
+    }
     publicId = await createByAdmin(getPool(), {
       activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, priceCents, isPaid,
-      allowClose: form.has("allowClose"),
+      allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"),
       party: {
-        babies: readCount(form, "babies"), children: readCount(form, "children"), juniors: readCount(form, "juniors"),
+        babies: 0, children: readCount(form, "children"), juniors: readCount(form, "juniors"),
         teens: readCount(form, "teens"), adults: readCount(form, "adults"),
       },
     });

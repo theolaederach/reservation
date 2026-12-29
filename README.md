@@ -1,6 +1,6 @@
 # Ferme Les Biolles: booking site
 
-Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French.
+Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French. The site also receives the internship applications, at `/stages`.
 
 > **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds, the calendar, activity pages, prices, hours and delays. Customers can see and move their bookings. A reminder leaves 48 hours before the activity. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
@@ -41,7 +41,7 @@ The site runs on <http://localhost:3000>. It needs the local database described 
 | `npm run fake:mollie` | Start the local fake payment server |
 | `npm run db:migrate` | Apply database migrations |
 | `npm run calendar:check` | Add, read, then remove test events in the farm's calendar |
-| `npm run admin:set-password` | Set the admin panel password, which also closes open admin sessions |
+| `npm run admin:set-password` | Create the main admin account (`ADMIN_EMAIL`) or replace its password, which also closes its sessions |
 
 ### Local database and mailbox
 
@@ -56,7 +56,9 @@ npm test
 
 Without `SMTP_HOST`, no email is really sent: they go to the local fake server (Mailpit). Read them on <http://localhost:8025>.
 
-The tests erase `reservation_test`, never the development database. `docker compose down` stops the database and keeps its data.
+The databases `stages` and `stages_test` hold the internships. They are created with the volume: if yours is older, run `docker/init.sql` once with the root account of the container, whose generated password is in `docker compose logs db`.
+
+The tests erase `reservation_test` and `stages_test`, never the development databases. `docker compose down` stops the database and keeps its data.
 
 ### Code layout
 
@@ -64,9 +66,13 @@ The tests erase `reservation_test`, never the development database. `docker comp
 | --- | --- |
 | `app/`, `components/` | Pages, booking form and availability API |
 | `db/migrations/` | SQL files, applied once in name order. Never edit one that has been deployed |
+| `db/stages-migrations/` | Same, for the internship database |
+| `lib/stages/` | Internship applications: form rules, periods, CVs and email templates |
 | `lib/admin/` | Admin panel: reservations, calendar, activities, photos and settings |
-| `lib/auth/` | Login codes and sessions |
+| `lib/auth/` | Login codes, sessions, admin accounts and passwords |
 | `lib/payments/` | Mollie calls and payment results |
+| `lib/vouchers/` | Codes, value, purchase and state of the vouchers. `pdf.ts` draws the printed voucher |
+| `assets/vouchers/` | Logo of the printed voucher |
 | `lib/mail/` | Email content and sending |
 | `lib/newsletter/` | Subscriptions, drafts and sending of the newsletters |
 | `lib/farm-calendar/` | Reservations copied to the farm's online calendar |
@@ -85,16 +91,19 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 | `MOLLIE_API_KEY` | `test_...` or `live_...` | The prefix selects test or live mode |
 | `MOLLIE_API_URL` | Leave unset | Local fake server only, refused with a live key |
 | `SMTP_HOST`, `SMTP_PORT` | From the Infomaniak Manager | Mail server. Required in production: without `SMTP_HOST`, emails go to the fake server on `127.0.0.1:1025` |
-| `SMTP_USER`, `SMTP_PASSWORD` | `reservation@fermelesbiolles.ch` | Mailbox credentials |
-| `MAIL_FROM` | `reservation@fermelesbiolles.ch` | Sender address |
-| `MAIL_NOTIFY` | Farm mailbox | Receives booking notifications |
+| `SMTP_USER`, `SMTP_PASSWORD` | `noreply@fermelesbiolles.ch` | Mailbox credentials |
+| `ADMIN_EMAIL` | Your own address | Main account of the admin panel, the only one that manages the others |
+| `MAIL_FROM` | `noreply@fermelesbiolles.ch` | Sender address, which also receives the notifications for the farm. Someone must read this mailbox. Answers from customers go to the farm's own address |
 | `NEWSLETTER_DAILY_LIMIT` | `100` | Optional: most newsletter emails in 24 hours, 100 by default |
 | `CALDAV_URL` | Full address of one calendar | Optional: farm calendar that receives the reservations and blocks slots |
 | `CALDAV_USER`, `CALDAV_PASSWORD` | `AB12345` and an application password | Calendar credentials |
+| `STAGES_DB_USER`, `STAGES_DB_PASSWORD`, `STAGES_DB_NAME` | From the Infomaniak Manager | Internship database, separate from the reservations. Write the password as it is, between single quotes if it contains `#`, `$` or spaces |
+| `STAGES_DB_HOST` | `host` or `host:3306` | Optional: same server as `DATABASE_URL` by default |
+| `STAGES_CV_DIR` | `/full/path/stages-cv` | Private folder for the CVs, outside the code and the web folder. Without it, an application with a CV is refused |
 | `SESSION_SECRET` | Output of `openssl rand -hex 32` | Protects sessions and login codes |
 | `CRON_SECRET` | Output of `openssl rand -hex 32` | Protects the scheduled task URL |
 
-The admin password is not an environment variable: only its hash is stored, in the database.
+Admin passwords are not environment variables: only their hashes are stored, in the database.
 
 ### Test on a phone
 
@@ -103,6 +112,28 @@ Connect the phone to the same network and open the `Network` address shown by `n
 ### Customer area
 
 At `/mes-reservations`, customers sign in with their email and a code. They can move a booking once, up to 4 hours before, or choose a new date after a cancellation by the farm. The answer is the same for an unknown address, so nobody can check who booked.
+
+### Vouchers
+
+Customers buy a voucher for an activity at `/bons/offrir`, and use its code at `/bons`. The farm creates others in `/admin/bons`: activity vouchers, or discounts in CHF.
+
+- A voucher works once. The customer pays any extra online, and gets nothing back when the booking costs less.
+- An activity voucher guarantees its formula: a later price increase costs nothing.
+- The state "used" is never stored: it comes from the reservation that refers to the voucher. An expired hold therefore gives it back.
+- When a reservation is cancelled for good, the admin chooses whether the voucher works again.
+- To change the activity, the customer contacts the farm. The reservation page of the panel only offers activities of the same value.
+- A voucher bought in Mollie's test mode is refused in live mode. Discounts and vouchers created in the panel are not: disable the ones made for tests before going live.
+
+### Saturday mornings
+
+Several families share the activity `/samedi-matin`, from 9:30 to 11:30 on the Saturdays chosen in `/admin/samedis`. The times are fixed in `lib/booking/sessions.ts`.
+
+- **Morning:** no other activity starts before 13:30 on these dates, even when nobody booked or when the page is hidden. Their calendars say so, with the free seats.
+- **Price:** CHF 40 for each of the first two children, 30 for the third, 20 from the fourth. Two adults per family are free with at least one child of 1 year or more, the others pay CHF 40. A group has 7 paying people at most.
+- **Seats:** 20 per Saturday. Free adults take a seat, babies do not. No form of the site asks for babies. Unfinished bookings keep their seats until they expire.
+- **Adding a date:** refused while another activity is booked before 13:30. A date with families cannot be removed: cancel it first in `/admin/annulation`.
+- **Closed days and blocks:** one that overlaps the session stops its bookings, including an event added by hand in the online calendar.
+- **Admin:** a ticked box accepts more people than the seats, or a larger group with a typed price.
 
 ### Farm calendar
 
@@ -120,7 +151,7 @@ An event added by hand in this calendar blocks the site for every activity:
 - An all-day event closes the day to customers. The admin can still add a reservation.
 - Repeated events work. An event marked as "available" blocks too, a cancelled one does not.
 
-The recurring task reads the calendar over the next 13 months, and **Synchroniser maintenant** in `/admin/agenda` does it at once. When an event overlaps a confirmed reservation, the reservation stays valid and `MAIL_NOTIFY` receives one email. If the calendar cannot be read, the known blocks stay active.
+The recurring task reads the calendar over the next 13 months, and **Synchroniser maintenant** in `/admin/agenda` does it at once. When an event overlaps a confirmed reservation, the reservation stays valid and `MAIL_FROM` receives one email. If the calendar cannot be read, the known blocks stay active.
 
 Reservations only go one way: changing or deleting a copied event does not change the reservation. Use the admin panel.
 
@@ -130,23 +161,45 @@ Customers subscribe with the optional box of a booking, or at `/newsletter`, lin
 
 The recurring task sends 25 newsletter emails at most per run, and `NEWSLETTER_DAILY_LIMIT` in 24 hours. Infomaniak limits each mailbox, depending on the mail plan ([limits](https://www.infomaniak.com/fr/support/faq/2065/comprendre-les-limites-de-mails-sortants)). Confirmations and login codes use the same mailbox, so keep a margin. A failed email is tried 3 times.
 
+### Internships
+
+Candidates apply at `/stages`, in 5 steps. The rules in `lib/stages/validation.ts` run in the browser and again on the server. The farm receives a notification at `MAIL_FROM` and the candidate a confirmation.
+
+Applications live in their own database, which the former site `stages.fermelesbiolles.ch` also used. If it is down, `/stages` shows the farm's contact details and the reservations keep working. `npm run db:migrate` updates both databases, and leaves out the internships when no `STAGES_DB_` variable is set.
+
+CVs are files in `STAGES_CV_DIR`, and only the admin can download them. The database holds their names only.
+
 ### Limits against abuse
 
 | Limit | Per visitor | Per email address |
 | --- | --- | --- |
-| Login codes | 10 per hour | 1 per minute, 5 per hour |
+| Login codes | 10 per hour | 1 per minute, 5 per hour, counted apart for customers and admins |
+| Wrong admin passwords | 20 per hour | 10 in 15 minutes |
 | Held slots | 3 at once, 10 per hour | |
+| Internship applications | 5 per hour | |
 
 A visitor is recognised by the last address of the `X-Forwarded-For` header, written by the hosting proxy. Only a keyed hash is stored, and the recurring task erases it after 24 hours. Without a public address, as in local development, the limits per visitor do not apply.
 
 ### Admin panel
 
-Set the password with `npm run admin:set-password`, then open `/admin`. After 10 wrong passwords, login is blocked for 15 minutes for everyone, but open sessions keep working. Running the command again removes the block.
+Set `ADMIN_EMAIL`, choose its password with `npm run admin:set-password`, then open `/admin`. Each login asks for the address, the password and a code sent by email.
 
+- **Session:** it ends when the browser closes, and after 12 hours at most. With "Rester connecté", it lasts 7 days. Some browsers keep the session when they restore their tabs.
+- **Accounts:** only the main account can open `/admin/comptes`, where it creates and deletes the others. It chooses a temporary password and passes it on, since the site sends no message. The new admin must replace it at the first login.
+- **Forgotten password:** the main account gives a new temporary one. For the main account itself, run the command again.
+- **Block:** 10 wrong passwords block the address for 15 minutes, known or not, without affecting the others. Open sessions keep working. A new password removes the block.
+- **Changing `ADMIN_EMAIL`:** restart the application. The former main account loses its access at once. The new address becomes the main account, after the command if it has no account yet.
+- **Mail server down:** nobody can open a new admin session, but open ones keep working. There is no way around the code.
+
+
+- **Réservations** (`/admin`): latest visit first, 20 per page. "À venir" starts with the next visit. Green is coming, yellow is not paid yet, blue needs an action, red is cancelled and grey is past. A past visit still unpaid stays yellow. The other lists use the same colours, defined in `components/status-badge.tsx`.
 - **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
 - **Agenda** (`/admin/agenda`): events of the online calendar, blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
+- **Samedis matin** (`/admin/samedis`): dates of the shared activity, a note for customers such as "Avec les poussins", and the seats taken. Prices and limits are on the page of the activity.
 - **Annulation** (`/admin/annulation`): blocks a period, for example when the farmer is ill, and lets the ticked customers choose another date within 12 months. The site sends no email: a button opens the mail app of the device with the text ready and the customers in Bcc.
+- **Stages** (`/admin/stages`): internship applications, CVs, notes and status. Accepting one that overlaps another period asks for a second confirmation. Accepting or refusing sends no email: a button opens the mail app with the template ready. `/admin/stages/periodes` blocks periods for internships only, with a label that everyone can see, `/admin/stages/questions` edits, adds, orders and deletes the questions of the form, and `/admin/stages/modeles` edits the templates. Each application keeps the questions as the candidate read them.
 - **Newsletter** (`/admin/newsletter`): drafts with a text, a photo and a button, preview, test and sending to subscribers.
+- **Bannissements** (`/admin/bannissements`): people refused for online reservations and internship applications. The same name, email or phone is enough; case, accents, word order and the phone format do not matter. Leave a common name empty, since a namesake would be refused too. The message they read can be edited. Buying a voucher, moving a reservation and signing in stay possible, and upcoming reservations stay valid: the page lists them. In the panel, a ticked box allows a reservation anyway.
 - **Réglages** (`/admin/reglages`): text of the cancellation email, usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
 
 Uploaded photos are resized, stripped of their metadata and stored in the database, so its backups include them. When adding a page folder under `app/`, add its name to `RESERVED_SLUGS` in `lib/admin/activities.ts`: a test checks it.
@@ -173,7 +226,7 @@ Two ways to test payments locally:
 ### 2. Create the database and mailbox _(planned)_
 
 1. Create a MariaDB database and a user limited to that database.
-2. Create the `reservation@fermelesbiolles.ch` mailbox.
+2. Create the `noreply@fermelesbiolles.ch` mailbox.
 3. Check that SPF and DKIM are active for the domain, otherwise emails may land in spam.
 
 ### 3. Add the configuration _(planned)_
@@ -210,6 +263,8 @@ npm run db:migrate
 npm run admin:set-password
 ```
 
+The second command needs `ADMIN_EMAIL`. Until it has run, nobody can open the admin panel. This also applies when updating a version that had one shared password.
+
 ### 6. Schedule the recurring task
 
 In the Manager, open **Outils avancés** > **Planificateur de tâches** and call this URL every 15 minutes, the minimum on shared hosting:
@@ -218,11 +273,11 @@ In the Manager, open **Outils avancés** > **Planificateur de tâches** and call
 https://reservation.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
-It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. Slot availability does not depend on it: expired holds are ignored on each request.
+It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. It also deletes expired sessions, login codes after 1 hour, and unpaid reservations and vouchers after 30 days. Slot availability does not depend on it: expired holds are ignored on each request.
 
 ### 7. Check, then go live _(planned)_
 
-1. In test mode, try a successful, a failed and an abandoned payment, then a move and an admin refund.
+1. In test mode, try a successful, a failed and an abandoned payment, then a move and an admin refund. Buy a voucher and use it.
 2. Check that the confirmation and reminder emails arrive.
 3. Hold a slot from two different networks, such as Wi-Fi and mobile data. `SELECT COUNT(DISTINCT visitor_hash) FROM reservations` must return 2. With 1, all visitors share the same limits: do not go live. With 0, the limits do not apply.
 4. Complete the launch checklist in [`docs/TODO.md`](docs/TODO.md).
@@ -231,7 +286,7 @@ It checks payments whose webhook was lost and sends missing confirmations. It al
 
 ## Updating
 
-1. Back up the database.
+1. Back up both databases and the CV folder.
 2. Set the build command to `git pull && npm ci --include=dev && npm run build` if the site was imported from Git, or upload the new files.
 3. Run the build from the Manager.
 4. Run `npm run db:migrate`.
@@ -245,7 +300,9 @@ To roll back, check out the previous commit, rebuild and restart. Restore the ba
 mariadb-dump --single-transaction -h <host> -u <user> -p <database> > backup.sql
 ```
 
-Backups contain customer data. Store them outside the web folder, restrict access and test a restore before launch.
+Run it for both databases, `reservation` and `stages`, and copy the `STAGES_CV_DIR` folder: the CVs are not in the database.
+
+Backups contain customer and candidate data. Store them outside the web folder, restrict access and test a restore before launch.
 
 ## Troubleshooting
 
@@ -255,6 +312,7 @@ Backups contain customer data. Store them outside the web folder, restrict acces
 | The build cannot find Tailwind CSS | `--include=dev` is present in the build command |
 | `Payment could not start` with `ECONNREFUSED 127.0.0.1:4010` in development | Start the fake server with `npm run fake:mollie` |
 | Payments stay pending | `APP_URL` is public and uses HTTPS, the logs show no webhook error, and the recurring task runs |
+| "Le compte principal n'est pas configuré" on `/admin/connexion` | `ADMIN_EMAIL` is set to a complete address, then restart the application |
 | Emails do not arrive _(planned)_ | SMTP credentials, SPF, DKIM and the spam folder |
 
 ## References
