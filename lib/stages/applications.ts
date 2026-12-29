@@ -1,6 +1,9 @@
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { locatePage, PAGE_SIZE } from "../admin/pages.ts";
+import type { ListPage } from "../admin/pages.ts";
 import { AdminError } from "../admin/forms.ts";
 import { withLock } from "../db/lock.ts";
+import type { Tone } from "../tone.ts";
 import type { StoredCv } from "./cv.ts";
 import { findConflicts } from "./periods.ts";
 import type { Period } from "./periods.ts";
@@ -11,6 +14,7 @@ const VISITOR_KEPT_HOURS = 24;
 
 export const STATUSES = ["pending", "accepted", "rejected"] as const;
 export type Status = (typeof STATUSES)[number];
+export const APPLICATION_TONES: Record<Status, Tone> = { pending: "waiting", accepted: "good", rejected: "bad" };
 export const APPLICATION_STATUS_LABELS: Record<Status, string> = {
   pending: "En attente", accepted: "Acceptée", rejected: "Refusée",
 };
@@ -130,17 +134,23 @@ export async function createApplication(
  * Args :
  * pool (Pool): pool of the internship database.
  * status (Status | null): only this status, null for all.
+ * wantedPage (number): page to show, the first one is 1.
  *
  * Return :
- * The applications (Promise<ApplicationLine[]>)
+ * One page of applications (Promise<ListPage<ApplicationLine>>)
  */
-export async function listApplications(pool: Pool, status: Status | null = null): Promise<ApplicationLine[]> {
+export async function listApplications(
+  pool: Pool, status: Status | null = null, wantedPage: number = 1,
+): Promise<ListPage<ApplicationLine>> {
+  const counts: Record<Status, number> = await countApplications(pool);
+  const total: number = status ? counts[status] : counts.pending + counts.accepted + counts.rejected;
+  const { page, pageCount, offset } = locatePage(total, wantedPage);
   const [rows] = await pool.query<RowDataPacket[]>(
     `SELECT ${LINE_COLUMNS} FROM applications ${status ? "WHERE status = ?" : ""}
-     ORDER BY FIELD(status, 'pending', 'accepted', 'rejected'), submitted_at DESC, id DESC`,
-    status ? [status] : [],
+     ORDER BY FIELD(status, 'pending', 'accepted', 'rejected'), submitted_at DESC, id DESC LIMIT ? OFFSET ?`,
+    [...(status ? [status] : []), PAGE_SIZE, offset],
   );
-  return rows.map(toLine);
+  return { lines: rows.map(toLine), total, page, pageCount };
 }
 
 /**

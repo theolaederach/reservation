@@ -5,7 +5,8 @@ import { addNewsletter } from "@/app/admin/newsletter-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { NewsletterFields } from "@/components/admin/newsletter-fields";
-import { describeSending } from "@/lib/admin/labels";
+import { describeSending, getSendingTone } from "@/lib/admin/labels";
+import { LINE_STYLES, StatusBadge } from "@/components/status-badge";
 import { requireAdmin } from "@/lib/admin-session";
 import { getPool } from "@/lib/db/pool";
 import { formatCount } from "@/lib/format";
@@ -31,12 +32,12 @@ export default async function AdminNewslettersPage() {
     <AdminPage title="Newsletter">
       <Card title={formatCount(await countSubscribers(getPool()), "abonné")}>
         {newsletters.length === 0 && <p>Aucune newsletter pour le moment.</p>}
-        <ul className="divide-y divide-bark/20">
+        <ul className="space-y-2">
           {newsletters.map((newsletter) => (
             <li key={newsletter.id}>
-              <Link href={`/admin/newsletter/${newsletter.id}`} className="flex flex-wrap justify-between gap-2 rounded px-2 py-3 hover:bg-meadow-light">
+              <Link href={`/admin/newsletter/${newsletter.id}`} className={`flex flex-wrap justify-between gap-2 rounded border-l-8 px-3 py-3 ${LINE_STYLES[getSendingTone(newsletter)]}`}>
                 <strong className="min-w-0 break-words">{newsletter.subject}</strong>
-                <span className="text-sm">{describeSending(newsletter)}</span>
+                <StatusBadge tone={getSendingTone(newsletter)} label={describeSending(newsletter)} />
               </Link>
             </li>
           ))}

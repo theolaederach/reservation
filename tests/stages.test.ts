@@ -181,8 +181,11 @@ test("applications are sorted by status and filtered", async () => {
   const pending: Application = await save();
   await setApplicationStatus(pool, rejected.id, "rejected");
   await setApplicationStatus(pool, accepted.id, "accepted");
-  assert.deepEqual((await listApplications(pool)).map(({ id }) => id), [pending.id, accepted.id, rejected.id]);
-  assert.deepEqual((await listApplications(pool, "rejected")).map(({ id }) => id), [rejected.id]);
+  assert.deepEqual((await listApplications(pool)).lines.map(({ id }) => id), [pending.id, accepted.id, rejected.id]);
+  assert.deepEqual((await listApplications(pool, "rejected")).lines.map(({ id }) => id), [rejected.id]);
+  for (let index = 0; index < 20; index += 1) await save();
+  const second = await listApplications(pool, null, 2);
+  assert.deepEqual([second.lines.map(({ id }) => id), second.total, second.pageCount], [[pending.id, accepted.id, rejected.id], 23, 2]);
   await saveNotes(pool, pending.id, "À rappeler");
   assert.equal((await getApplication(pool, pending.id))?.notes, "À rappeler");
 });

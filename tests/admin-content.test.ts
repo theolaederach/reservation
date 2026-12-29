@@ -6,6 +6,9 @@ import sharp from "sharp";
 import { RESERVED_SLUGS, validateRates, validateSlug } from "../lib/admin/activities.ts";
 import { AdminError, readRates, readWeek } from "../lib/admin/forms.ts";
 import { preparePhoto } from "../lib/admin/images.ts";
+import { describeSession, describeState, getSendingTone } from "../lib/admin/labels.ts";
+import { readPageNumber } from "../lib/admin/pages.ts";
+import type { Payment } from "../lib/admin/reservations.ts";
 import { validateWeek } from "../lib/admin/settings.ts";
 import type { Rate } from "../lib/booking/pricing.ts";
 
@@ -88,4 +91,38 @@ test("photos are shrunk, straightened and cleaned, other files are refused", asy
   await assert.rejects(preparePhoto(Buffer.from("not a photo")), AdminError);
   await assert.rejects(preparePhoto(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>')), AdminError);
   await assert.rejects(preparePhoto(new Uint8Array(10_000_001)), AdminError);
+});
+
+test("each reservation gets the colour of its state", () => {
+  const today = "2027-01-11";
+  const payment: Payment = { id: 1, providerId: null, status: "paid", amountCents: 8000, refundedCents: 0, isTest: false };
+  const open: Payment = { ...payment, status: "open" };
+  const tones = [
+    describeState({ status: "confirmed", date: today, payment }, today),
+    describeState({ status: "confirmed", date: "2027-01-10", payment: null }, today),
+    describeState({ status: "confirmed", date: "2027-01-10", payment: open }, today),
+    describeState({ status: "confirmed", date: today, payment: open }, today),
+    describeState({ status: "awaiting_payment", date: today, payment: open }, today),
+    describeState({ status: "to_reschedule", date: today, payment }, today),
+    describeState({ status: "cancelled", date: "2027-01-10", payment: open }, today),
+    describeState({ status: "released", date: today, payment }, today),
+  ].map(({ tone }) => tone);
+  assert.deepEqual(tones, ["good", "muted", "waiting", "waiting", "waiting", "action", "bad", "action"]);
+});
+
+test("Saturdays and newsletters get the colour of their state", () => {
+  const session = { isSuspended: false, seatsLeft: 20, capacity: 20 };
+  const tones = [session, { ...session, seatsLeft: 5 }, { ...session, seatsLeft: 0 }, { ...session, isSuspended: true }]
+    .map((item) => describeSession(item).tone);
+  assert.deepEqual(tones, ["good", "waiting", "bad", "muted"]);
+  const letter = { isDraft: false, total: 10, sent: 10, pending: 0 };
+  assert.deepEqual(
+    [letter, { ...letter, sent: 9 }, { ...letter, sent: 4, pending: 6 }, { ...letter, isDraft: true }].map(getSendingTone),
+    ["good", "action", "waiting", "muted"],
+  );
+});
+
+test("a wrong page number shows the first page", () => {
+  assert.equal(readPageNumber("3"), 3);
+  for (const value of [undefined, "", "0", "-1", "1.5", "abc", "9999999", ["2"]]) assert.equal(readPageNumber(value), 1);
 });

@@ -2,41 +2,68 @@
 
 ## Before launch
 
+### Mollie
+
+- [x] Payments, webhook, refunds and test mode in the code, tried with the local fake server
 - [ ] Create the farm's Mollie account and request cards and TWINT
 - [ ] In Mollie, do not enable bank transfer: such a payment stays open for days and would block the slot
 - [ ] In Mollie, add `reservation.fermelesbiolles.ch` as an additional domain, otherwise payments may be blocked
 - [ ] Try a payment with Mollie's real test mode, then the webhook on a public address
-- [ ] Create the `noreply@fermelesbiolles.ch` mailbox, and have its messages read or forwarded: it also receives the booking notifications
-- [ ] Set `ADMIN_EMAIL`, then sign in to the admin panel with the real mail server: without its codes, nobody can open the panel
+- [ ] Switch Mollie from test to live mode, make one real booking, then refund it
+
+### Hosting
+
+- [ ] Create the `reservation.fermelesbiolles.ch` subdomain with its Node.js site and SSL certificate
+- [ ] Create the production database, then `.env.production` with new secrets and `APP_URL` in https
+- [ ] Deploy, run `npm run db:migrate` and `npm run admin:set-password`
+- [ ] Schedule the recurring task every 15 minutes: without it, no reminder leaves
+- [ ] Set up backups of both databases and the CV folder, and try to restore one
+- [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
+
+### Emails and calendar
+
+- [x] Create the `noreply@fermelesbiolles.ch` mailbox
+- [ ] Have the messages of `noreply@` read or forwarded: it also receives the booking notifications
+- [x] Set `ADMIN_EMAIL`, then sign in to the admin panel with the real mail server (done locally)
+- [ ] Sign in again on the server: without its codes, nobody can open the panel
+- [ ] Check that SPF and DKIM are active for the domain, otherwise emails may land in spam
 - [ ] Check the 24-hour sending limit of the mail plan, then set `NEWSLETTER_DAILY_LIMIT` well below it
 - [ ] Try the cancellation email in the farm's own mail app: sender, Bcc and line breaks
-- [ ] Create the `reservation.fermelesbiolles.ch` subdomain
-- [ ] Validate [`legal.md`](legal.md) with the farm
+- [x] Create the "Réservations" calendar at Infomaniak and connect it (done locally: reservations copied, calendar read)
+- [ ] Remove the test reservations from this calendar, then run `npm run calendar:check` on the server
+
+### Decisions and texts of the farm
+
+- [ ] Validate [`legal.md`](legal.md) with the farm: every point marked "À VALIDER"
+- [ ] Replace the placeholder on `/conditions` with the validated texts, and validate the voucher rules already published there
 - [ ] Confirm the supplement for extra adults on the riding tour (CHF 20 by default) and its limit of 8 people
 - [ ] Confirm that the farm holds the rights to the logo and photos
+- [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
+
+### Content to enter in the panel
+
 - [ ] Upload the starting photos in the admin panel: until then, deleting or renaming one on the main site removes it from this site too
 - [ ] Enter the closures (Christmas) and holiday hours: without them, those days can be booked
-- [ ] Replace the placeholder on `/conditions` with the validated texts, and validate the voucher rules already published there
-- [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
-- [ ] Create the "Réservations" calendar at Infomaniak and run `npm run calendar:check` on the server
+- [ ] Samedi matin à la ferme: add a photo and the Saturdays of the season, then publish the page. Do not add these Saturdays by hand in the online calendar: an event there stops their bookings
+- [ ] Buy a voucher online for Samedi matin à la ferme in test mode, then use it
 - [ ] Block existing Calendly appointments by hand in the admin panel
-- [ ] Point the main site's booking links to the new pages, for example `/visite/1h30`
-- [ ] Samedi matin à la ferme: add a photo and the Saturdays of the season, then publish the page
-- [ ] On the main site, link `/evevenements-ponctuels` to `/samedi-matin`, and update its dates: they are those of 2026, and 18 September was a Friday
-- [ ] Do not add these Saturdays by hand in the online calendar: an event there stops their bookings
-- [ ] Replace the main site's old voucher page `/bon` with a link to `/bons/offrir`
-- [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité" on the main site
-- [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
 - [ ] Disable the vouchers created in the admin panel for tests
-- [ ] Switch Mollie from test to live mode
+
+### Main site, on launch day
+
+- [ ] Point the booking links to the new pages, for example `/visite/1h30`
+- [ ] Link `/evevenements-ponctuels` to `/samedi-matin` instead of Calendly, and update its dates: they are those of 2026, and 18 September was a Friday
+- [ ] Replace the old voucher page `/bon` with a link to `/bons/offrir`
+- [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité"
 - [ ] Remove Calendly
 
 ### Moving the internships from `stages.fermelesbiolles.ch`
 
+- [x] Form, admin pages and separate database in this site
 - [ ] Back up the old site before freeing its subdomain: database, `uploads/` and `.env`. The CVs only exist in `uploads/`
 - [ ] Change the password of the internship database: an old example file contained the real one
 - [ ] Copy `uploads/` to a private folder outside the code and set the `STAGES_` variables
-- [ ] Check that no activity already uses the address `/stages` or `/bons`
+- [x] Check that no activity already uses the address `/stages` or `/bons`
 - [ ] Run `npm run db:migrate`, then compare the number of applications with the old site
 - [ ] Download an old CV from the admin panel, and check that it is refused without a login
 - [ ] Update the internship links on the main site and in the published offers
@@ -46,6 +73,7 @@
 
 ### Activities
 
+- [x] Samedi matin à la ferme: several families per session, sibling prices, 2 adults included, vouchers
 - [ ] Tout-petits (12-36 months): 1 h for one child, 1 h 30 for siblings
 - [ ] Combined pony and visit formulas, prices for 4 people (to confirm above 4):
   - Pony games 30 min + short visit 30 min: 1 h, CHF 80
@@ -54,6 +82,9 @@
 - [ ] School trips and school at the farm
 - [ ] After-school groups and holiday passes
 - [ ] Bachelor and bachelorette parties
+
+### Main site
+
 
 ## Not retained
 

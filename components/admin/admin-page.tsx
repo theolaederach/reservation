@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
 import { AdminSidebar } from "@/components/admin/admin-sidebar";
+import { StatusBadge } from "@/components/status-badge";
 import { getCurrentAdmin } from "@/lib/admin-session";
 import type { AdminAccount } from "@/lib/auth/admin-accounts";
+import type { Tone } from "@/lib/tone";
 
 /**
  * Frame of the panel pages: navigation, title and content.
@@ -32,15 +34,16 @@ export async function AdminPage({ title, children }: { title: string; children: 
  *
  * Args :
  * title (string | undefined): title of the card.
+ * tone (Tone | undefined): colour of the title, when it is a state.
  * children (ReactNode): content.
  *
  * Return :
  * The card (JSX.Element)
  */
-export function Card({ title, children }: { title?: string; children: ReactNode }) {
+export function Card({ title, tone, children }: { title?: string; tone?: Tone; children: ReactNode }) {
   return (
     <section className="rounded-lg bg-white p-5 shadow-xl sm:p-6">
-      {title && <h2 className="mb-4 text-xl font-semibold">{title}</h2>}
+      {title && <h2 className="mb-4 text-xl font-semibold">{tone ? <StatusBadge tone={tone} label={title} /> : title}</h2>}
       {children}
     </section>
   );

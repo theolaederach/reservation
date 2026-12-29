@@ -5,6 +5,7 @@ import { addActivity } from "@/app/admin/content-actions";
 import { ActivityFields } from "@/components/admin/activity-fields";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
+import { LINE_STYLES, StatusBadge } from "@/components/status-badge";
 import { listAllActivities } from "@/lib/admin/activities";
 import type { ActivityLine } from "@/lib/admin/activities";
 import { requireAdmin } from "@/lib/admin-session";
@@ -28,12 +29,12 @@ export default async function AdminActivitiesPage() {
     <AdminPage title="Activités">
       <Card>
         {activities.length === 0 && <p>Aucune activité.</p>}
-        <ul className="divide-y divide-bark/20">
+        <ul className="space-y-2">
           {activities.map((activity) => (
             <li key={activity.id}>
-              <Link href={`/admin/activites/${activity.id}`} className="flex flex-wrap items-center justify-between gap-2 rounded px-2 py-3 hover:bg-meadow-light">
+              <Link href={`/admin/activites/${activity.id}`} className={`flex flex-wrap items-center justify-between gap-2 rounded border-l-8 px-3 py-3 ${LINE_STYLES[activity.isActive ? "good" : "muted"]}`}>
                 <span className="min-w-0 break-words"><strong>{activity.title}</strong> <span className="text-sm">/{activity.slug}</span></span>
-                <span className="text-sm">{activity.isActive ? "En ligne" : "Masquée"}</span>
+                <StatusBadge tone={activity.isActive ? "good" : "muted"} label={activity.isActive ? "En ligne" : "Masquée"} />
               </Link>
             </li>
           ))}

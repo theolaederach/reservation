@@ -9,7 +9,7 @@ import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
 import { ReservationSummary } from "@/components/reservation-summary";
-import { describePayment, STATUS_LABELS } from "@/lib/admin/labels";
+import { describePayment, describeState } from "@/lib/admin/labels";
 import { getPayment, listEquivalentFormulas } from "@/lib/admin/reservations";
 import type { EquivalentFormula, Payment } from "@/lib/admin/reservations";
 import { requireAdmin } from "@/lib/admin-session";
@@ -43,6 +43,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
   const payment: Payment | null = await getPayment(getPool(), reservation.id);
   const { contact, status } = reservation;
   const isActive: boolean = status === "confirmed" || status === "to_reschedule";
+  const state = describeState({ status, date: reservation.date, payment }, farmToday(new Date()));
   const { voucher } = reservation;
   const ban: Ban | null = contact ? await findBan(getPool(), contact) : null;
   const formulas: EquivalentFormula[] = isActive ? await listEquivalentFormulas(getPool(), reservation) : [];
@@ -51,7 +52,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
   return (
     <AdminPage title={contact?.name || "Réservation"}>
       <div className="grid items-start gap-6 lg:grid-cols-2">
-        <Card title={STATUS_LABELS[status]}>
+        <Card title={state.label} tone={state.tone}>
           {status === "to_reschedule" && reservation.rescheduleUntil && (
             <p className="mb-4 rounded-md bg-meadow-light p-3">Nouvelle date possible jusqu&apos;au {formatDate(reservation.rescheduleUntil)}.</p>
           )}
