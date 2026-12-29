@@ -12,7 +12,7 @@ import { farmToday, toFarmTime } from "@/lib/booking/time";
 import type { FarmTime } from "@/lib/booking/time";
 import { getStagesPool } from "@/lib/db/stages-pool";
 import { formatDate, formatShortDate, formatTime } from "@/lib/format";
-import { APPLICATION_STATUS_LABELS, getApplication } from "@/lib/stages/applications";
+import { APPLICATION_STATUS_LABELS, APPLICATION_TONES, getApplication } from "@/lib/stages/applications";
 import type { Application } from "@/lib/stages/applications";
 import { findConflicts } from "@/lib/stages/periods";
 import type { Period } from "@/lib/stages/periods";
@@ -53,7 +53,7 @@ export default async function AdminInternshipPage({ params }: PageProps<"/admin/
 
   return (
     <AdminPage title={`${application.firstName} ${application.lastName}`}>
-      <Card title={`Statut : ${APPLICATION_STATUS_LABELS[application.status].toLowerCase()}`}>
+      <Card title={APPLICATION_STATUS_LABELS[application.status]} tone={APPLICATION_TONES[application.status]}>
         {conflicts.length > 0 && (
           <div className="mb-4 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">
             <p className="font-bold">Cette période en chevauche une autre :</p>

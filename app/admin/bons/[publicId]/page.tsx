@@ -14,7 +14,7 @@ import { requireAdmin } from "@/lib/admin-session";
 import { isPublicId } from "@/lib/booking/reservations";
 import { getPool } from "@/lib/db/pool";
 import { formatPrice } from "@/lib/format";
-import { describeVoucherState } from "@/lib/vouchers/labels";
+import { describeVoucherState, getVoucherTone } from "@/lib/vouchers/labels";
 import { getVoucher, getVoucherState } from "@/lib/vouchers/lookup";
 import type { Voucher, VoucherState } from "@/lib/vouchers/lookup";
 import { MAX_MESSAGE_LENGTH } from "@/lib/vouchers/purchase";
@@ -49,7 +49,7 @@ export default async function AdminVoucherPage({ params }: PageProps<"/admin/bon
         <div className="space-y-6">
           <Card><VoucherSheet voucher={voucher} pdfPath={`/admin/bons/${publicId}/pdf`} /></Card>
           <div className="print:hidden">
-            <Card title={describeVoucherState(voucher)}>
+            <Card title={describeVoucherState(voucher)} tone={getVoucherTone(voucher)}>
               <dl className="space-y-2">
                 {voucher.usedBy && (
                   <div><dt className="inline font-bold">Réservation : </dt><dd className="inline"><Link href={`/admin/reservations/${voucher.usedBy.publicId}`} className="underline">ouvrir</Link></dd></div>

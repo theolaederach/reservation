@@ -14,10 +14,12 @@ import type { Interval } from "../booking/slots.ts";
 import { farmToday, isValidDate } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
 import { logger } from "../logger.ts";
+import { locatePage, PAGE_SIZE } from "./pages.ts";
+import type { ListPage } from "./pages.ts";
 import { PaymentRefusedError } from "../payments/mollie.ts";
 import type { PaymentProvider } from "../payments/mollie.ts";
 
-export type ListView = "upcoming" | "todo" | "past" | "cancelled";
+export type ListView = "all" | "upcoming" | "todo" | "past" | "cancelled";
 
 export type Payment = {
   id: number;
@@ -90,50 +92,58 @@ export function toPayment(row: RowDataPacket): Payment | null {
 }
 
 /**
- * List reservations for the panel.
+ * List reservations for the panel, latest visit first. The coming ones start with the next visit.
  *
  * Args :
  * db (Queryable): pool or transaction connection.
  * view (ListView): group of reservations to show.
  * search (string): name, email or phone, which searches every group when set.
  * now (Date): current instant.
+ * wantedPage (number): page to show, the first one is 1.
  *
  * Return :
- * At most 200 reservations (Promise<ReservationLine[]>)
+ * One page of reservations (Promise<ListPage<ReservationLine>>)
  */
 export async function listReservations(
-  db: Queryable, view: ListView, search: string = "", now: Date = new Date(),
-): Promise<ReservationLine[]> {
+  db: Queryable, view: ListView, search: string = "", now: Date = new Date(), wantedPage: number = 1,
+): Promise<ListPage<ReservationLine>> {
   const today: string = farmToday(now);
   // Money received for a slot that is no longer reserved needs an answer
   const orphan: string = "(r.status = 'released' AND p.status = 'paid' AND p.refunded_cents < p.amount_cents)";
-  const views: Record<ListView, [string, unknown[], string]> = {
-    upcoming: ["r.status IN ('confirmed', 'awaiting_payment') AND r.date >= ?", [today], "ASC"],
-    todo: [`r.status = 'to_reschedule' OR ${orphan}`, [], "ASC"],
-    past: ["r.status = 'confirmed' AND r.date < ?", [today], "DESC"],
-    cancelled: ["r.status = 'cancelled'", [], "DESC"],
+  // Abandoned bookings never show, unless they were paid
+  const known: string = `(r.status NOT IN ('hold', 'released') OR ${orphan})`;
+  const views: Record<ListView, [string, unknown[]]> = {
+    all: [known, []],
+    upcoming: ["r.status IN ('confirmed', 'awaiting_payment') AND r.date >= ?", [today]],
+    todo: [`r.status = 'to_reschedule' OR ${orphan}`, []],
+    past: ["r.status = 'confirmed' AND r.date < ?", [today]],
+    cancelled: ["r.status = 'cancelled'", []],
   };
-  let [condition, values, order] = views[view];
+  let [condition, values] = views[view];
+  const order: string = view === "upcoming" && !search ? "ASC" : "DESC";
   if (search) {
     // Escape the wildcards, so they are searched as plain characters
     const pattern: string = `%${search.replace(/[\\%_]/g, "\\$&")}%`;
-    condition = `(r.status NOT IN ('hold', 'released') OR ${orphan})
+    condition = `${known}
       AND (r.contact_name LIKE ? OR r.contact_email LIKE ? OR r.contact_phone LIKE ?)`;
     values = [pattern, pattern, pattern];
-    order = "DESC";
   }
+  const [counts] = await db.query<RowDataPacket[]>(`SELECT COUNT(*) AS total FROM reservations r ${PAYMENT_JOIN} WHERE ${condition}`, values);
+  const total: number = counts[0].total;
+  const { page, pageCount, offset } = locatePage(total, wantedPage);
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT r.*, a.title, ${PAYMENT_COLUMNS} FROM reservations r
      JOIN activities a ON a.id = r.activity_id ${PAYMENT_JOIN}
-     WHERE ${condition} ORDER BY r.date ${order}, r.start_minute ${order} LIMIT 200`,
-    values,
+     WHERE ${condition} ORDER BY r.date ${order}, r.start_minute ${order}, r.id ${order} LIMIT ? OFFSET ?`,
+    [...values, PAGE_SIZE, offset],
   );
-  return rows.map((row) => ({
+  const lines: ReservationLine[] = rows.map((row) => ({
     publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
     endMinute: row.end_minute, name: row.contact_name ?? "", phone: row.contact_phone ?? "",
     people: row.babies + row.children + row.juniors + row.teens + row.adults, priceCents: row.price_cents,
     payment: toPayment(row), hasVoucher: row.voucher_id !== null,
   }));
+  return { lines, total, page, pageCount };
 }
 
 /**

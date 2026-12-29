@@ -874,7 +874,7 @@ test("a cancellation by the farm frees the slot and gives 12 months", async () =
   assert.equal(await postponeByFarm(pool, publicId, NOW), "2028-01-11");
   await assert.rejects(postponeByFarm(pool, publicId, NOW), code("move_not_allowed"));
   assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).includes(600));
-  assert.deepEqual((await listReservations(pool, "todo", "", NOW)).map((line) => line.publicId), [publicId]);
+  assert.deepEqual((await listReservations(pool, "todo", "", NOW)).lines.map((line) => line.publicId), [publicId]);
   await moveByCustomer(pool, publicId, userId, SATURDAY, 600, NOW);
   assert.equal((await getReservation(pool, publicId))?.customerMoves, 0);
   assert.equal(await cancelReservation(pool, publicId), true);
@@ -919,9 +919,31 @@ test("refunds never exceed the payment and a refusal gives the amount back", asy
 test("searches treat wildcards as plain text and hide abandoned holds", async () => {
   await createByAdmin(pool, MANUAL, NOW);
   await verified({ date: SATURDAY });
-  assert.equal((await listReservations(pool, "upcoming", "pau", NOW)).length, 1);
-  assert.equal((await listReservations(pool, "upcoming", "%", NOW)).length, 0);
-  assert.equal((await listReservations(pool, "upcoming", "Test", NOW)).length, 0);
+  assert.equal((await listReservations(pool, "upcoming", "pau", NOW)).total, 1);
+  assert.equal((await listReservations(pool, "upcoming", "%", NOW)).total, 0);
+  assert.equal((await listReservations(pool, "upcoming", "Test", NOW)).total, 0);
+});
+
+test("reservations are listed latest visit first, 20 per page", async () => {
+  // 45 past visits, on different days
+  const past: string[] = Array.from({ length: 45 }, (_, index) => new Date(Date.UTC(2026, 10, 1 + index)).toISOString().slice(0, 10));
+  await createByAdmin(pool, MANUAL, NOW);
+  await pool.query("INSERT INTO reservations (public_id, activity_id, status, date, start_minute, end_minute, price_cents) VALUES ?", [
+    past.map((date, index) => [`past-${index}`, 1, index % 2 ? "confirmed" : "cancelled", date, 600, 660, 8000]),
+  ]);
+  await verified({ date: SATURDAY });
+  const pages = await Promise.all([1, 2, 3, 99].map((page) => listReservations(pool, "all", "", NOW, page)));
+  assert.deepEqual(pages.map(({ lines, page }) => [page, lines.length]), [[1, 20], [2, 20], [3, 6], [3, 6]]);
+  assert.deepEqual([pages[0].total, pages[0].pageCount], [46, 3]);
+  // The abandoned hold stays out
+  assert.deepEqual(pages.slice(0, 3).flatMap(({ lines }) => lines.map((line) => line.date)), [FRIDAY, ...past.toReversed()]);
+  // The coming visits start with the next one
+  await createByAdmin(pool, { ...MANUAL, date: "2027-02-05" }, NOW);
+  await createByAdmin(pool, { ...MANUAL, date: "2027-01-13" }, NOW);
+  const coming = await listReservations(pool, "upcoming", "", NOW);
+  assert.deepEqual(coming.lines.map((line) => line.date), ["2027-01-13", FRIDAY, "2027-02-05"]);
+  const empty = await listReservations(pool, "todo", "", NOW, 5);
+  assert.deepEqual([empty.lines.length, empty.page, empty.pageCount], [0, 1, 1]);
 });
 
 test("blocks and closures change the public calendar until removed", async () => {

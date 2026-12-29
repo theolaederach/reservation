@@ -192,6 +192,7 @@ Set `ADMIN_EMAIL`, choose its password with `npm run admin:set-password`, then o
 - **Mail server down:** nobody can open a new admin session, but open ones keep working. There is no way around the code.
 
 
+- **Réservations** (`/admin`): latest visit first, 20 per page. "À venir" starts with the next visit. Green is coming, yellow is not paid yet, blue needs an action, red is cancelled and grey is past. A past visit still unpaid stays yellow. The other lists use the same colours, defined in `components/status-badge.tsx`.
 - **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, programme and own hours of each activity. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
 - **Agenda** (`/admin/agenda`): events of the online calendar, blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
 - **Samedis matin** (`/admin/samedis`): dates of the shared activity, a note for customers such as "Avec les poussins", and the seats taken. Prices and limits are on the page of the activity.

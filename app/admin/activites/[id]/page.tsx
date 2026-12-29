@@ -57,7 +57,7 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
 
   return (
     <AdminPage title={activity.title}>
-      <Card title={activity.isActive ? "Page en ligne" : "Page masquée"}>
+      <Card title={activity.isActive ? "Page en ligne" : "Page masquée"} tone={activity.isActive ? "good" : "muted"}>
         <div className="flex flex-wrap items-start gap-4">
           <AdminForm
             action={changeVisibility.bind(null, id, !activity.isActive)}

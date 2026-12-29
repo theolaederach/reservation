@@ -5,6 +5,8 @@ import { addSaturday, removeSaturday, saveSaturdayNote } from "@/app/admin/samed
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Field } from "@/components/admin/fields";
+import { LINE_STYLES, StatusBadge } from "@/components/status-badge";
+import { describeSession } from "@/lib/admin/labels";
 import { getSessionActivity } from "@/lib/admin/sessions";
 import type { SessionActivity } from "@/lib/admin/sessions";
 import { requireAdmin } from "@/lib/admin-session";
@@ -57,15 +59,15 @@ export default async function AdminSaturdaysPage() {
       </Card>
       <Card title="Samedis à venir">
         {sessions.length === 0 && <p>Aucun samedi n&apos;est prévu.</p>}
-        <ul className="divide-y divide-bark/20">
+        <ul className="space-y-2">
           {sessions.map((session) => (
-            <li key={session.date} className="space-y-3 py-4">
+            <li key={session.date} className={`space-y-3 rounded border-l-8 px-3 py-4 ${LINE_STYLES[describeSession(session).tone]}`}>
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0 break-words">
                   <p className="font-bold first-letter:uppercase">{formatDate(session.date)}</p>
+                  <StatusBadge {...describeSession(session)} />
                   <p className="text-sm">
                     {session.seatsTaken} / {session.capacity} places prises, {formatCount(session.families, "famille")}
-                    {session.seatsLeft === 0 && ", complet"}
                   </p>
                   {session.note && <p className="text-sm">{session.note}</p>}
                   {session.isSuspended && (

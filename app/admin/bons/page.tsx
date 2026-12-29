@@ -3,12 +3,13 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { INPUT_STYLE } from "@/components/admin/fields";
+import { LINE_STYLES, StatusBadge } from "@/components/status-badge";
 import { listVouchers } from "@/lib/admin/vouchers";
 import type { VoucherView } from "@/lib/admin/vouchers";
 import { requireAdmin } from "@/lib/admin-session";
 import { getPool } from "@/lib/db/pool";
 import { formatDuration, formatPrice } from "@/lib/format";
-import { describeVoucherState } from "@/lib/vouchers/labels";
+import { describeVoucherState, getVoucherTone } from "@/lib/vouchers/labels";
 import type { Voucher } from "@/lib/vouchers/lookup";
 
 export const instant = false;
@@ -61,10 +62,10 @@ export default async function AdminVouchersPage({ searchParams }: PageProps<"/ad
       <Card title={search ? `Résultats pour « ${search} »` : undefined}>
         <Link href="/admin/bons/nouveau" className="mb-4 inline-block rounded-md bg-bark px-4 py-2 text-white hover:bg-bark-dark">Nouveau bon</Link>
         {vouchers.length === 0 && <p>Aucun bon.</p>}
-        <ul className="divide-y divide-bark/20">
+        <ul className="space-y-2">
           {vouchers.map((voucher) => (
             <li key={voucher.publicId}>
-              <Link href={`/admin/bons/${voucher.publicId}`} className="grid gap-1 rounded px-2 py-3 hover:bg-meadow-light sm:grid-cols-[11rem_1fr_13rem]">
+              <Link href={`/admin/bons/${voucher.publicId}`} className={`grid gap-1 rounded border-l-8 px-3 py-3 sm:grid-cols-[11rem_1fr_13rem] ${LINE_STYLES[getVoucherTone(voucher)]}`}>
                 <strong className="font-mono">{voucher.code}</strong>
                 <span>
                   <strong className="block">
@@ -73,8 +74,8 @@ export default async function AdminVouchersPage({ searchParams }: PageProps<"/ad
                   <span className="break-words">{voucher.contact?.name || "Sans nom"}</span>
                 </span>
                 <span className="text-sm sm:text-right">
-                  <strong className="block">{describeVoucherState(voucher)}</strong>
-                  {formatPrice(voucher.valueCents)}{voucher.origin === "gift" && ", offert"}{voucher.isTest && " (test)"}
+                  <StatusBadge tone={getVoucherTone(voucher)} label={describeVoucherState(voucher)} />
+                  <span className="mt-1 block">{formatPrice(voucher.valueCents)}{voucher.origin === "gift" && ", offert"}{voucher.isTest && " (test)"}</span>
                 </span>
               </Link>
             </li>

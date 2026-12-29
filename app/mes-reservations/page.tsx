@@ -4,6 +4,8 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { signOut } from "@/app/reservation/verification-actions";
 import { LoginForm } from "@/components/login-form";
+import { LINE_STYLES, StatusBadge } from "@/components/status-badge";
+import { describeState } from "@/lib/admin/labels";
 import type { Customer } from "@/lib/auth/sessions";
 import { listCustomerReservations } from "@/lib/booking/reservations";
 import type { CustomerReservation } from "@/lib/booking/reservations";
@@ -12,7 +14,7 @@ import { getPool } from "@/lib/db/pool";
 import { formatDate, formatPrice, formatTime } from "@/lib/format";
 import { readNextPath } from "@/lib/next-path";
 import { getCurrentCustomer } from "@/lib/session-cookie";
-import { describeVoucherState } from "@/lib/vouchers/labels";
+import { describeVoucherState, getVoucherTone } from "@/lib/vouchers/labels";
 import type { Voucher } from "@/lib/vouchers/lookup";
 import { listCustomerVouchers } from "@/lib/vouchers/purchase";
 
@@ -52,6 +54,11 @@ export default async function CustomerPage({ searchParams }: PageProps<"/mes-res
   const today: string = farmToday(new Date());
   const isComing = (item: CustomerReservation): boolean =>
     ["confirmed", "awaiting_payment"].includes(item.status) && item.date >= today;
+  // The list does not read the payments, so an amount due at the farm is only on the page of the reservation
+  const describe = (item: CustomerReservation) => {
+    const state = describeState({ status: item.status, date: item.date, payment: null }, today);
+    return item.status === "to_reschedule" ? { ...state, label: "Date à choisir" } : state;
+  };
   const sections: [string, CustomerReservation[]][] = [
     ["Nouvelle date à choisir", all.filter((item) => item.status === "to_reschedule")],
     ["À venir", all.filter(isComing).reverse()],
@@ -73,18 +80,17 @@ export default async function CustomerPage({ searchParams }: PageProps<"/mes-res
       {sections.filter(([, items]) => items.length > 0).map(([title, items]) => (
         <section key={title} className="mt-6 rounded-lg bg-white p-6 shadow-xl">
           <h2 className="text-2xl font-semibold">{title}</h2>
-          <ul className="mt-2 divide-y divide-bark/20">
+          <ul className="mt-3 space-y-2">
             {items.map((item) => (
               <li key={item.publicId}>
-                <Link href={`/reservation/${item.publicId}`} className="flex flex-wrap justify-between gap-2 rounded px-2 py-3 hover:bg-meadow-light">
+                <Link href={`/reservation/${item.publicId}`} className={`flex flex-wrap justify-between gap-2 rounded border-l-8 px-3 py-3 ${LINE_STYLES[describe(item).tone]}`}>
                   <span>
                     <strong className="block">{item.title}</strong>
                     {formatDate(item.date)}, {formatTime(item.startMinute)} à {formatTime(item.endMinute)}
                   </span>
-                  <span>
-                    {formatPrice(item.priceCents)}
-                    {item.status === "cancelled" && ", annulée"}
-                    {item.status === "awaiting_payment" && ", paiement en cours"}
+                  <span className="sm:text-right">
+                    <StatusBadge {...describe(item)} />
+                    <span className="mt-1 block">{formatPrice(item.priceCents)}</span>
                   </span>
                 </Link>
               </li>
@@ -95,15 +101,15 @@ export default async function CustomerPage({ searchParams }: PageProps<"/mes-res
       {vouchers.length > 0 && (
         <section className="mt-6 rounded-lg bg-white p-6 shadow-xl">
           <h2 className="text-2xl font-semibold">Mes bons achetés</h2>
-          <ul className="mt-2 divide-y divide-bark/20">
+          <ul className="mt-3 space-y-2">
             {vouchers.map((voucher) => (
               <li key={voucher.publicId}>
-                <Link href={`/bons/${voucher.publicId}`} className="flex flex-wrap justify-between gap-2 rounded px-2 py-3 hover:bg-meadow-light">
+                <Link href={`/bons/${voucher.publicId}`} className={`flex flex-wrap items-start justify-between gap-2 rounded border-l-8 px-3 py-3 ${LINE_STYLES[getVoucherTone(voucher)]}`}>
                   <span>
                     <strong className="block">{voucher.activity?.title ?? `Réduction de ${formatPrice(voucher.valueCents)}`}</strong>
                     {voucher.code ?? "Paiement en cours"}
                   </span>
-                  <span>{describeVoucherState(voucher)}</span>
+                  <StatusBadge tone={getVoucherTone(voucher)} label={describeVoucherState(voucher)} />
                 </Link>
               </li>
             ))}

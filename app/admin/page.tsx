@@ -3,23 +3,27 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { INPUT_STYLE } from "@/components/admin/fields";
-import { describePayment, STATUS_LABELS } from "@/lib/admin/labels";
+import { Pagination } from "@/components/admin/pagination";
+import { LINE_STYLES, StatusBadge } from "@/components/status-badge";
+import { describePayment, describeState } from "@/lib/admin/labels";
+import { readPageNumber } from "@/lib/admin/pages";
 import { listReservations } from "@/lib/admin/reservations";
-import type { ListView, ReservationLine } from "@/lib/admin/reservations";
+import type { ListView } from "@/lib/admin/reservations";
 import { requireAdmin } from "@/lib/admin-session";
+import { farmToday } from "@/lib/booking/time";
 import { getPool } from "@/lib/db/pool";
-import { formatDate, formatPrice, formatTime } from "@/lib/format";
+import { formatCount, formatDate, formatPrice, formatTime } from "@/lib/format";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Réservations", robots: { index: false } };
 
-const VIEWS: [ListView, string][] = [["upcoming", "À venir"], ["todo", "À traiter"], ["past", "Passées"], ["cancelled", "Annulées"]];
+const VIEWS: [ListView, string][] = [["all", "Toutes"], ["upcoming", "À venir"], ["todo", "À traiter"], ["past", "Passées"], ["cancelled", "Annulées"]];
 
 /**
  * List of reservations.
  *
  * Args :
- * searchParams (Promise): chosen group and search text.
+ * searchParams (Promise): chosen group, search text and page.
  *
  * Return :
  * The page (Promise<JSX.Element>)
@@ -29,9 +33,11 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
   await requireAdmin();
   const query = await searchParams;
   const search: string = typeof query.q === "string" ? query.q.trim().slice(0, 100) : "";
-  const view: ListView = VIEWS.find(([code]) => code === query.vue)?.[0] ?? "upcoming";
-  const lines: ReservationLine[] = await listReservations(getPool(), view, search);
-  const todoCount: number = (await listReservations(getPool(), "todo")).length;
+  const view: ListView = VIEWS.find(([code]) => code === query.vue)?.[0] ?? "all";
+  const now = new Date();
+  const today: string = farmToday(now);
+  const { lines, total, page, pageCount } = await listReservations(getPool(), view, search, now, readPageNumber(query.page));
+  const todoCount: number = (await listReservations(getPool(), "todo", "", now)).total;
 
   return (
     <AdminPage title="Réservations">
@@ -59,11 +65,11 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
         </div>
       </Card>
       <Card title={search ? `Résultats pour « ${search} »` : undefined}>
-        {lines.length === 0 && <p>Aucune réservation.</p>}
-        <ul className="divide-y divide-bark/20">
+        <p className="mb-4 text-sm">{total === 0 ? "Aucune réservation." : `${formatCount(total, "réservation")}, ${view === "upcoming" && !search ? "de la plus proche à la plus lointaine" : "de la plus récente à la plus ancienne"}.`}</p>
+        <ul className="space-y-2">
           {lines.map((line) => (
             <li key={line.publicId}>
-              <Link href={`/admin/reservations/${line.publicId}`} className="grid gap-1 rounded px-2 py-3 hover:bg-meadow-light sm:grid-cols-[14rem_1fr_12rem]">
+              <Link href={`/admin/reservations/${line.publicId}`} className={`grid gap-1 rounded border-l-8 px-3 py-3 sm:grid-cols-[14rem_1fr_12rem] ${LINE_STYLES[describeState(line, today).tone]}`}>
                 <span>
                   <strong className="block">{formatDate(line.date)}</strong>
                   {formatTime(line.startMinute)} à {formatTime(line.endMinute)}
@@ -73,14 +79,14 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
                   <span className="break-words">{line.name || "Sans nom"}, {line.people} pers.{line.phone && `, ${line.phone}`}</span>
                 </span>
                 <span className="text-sm sm:text-right">
-                  <strong className="block">{STATUS_LABELS[line.status]}</strong>
-                  {formatPrice(line.priceCents)}, {describePayment(line.payment, line.hasVoucher)}
+                  <StatusBadge {...describeState(line, today)} />
+                  <span className="mt-1 block">{formatPrice(line.priceCents)}, {describePayment(line.payment, line.hasVoucher)}</span>
                 </span>
               </Link>
             </li>
           ))}
         </ul>
-        {lines.length === 200 && <p className="mt-4 text-sm">Seules les 200 premières sont affichées. Utilisez la recherche.</p>}
+        <Pagination path="/admin" filters={search ? { q: search } : { vue: view }} page={page} pageCount={pageCount} />
       </Card>
     </AdminPage>
   );
