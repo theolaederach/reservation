@@ -1,3 +1,4 @@
+import { COMMENT_KEPT_MONTHS } from "./db/cleanup.ts";
 import { FARM } from "./farm.ts";
 import { ACCEPTED_KEPT_MONTHS, PENDING_KEPT_MONTHS, REJECTED_KEPT_MONTHS } from "./stages/retention.ts";
 import { VALIDITY_YEARS } from "./vouchers/purchase.ts";
@@ -175,7 +176,7 @@ export const PRIVACY: LegalSection[] = [
         ["Candidature de stage refusée, avec son CV", `${REJECTED_KEPT_MONTHS} mois après le refus`],
         ["Candidature de stage sans réponse, avec son CV", `${PENDING_KEPT_MONTHS} mois après la fin de la période demandée`],
         ["Candidature de stage acceptée, avec son CV", `${ACCEPTED_KEPT_MONTHS} mois après la fin du stage`],
-        ["Commentaires", "12 mois après l'activité"],
+        ["Commentaires", `${COMMENT_KEPT_MONTHS} mois après l'activité`],
         ["Liste des personnes refusées", "Jusqu'au retrait par la ferme"],
         ["Newsletter", "Jusqu'à la désinscription"],
       ] },

@@ -36,7 +36,7 @@
 
 - [x] Publish the accepted terms and privacy policy on `/conditions`
 - [ ] Settle the points left open in [`legal.md`](legal.md)
-- [ ] Erase the comments 12 months after the activity, as the privacy policy says (before the end of 2027)
+- [x] Erase the comments 12 months after the activity, as the privacy policy says
 - [ ] Confirm the supplement for extra adults on the riding tour (CHF 20 by default) and its limit of 8 people
 - [ ] Confirm that the farm holds the rights to the logo and photos
 - [ ] Schools: confirm the free cancellation until 7 days before, and what a late cancellation costs
