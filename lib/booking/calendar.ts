@@ -118,7 +118,10 @@ export async function getAvailability(
   if (dates.length === 0 || !dates.every(isValidDate)) return {};
   const range: [string, string] = [dates[0], dates[dates.length - 1]];
   const settings: Settings = await getSettings(db);
-  const earliest: number = now.getTime() + settings.minNoticeHours * 3_600_000;
+  const [activities] = await db.query<RowDataPacket[]>("SELECT min_notice_hours FROM activities WHERE id = ?", [activityId]);
+  // Schools and childcare groups need a longer notice than the settings
+  const noticeHours: number = activities[0]?.min_notice_hours ?? settings.minNoticeHours;
+  const earliest: number = now.getTime() + noticeHours * 3_600_000;
   const sessions: Session[] = await listSessions(db, range, now, ignoredReservationId);
 
   if (await isSessionActivity(db, activityId)) {

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
-import { saveAdultsText, saveBookingDelays, saveCancellationText, saveFarmHours } from "@/app/admin/content-actions";
+import { saveAdultsText, saveBookingDelays, saveCancellationText, saveFarmHours, saveInvoiceSettings } from "@/app/admin/content-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Field, TextArea } from "@/components/admin/fields";
@@ -12,6 +12,8 @@ import { getSettings } from "@/lib/booking/calendar";
 import type { Settings } from "@/lib/booking/calendar";
 import { getAdultsInfo } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
+import { getInvoiceAccount } from "@/lib/invoices/invoices";
+import type { InvoiceAccount } from "@/lib/invoices/invoices";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Réglages", robots: { index: false } };
@@ -26,6 +28,7 @@ export default async function AdminSettingsPage() {
   await connection();
   await requireAdmin();
   const settings: Settings = await getSettings(getPool());
+  const account: InvoiceAccount = await getInvoiceAccount(getPool());
   const template: MailTemplate = await getCancellationTemplate(getPool());
 
   return (
@@ -47,6 +50,18 @@ export default async function AdminSettingsPage() {
             <Field label="Blocage du créneau avant paiement (minutes)" name="holdMinutes" type="number" min={5} max={60} defaultValue={settings.holdMinutes} required />
           </div>
           <p className="text-sm">Ces délais s&apos;appliquent aussitôt, y compris aux réservations existantes pour le déplacement. Adaptez aussi les conditions générales.</p>
+        </AdminForm>
+      </Card>
+      <Card title="Factures">
+        <AdminForm action={saveInvoiceSettings} submitLabel="Enregistrer le compte" keepsValues>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="IBAN" name="iban" defaultValue={account.iban.replace(/(.{4})(?=.)/g, "$1 ")} maxLength={40} autoComplete="off" required />
+            <Field label="Titulaire du compte" name="creditor" defaultValue={account.creditor} maxLength={70} required />
+          </div>
+          <p className="text-sm">
+            Compte qui reçoit les paiements des écoles et des garderies. Sans IBAN, leurs pages ne peuvent pas être publiées. Le nom
+            doit être celui du titulaire à la banque.
+          </p>
         </AdminForm>
       </Card>
       <Card title="Texte sur les adultes">

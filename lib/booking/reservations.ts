@@ -9,7 +9,11 @@ import { getCreditCents, splitPrice } from "../vouchers/pricing.ts";
 import { getAvailableStarts, getSettings, lockDate } from "./calendar.ts";
 import type { Queryable, Settings } from "./calendar.ts";
 import type { ContactFields } from "./contact.ts";
+import { hasEnoughAdults } from "./adults.ts";
+import type { AdultRule } from "./adults.ts";
 import { BookingError } from "./errors.ts";
+import { getMaxOptions, isGroupPartyValid, isInvoiced } from "./groups.ts";
+import type { Audience, GroupDetails } from "./groups.ts";
 import { countPeople, getQuotes, isPartyAllowed } from "./pricing.ts";
 import type { AgeCode, Party, Quote, Rate } from "./pricing.ts";
 import { farmToday, isValidDate, toInstant } from "./time.ts";
@@ -67,6 +71,9 @@ export type Reservation = {
   title: string;
   // True when the activity is shared with other families
   isSession: boolean;
+  audience: Audience;
+  // School or childcare group, null for the other customers
+  group: GroupDetails | null;
   date: string;
   startMinute: number;
   endMinute: number;
@@ -76,6 +83,8 @@ export type Reservation = {
   customerMoves: number;
   calendarSequence: number;
   rescheduleUntil: string | null;
+  // Set once the ticket was used at the farm
+  arrivedAt: Date | null;
   voucher: ReservationVoucher | null;
 };
 
@@ -119,6 +128,7 @@ export async function getRates(db: Queryable, activityId: number): Promise<Rate[
       family: { thirdChildCents: row.third_child_cents, nextChildCents: row.next_child_cents },
     }),
     isDefault: Boolean(row.is_default),
+    ...(row.max_options !== null && { maxOptions: row.max_options }),
     notice: row.notice,
   }));
 }
@@ -135,6 +145,19 @@ export async function getRates(db: Queryable, activityId: number): Promise<Rate[
 export function toExcludedAges(row: RowDataPacket): AgeCode[] {
   // The driver returns a SET column as text separated by commas
   return row.excluded_ages ? row.excluded_ages.split(",") : [];
+}
+
+/**
+ * Read how many adults an activity requires.
+ *
+ * Args :
+ * row (RowDataPacket): row of the activities table.
+ *
+ * Return :
+ * The rule (AdultRule)
+ */
+export function toAdultRule(row: RowDataPacket): AdultRule {
+  return { childrenPerAdult: row.children_per_adult, guidedChildren: row.guided_children };
 }
 
 /**
@@ -207,12 +230,18 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
 
   return withTransaction(pool, async (connection) => {
     const [activities] = await connection.query<RowDataPacket[]>(
-      "SELECT id, excluded_ages, session_capacity FROM activities WHERE slug = ? AND is_active",
+      "SELECT id, excluded_ages, session_capacity, audience, children_per_adult, guided_children FROM activities WHERE slug = ? AND is_active",
       [request.slug],
     );
     if (!activities[0]) throw new BookingError("activity_not_found");
     const activityId: number = activities[0].id;
     if (!isPartyAllowed(request.party, toExcludedAges(activities[0]))) throw new BookingError("invalid_request");
+    if (isInvoiced(activities[0].audience)) {
+      if (!isGroupPartyValid(request.party, activities[0].children_per_adult)) throw new BookingError("invalid_request");
+      if (request.voucherCode) throw new BookingError("voucher_unusable");
+    } else if (!hasEnoughAdults(request.party, toAdultRule(activities[0]))) {
+      throw new BookingError("adults_missing");
+    }
 
     // The price always comes from the database, never from the browser
     const rates: Rate[] = await getRates(connection, activityId);
@@ -229,6 +258,8 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     // An activity with programme choices needs at least one of them
     const hasProgramme: boolean = offeredIds.length === 0 || optionIds.length > 0;
     if (!hasProgramme || !optionIds.every((id) => offeredIds.includes(id))) throw new BookingError("invalid_request");
+    const maxOptions: number | null = getMaxOptions(rates, request.durationMinutes);
+    if (maxOptions !== null && optionIds.length > maxOptions) throw new BookingError("invalid_request");
 
     // Holds are created one at a time, so parallel requests for several dates cannot bypass the limits
     if (request.visitorHash) await connection.query("SELECT id FROM settings WHERE id = 1 FOR UPDATE");
@@ -292,9 +323,11 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
  */
 async function findReservation(db: Queryable, condition: string, values: unknown[]): Promise<Reservation | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.slug, a.title, a.session_capacity, v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
+    `SELECT r.*, a.slug, a.title, a.session_capacity, a.audience, g.organisation, g.street, g.postal_code, g.city, g.reference, g.grades,
+       v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
        v.value_cents AS voucher_value
      FROM reservations r JOIN activities a ON a.id = r.activity_id LEFT JOIN vouchers v ON v.id = r.voucher_id
+       LEFT JOIN reservation_groups g ON g.reservation_id = r.id
      WHERE ${condition} ORDER BY r.id DESC LIMIT 1`,
     values,
   );
@@ -317,6 +350,13 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     slug: row.slug,
     title: row.title,
     isSession: row.session_capacity !== null,
+    audience: row.audience,
+    group: row.organisation === null
+      ? null
+      : {
+          organisation: row.organisation, street: row.street, postalCode: row.postal_code, city: row.city,
+          reference: row.reference ?? "", grades: row.grades ?? "",
+        },
     date: row.date,
     startMinute: row.start_minute,
     endMinute: row.end_minute,
@@ -331,6 +371,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     customerMoves: row.customer_moves,
     calendarSequence: row.calendar_sequence,
     rescheduleUntil: row.reschedule_until,
+    arrivedAt: row.arrived_at === null ? null : new Date(`${row.arrived_at.replace(" ", "T")}Z`),
     voucher: row.voucher_id === null
       ? null
       : {
@@ -412,6 +453,7 @@ export async function getReservationBeingPaid(db: Queryable, holderToken: string
  * contact (ContactFields): normalised and validated details.
  * wantsNewsletter (boolean): true when the optional box was ticked.
  * now (Date): current instant.
+ * group (GroupDetails | null): validated organisation, required for a school or a childcare group.
  *
  * Return :
  * Nothing (Promise<void>)
@@ -423,19 +465,44 @@ export async function saveContact(
   contact: ContactFields,
   wantsNewsletter: boolean,
   now: Date = new Date(),
+  group: GroupDetails | null = null,
 ): Promise<void> {
-  // Changing the details cancels a previous verification
-  const [result] = await pool.query<ResultSetHeader>(
-    `UPDATE reservations
-     SET contact_name = ?, contact_email = ?, contact_phone = ?, comment = ?, wants_newsletter = ?,
-         terms_accepted_at = ?, user_id = NULL
-     WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ?`,
-    [
-      contact.name, contact.email, contact.phone, contact.comment || null, wantsNewsletter, now,
-      publicId, hashToken(holderToken), now,
-    ],
+  await withTransaction(pool, async (connection) => {
+    // Changing the details cancels a previous verification
+    const [result] = await connection.query<ResultSetHeader>(
+      `UPDATE reservations
+       SET contact_name = ?, contact_email = ?, contact_phone = ?, comment = ?, wants_newsletter = ?,
+           terms_accepted_at = ?, user_id = NULL
+       WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ?`,
+      [
+        contact.name, contact.email, contact.phone, contact.comment || null, wantsNewsletter, now,
+        publicId, hashToken(holderToken), now,
+      ],
+    );
+    if (result.affectedRows === 0) throw new BookingError("hold_expired");
+    if (!group) return;
+    const [rows] = await connection.query<RowDataPacket[]>("SELECT id FROM reservations WHERE public_id = ?", [publicId]);
+    await saveGroup(connection, rows[0].id, group);
+  });
+}
+
+/**
+ * Save the organisation behind a reservation.
+ *
+ * Args :
+ * connection (PoolConnection): transaction connection.
+ * reservationId (number): reservation to complete.
+ * group (GroupDetails): validated details.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveGroup(connection: PoolConnection, reservationId: number, group: GroupDetails): Promise<void> {
+  await connection.query(
+    `REPLACE INTO reservation_groups (reservation_id, organisation, street, postal_code, city, reference, grades)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [reservationId, group.organisation, group.street, group.postalCode, group.city, group.reference || null, group.grades || null],
   );
-  if (result.affectedRows === 0) throw new BookingError("hold_expired");
 }
 
 /**
@@ -537,7 +604,8 @@ export async function lockForPayment(
   // One atomic update: an expired hold can never be revived
   const [result] = await pool.query<ResultSetHeader>(
     `UPDATE reservations SET status = 'awaiting_payment'
-     WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ? AND user_id IS NOT NULL`,
+     WHERE public_id = ? AND holder_hash = ? AND status = 'hold' AND hold_expires_at > ? AND user_id IS NOT NULL
+       AND activity_id NOT IN (SELECT id FROM activities WHERE audience <> 'public')`,
     [publicId, hashToken(holderToken), now],
   );
   if (result.affectedRows === 0) throw new BookingError("hold_expired");
@@ -625,10 +693,10 @@ export function getReminderAfterMove(date: string, startMinute: number, now: Dat
 
 export type MovableReservation = Pick<
   Reservation,
-  "status" | "date" | "startMinute" | "customerMoves" | "rescheduleUntil"
+  "status" | "date" | "startMinute" | "customerMoves" | "rescheduleUntil" | "audience" | "arrivedAt"
 >;
 
-export type MoveRefusal = "status" | "already_moved" | "too_late";
+export type MoveRefusal = "by_farm" | "status" | "arrived" | "already_moved" | "too_late";
 
 /**
  * Tell why a customer cannot move a reservation.
@@ -642,12 +710,15 @@ export type MoveRefusal = "status" | "already_moved" | "too_late";
  * The reason, or null when the move is allowed (MoveRefusal | null)
  */
 export function getMoveRefusal(reservation: MovableReservation, settings: Settings, now: Date): MoveRefusal | null {
+  if (isInvoiced(reservation.audience)) return ["confirmed", "to_reschedule"].includes(reservation.status) ? "by_farm" : "status";
   if (reservation.status === "to_reschedule") {
     // The farm cancelled, so only the final date counts
     const isOver: boolean = reservation.rescheduleUntil !== null && farmToday(now) > reservation.rescheduleUntil;
     return isOver ? "too_late" : null;
   }
   if (reservation.status !== "confirmed") return "status";
+  // Otherwise a ticket used before its date could be used again after a move
+  if (reservation.arrivedAt !== null) return "arrived";
   const deadline: number =
     toInstant(reservation.date, reservation.startMinute).getTime() - settings.moveNoticeHours * 3_600_000;
   if (now.getTime() > deadline) return "too_late";
@@ -709,7 +780,8 @@ export async function moveByCustomer(
     await lockDate(connection, date);
     // Lock the reservation too, so two moves cannot both use the last allowed one
     const [rows] = await connection.query<RowDataPacket[]>(
-      "SELECT * FROM reservations WHERE public_id = ? AND user_id = ? FOR UPDATE",
+      `SELECT r.*, (SELECT audience FROM activities WHERE id = r.activity_id) AS audience FROM reservations r
+       WHERE public_id = ? AND user_id = ? FOR UPDATE`,
       [publicId, userId],
     );
     const reservation: RowDataPacket | undefined = rows[0];
@@ -720,6 +792,7 @@ export async function moveByCustomer(
     const current: MovableReservation = {
       status: reservation.status, date: reservation.date, startMinute: reservation.start_minute,
       customerMoves: reservation.customer_moves, rescheduleUntil: reservation.reschedule_until,
+      audience: reservation.audience, arrivedAt: reservation.arrived_at,
     };
     const isTooLate: boolean = current.rescheduleUntil !== null && date > current.rescheduleUntil;
     // Choosing the current slot again would waste the customer's only move

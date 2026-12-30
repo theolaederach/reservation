@@ -3,10 +3,11 @@ import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { hashToken } from "../auth/tokens.ts";
 import type { Queryable } from "../booking/calendar.ts";
 import type { ContactFields } from "../booking/contact.ts";
+import { hasEnoughAdults } from "../booking/adults.ts";
 import { BookingError } from "../booking/errors.ts";
 import { getQuotes, isPartyAllowed } from "../booking/pricing.ts";
 import type { Party, Quote } from "../booking/pricing.ts";
-import { getRates, toExcludedAges, upsertCustomer } from "../booking/reservations.ts";
+import { getRates, toAdultRule, toExcludedAges, upsertCustomer } from "../booking/reservations.ts";
 import { farmToday } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
 import { createVoucherCode } from "./codes.ts";
@@ -56,13 +57,15 @@ export async function createDraft(pool: Pool, request: DraftRequest, now: Date =
   if (holderToken.length < 32 || recipientMessage.length > MAX_MESSAGE_LENGTH) throw new BookingError("invalid_request");
   return withTransaction(pool, async (connection) => {
     const [activities] = await connection.query<RowDataPacket[]>(
-      "SELECT id, excluded_ages FROM activities WHERE slug = ? AND is_active", [request.slug],
+      "SELECT id, excluded_ages, children_per_adult, guided_children FROM activities WHERE slug = ? AND is_active AND audience = 'public'", [request.slug],
     );
     if (!activities[0]) throw new BookingError("activity_not_found");
     // The price always comes from the database, never from the browser
     const quote: Quote | undefined = getQuotes(await getRates(connection, activities[0].id), party)
       .find((item) => item.durationMinutes === durationMinutes);
     if (!quote || !isPartyAllowed(party, toExcludedAges(activities[0]))) throw new BookingError("invalid_request");
+
+    if (!hasEnoughAdults(party, toAdultRule(activities[0]))) throw new BookingError("adults_missing");
 
     const holderHash: string = hashToken(holderToken);
     // A draft never reached the payment page, so nothing is lost

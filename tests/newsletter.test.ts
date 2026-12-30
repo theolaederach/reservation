@@ -4,6 +4,8 @@ import { fillCancellationTemplate, readCancelledPeriod } from "../lib/admin/canc
 import type { CancelledPeriod } from "../lib/admin/cancellation.ts";
 import { AdminError } from "../lib/admin/forms.ts";
 import { preparePhoto } from "../lib/admin/images.ts";
+import { MAIL_BAND } from "../lib/mail/band.ts";
+import { buildLoginCodeMail } from "../lib/mail/login-code.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
 import { buildMailto } from "../lib/mail/mailto.ts";
 import { buildNewsletterMail } from "../lib/mail/newsletter.ts";
@@ -63,11 +65,17 @@ test("a newsletter is escaped and can be left with a signed link", () => {
   const mail: Mail = buildNewsletterMail(content, "a@example.com", 12);
   assert.ok(mail.html.includes("<p>&lt;b&gt;Un&lt;/b&gt;<br>Deux</p><p>Trois</p>"));
   assert.ok(mail.html.includes('href="https://x.ch/?a=1&amp;b=2"'));
+  assert.ok(mail.html.includes(MAIL_BAND));
   const url = new URL(mail.headers?.["List-Unsubscribe"].slice(1, -1) ?? "");
   assert.equal(readUnsubscribeLink(url.searchParams.get("u"), url.searchParams.get("s")), 12);
   assert.ok(mail.text.includes(unsubscribeQuery(12)));
   // A test never carries the link of a subscriber
   assert.equal(buildNewsletterMail(content, "a@example.com", null).headers, undefined);
+});
+
+test("the email of a login code starts with the bands of the farm", () => {
+  const mail: Mail = buildLoginCodeMail("a@example.com", "123456");
+  assert.ok(mail.html.includes(MAIL_BAND) && mail.html.includes("123456"));
 });
 
 test("a changed unsubscribe link is refused", () => {

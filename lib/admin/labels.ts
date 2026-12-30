@@ -1,3 +1,5 @@
+import { isInvoiced } from "../booking/groups.ts";
+import type { Audience } from "../booking/groups.ts";
 import type { ReservationStatus } from "../booking/reservations.ts";
 import { formatPrice } from "../format.ts";
 import type { Tone } from "../tone.ts";
@@ -12,15 +14,19 @@ export const STATUS_LABELS: Record<ReservationStatus, string> = {
  * Choose the label and the colour of a reservation in a list.
  *
  * Args :
- * line (object): status, date and payment of the reservation.
+ * line (object): status, date and payment of the reservation, and the last day to pay its invoice.
  * today (string): local date as "YYYY-MM-DD".
  *
  * Return :
  * The label and the meaning of its colour ({ label: string; tone: Tone })
  */
 export function describeState(
-  { status, date, payment }: Pick<ReservationLine, "status" | "date" | "payment">, today: string,
+  { status, date, payment, invoiceDueOn = null }:
+    Pick<ReservationLine, "status" | "date" | "payment"> & Partial<Pick<ReservationLine, "invoiceDueOn">>,
+  today: string,
 ): { label: string; tone: Tone } {
+  const isOverdue: boolean = payment?.status === "open" && invoiceDueOn !== null && invoiceDueOn < today;
+  if (isOverdue && ["confirmed", "cancelled"].includes(status)) return { label: "Facture échue", tone: "action" };
   if (status === "cancelled") return { label: STATUS_LABELS.cancelled, tone: "bad" };
   if (status === "to_reschedule") return { label: STATUS_LABELS.to_reschedule, tone: "action" };
   if (status === "awaiting_payment") return { label: STATUS_LABELS.awaiting_payment, tone: "waiting" };
@@ -38,16 +44,20 @@ export function describeState(
  * Args :
  * payment (Payment | null): payment to describe.
  * hasVoucher (boolean): true when a voucher pays a part or everything.
+ * audience (Audience): schools and childcare groups pay with an invoice.
  *
  * Return :
  * The description (string)
  */
-export function describePayment(payment: Payment | null, hasVoucher: boolean = false): string {
+export function describePayment(payment: Payment | null, hasVoucher: boolean = false, audience: Audience = "public"): string {
   if (!payment) return hasVoucher ? "Payé par bon" : "Aucun paiement";
-  const place: string = payment.providerId ? "en ligne" : "sur place";
+  const hasInvoice: boolean = isInvoiced(audience);
+  let place: string = payment.providerId ? "en ligne" : "sur place";
+  if (hasInvoice) place = "sur facture";
   let text: string = `Non abouti (${payment.status})`;
   if (payment.status === "paid") text = `Payé ${place}`;
-  else if (["open", "pending"].includes(payment.status)) text = payment.providerId ? "Paiement en cours" : "À payer sur place";
+  else if (["open", "pending"].includes(payment.status)) text = payment.providerId ? "Paiement en cours" : `À payer ${place}`;
+  else if (hasInvoice && payment.status === "canceled") text = "Facture annulée";
   if (payment.refundedCents > 0) text += `, ${formatPrice(payment.refundedCents)} remboursés`;
   if (hasVoucher) text += ", avec un bon";
   return payment.isTest ? `${text} (test)` : text;

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import {
-  changeVisibility, removeActivity, removePhoto, saveActivityAges, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
+  changeVisibility, removeActivity, removePhoto, saveActivityAdults, saveActivityAges, saveActivityGroupRules, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
   uploadPhoto,
 } from "@/app/admin/content-actions";
 import { saveFamilyPrices } from "@/app/admin/samedis/actions";
@@ -23,6 +23,7 @@ import { getFamilyRate } from "@/lib/admin/sessions";
 import type { FamilyRate } from "@/lib/admin/sessions";
 import { getWeek } from "@/lib/admin/settings";
 import { requireAdmin } from "@/lib/admin-session";
+import { isInvoiced } from "@/lib/booking/groups";
 import type { Interval } from "@/lib/booking/slots";
 import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
@@ -66,7 +67,7 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
           />
           {activity.isActive ? (
             <Link href={`/${activity.slug}`} className="rounded-md px-4 py-2 text-sm underline">Voir la page</Link>
-          ) : !activity.isSession && (
+          ) : !activity.isSession && !isInvoiced(activity.audience) && (
             <AdminForm action={removeActivity.bind(null, id)} submitLabel="Supprimer la page" confirmation="Supprimer cette page, ses tarifs et sa photo ?" isDiscreet />
           )}
         </div>
@@ -118,22 +119,34 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
         </Card>
       )}
 
-      <Card title="Âges acceptés">
-        <AdminForm action={saveActivityAges.bind(null, id)} submitLabel="Enregistrer les âges" keepsValues>
-          <p className="text-sm">Une tranche décochée n&apos;apparaît plus dans la réservation en ligne de cette activité. Les moins de 1 an ne sont jamais demandés : cette case change seulement le texte de la page.</p>
-          <div className="space-y-2">
-            {(await listAgeBands(getPool())).map((band) => (
-              <Checkbox key={band.code} name={`age-${band.code}`} isChecked={!activity.excludedAges.includes(band.code)}>
-                {band.label} ({band.ages})
-              </Checkbox>
-            ))}
-          </div>
-          <div className="max-w-xs">
-            <Field label="Déconseillé avant (âge, facultatif)" name="advisedAge" type="number" min={1} max={99} defaultValue={activity.advisedAge ?? ""} />
-          </div>
-          <p className="text-sm">L&apos;âge conseillé affiche un avertissement, mais ne bloque pas la réservation.</p>
-        </AdminForm>
-      </Card>
+      {isInvoiced(activity.audience) ? (
+        <Card title="Règles pour les groupes d'enfants">
+          <AdminForm action={saveActivityGroupRules.bind(null, id)} submitLabel="Enregistrer les règles" keepsValues>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Réserver au plus tard (jours avant)" name="noticeDays" type="number" min={0} max={60} defaultValue={Math.round((activity.minNoticeHours ?? 0) / 24)} required />
+              <Field label="Enfants par accompagnant (vide : un seul suffit)" name="childrenPerAdult" type="number" min={1} max={99} defaultValue={activity.adultRule.childrenPerAdult ?? ""} />
+            </div>
+            <p className="text-sm">Le nombre maximal d&apos;enfants en ligne se règle dans les tarifs, avec « Enfants au maximum ».</p>
+          </AdminForm>
+        </Card>
+      ) : (
+        <Card title="Âges acceptés">
+          <AdminForm action={saveActivityAges.bind(null, id)} submitLabel="Enregistrer les âges" keepsValues>
+            <p className="text-sm">Une tranche décochée n&apos;apparaît plus dans la réservation en ligne de cette activité. Les moins de 1 an ne sont jamais demandés : cette case change seulement le texte de la page.</p>
+            <div className="space-y-2">
+              {(await listAgeBands(getPool())).map((band) => (
+                <Checkbox key={band.code} name={`age-${band.code}`} isChecked={!activity.excludedAges.includes(band.code)}>
+                  {band.label} ({band.ages})
+                </Checkbox>
+              ))}
+            </div>
+            <div className="max-w-xs">
+              <Field label="Déconseillé avant (âge, facultatif)" name="advisedAge" type="number" min={1} max={99} defaultValue={activity.advisedAge ?? ""} />
+            </div>
+            <p className="text-sm">L&apos;âge conseillé affiche un avertissement, mais ne bloque pas la réservation.</p>
+          </AdminForm>
+        </Card>
+      )}
 
       {!activity.isSession && (
         <Card title="Horaires">
@@ -146,6 +159,22 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
                 <WeekFields week={week} />
               </div>
             </div>
+          </AdminForm>
+        </Card>
+      )}
+
+      {!isInvoiced(activity.audience) && (
+        <Card title="Adultes obligatoires">
+          <AdminForm action={saveActivityAdults.bind(null, id)} submitLabel="Enregistrer la règle" keepsValues>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Enfants par adulte (vide : aucun adulte exigé)" name="childrenPerAdult" type="number" min={1} max={99} defaultValue={activity.adultRule.childrenPerAdult ?? ""} />
+              <Field label="Enfants pris en charge par la ferme" name="guidedChildren" type="number" min={0} max={99} defaultValue={activity.adultRule.guidedChildren} required />
+            </div>
+            <p className="text-sm">
+              Par exemple, avec 1 enfant par adulte et 1 enfant pris en charge par la ferme, 4 enfants demandent 3 adultes. Les moins
+              de 18 ans comptent comme enfants. Le prix ne change pas : un adulte en plus du forfait paie le supplément.
+            </p>
+            <TextArea label="Information sur le groupe, par exemple les tournus (facultatif)" name="groupNote" rows={3} defaultValue={activity.groupNote} maxLength={500} />
           </AdminForm>
         </Card>
       )}

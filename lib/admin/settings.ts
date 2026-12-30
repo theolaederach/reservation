@@ -3,6 +3,8 @@ import type { Queryable } from "../booking/calendar.ts";
 import type { Interval } from "../booking/slots.ts";
 import { WEEKDAYS } from "../content/activities.ts";
 import { withTransaction } from "../db/pool.ts";
+import { isUsableIban } from "../invoices/invoices.ts";
+import type { InvoiceAccount } from "../invoices/invoices.ts";
 import { AdminError } from "./forms.ts";
 
 export type Delays = {
@@ -143,4 +145,22 @@ export async function saveCancellationTemplate(pool: Pool, template: MailTemplat
   await pool.query("UPDATE settings SET cancellation_subject = ?, cancellation_body = ? WHERE id = 1", [
     template.subject, template.body,
   ]);
+}
+
+/**
+ * Change the account that receives the payments of the invoices. Invoices already sent keep theirs.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * account (InvoiceAccount): IBAN and name of the account holder.
+ *
+ * Return :
+ * Nothing, an unusable account throws an AdminError (Promise<void>)
+ */
+export async function saveInvoiceAccount(pool: Pool, account: InvoiceAccount): Promise<void> {
+  const iban: string = account.iban.replace(/\s/g, "").toUpperCase();
+  if (!isUsableIban(iban)) {
+    throw new AdminError("Cet IBAN n'est pas valable. Indiquez l'IBAN suisse habituel du compte, pas un QR-IBAN.");
+  }
+  await pool.query("UPDATE settings SET invoice_iban = ?, invoice_creditor = ? WHERE id = 1", [iban, account.creditor]);
 }

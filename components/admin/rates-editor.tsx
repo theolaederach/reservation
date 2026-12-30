@@ -63,6 +63,7 @@ export function RatesEditor({ rates, isPackage, maxDuration }: { rates: Rate[]; 
                 <Field label="Enfants au maximum (facultatif)" name="maxChildren" type="number" min={0} max={999} defaultValue={rate?.maxChildren ?? undefined} />
               </>
             )}
+            <Field label="Choix du programme au maximum (facultatif)" name="maxOptions" type="number" min={1} max={99} defaultValue={rate?.maxOptions} />
             <div className="col-span-2">
               <Field label="Remarque pour ce groupe (facultatif)" name="notice" maxLength={200} defaultValue={rate?.notice ?? undefined} />
             </div>

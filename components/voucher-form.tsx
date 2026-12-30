@@ -2,14 +2,17 @@
 
 import { useState, useTransition } from "react";
 import { prepareVoucher } from "@/app/bons/actions";
+import { AdultNotice } from "@/components/adult-notice";
 import { PartyPicker } from "@/components/party-picker";
+import { hasEnoughAdults } from "@/lib/booking/adults";
+import type { AdultRule } from "@/lib/booking/adults";
 import { countPeople, getQuotes } from "@/lib/booking/pricing";
 import type { AgeCode, Party, Quote, Rate } from "@/lib/booking/pricing";
 import type { AgeBand } from "@/lib/content/activities";
 import { FARM } from "@/lib/farm";
 import { formatDuration, formatPrice } from "@/lib/format";
 
-export type VoucherActivity = { slug: string; title: string; rates: Rate[]; excludedAges: AgeCode[] };
+export type VoucherActivity = { slug: string; title: string; rates: Rate[]; excludedAges: AgeCode[]; adultRule: AdultRule; groupNote: string | null };
 
 const EMPTY_PARTY: Party = { babies: 0, children: 0, juniors: 0, teens: 0, adults: 0 };
 const INPUT_STYLE = "mt-3 w-full rounded-md border border-bark bg-white px-3 py-2.5";
@@ -66,6 +69,7 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
         <fieldset>
           <legend className={titleStyle}>2. Le groupe</legend>
           <PartyPicker ageBands={ageBands.filter((band) => !activity.excludedAges.includes(band.code))} party={party} onChange={setParty} />
+          <AdultNotice party={party} rule={activity.adultRule} note={activity.groupNote} />
           {!activity.excludedAges.includes("babies") && <p className="mt-3 text-sm">Les enfants de moins de 1 an sont gratuits, ne les indiquez pas.</p>}
           <p className="mt-3 text-sm">Le bénéficiaire pourra ajouter des personnes ou du temps, et payer la différence.</p>
         </fieldset>
@@ -100,7 +104,7 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
           <div className="border-t-2 border-bark pt-5">
             <p className="flex items-baseline justify-between gap-2"><span>Prix du bon</span><strong className="text-2xl">{formatPrice(quote.priceCents)}</strong></p>
             {error && <p role="alert" className="mt-3 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{error}</p>}
-            <button type="button" disabled={isPending} onClick={submit} className="pressable mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
+            <button type="button" disabled={isPending || !activity || !hasEnoughAdults(party, activity.adultRule)} onClick={submit} className="pressable mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
               {isPending ? "Un instant…" : "Continuer"}
             </button>
           </div>

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Inter, Mulish } from "next/font/google";
 import { Suspense } from "react";
+import { FooterWave } from "@/components/footer-wave";
 import { SiteFooter } from "@/components/site-footer";
 import { SiteHeader } from "@/components/site-header";
 import { TestBanner } from "@/components/test-banner";
@@ -33,6 +34,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
         </Suspense>
         <SiteHeader />
         <main className="flex-1">{children}</main>
+        <FooterWave />
         <SiteFooter />
       </body>
     </html>

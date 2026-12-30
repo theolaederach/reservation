@@ -1,37 +1,16 @@
-import path from "node:path";
-import PDFDocument from "pdfkit";
-import QRCode from "qrcode";
-import sharp from "sharp";
 import { appUrl } from "../app-url.ts";
 import { farmToday } from "../booking/time.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatDuration, formatPrice } from "../format.ts";
 import { describeParty } from "../mail/reservation.ts";
+import { openPdf, toPrintable } from "../pdf.ts";
+import type { PdfDocument as Document } from "../pdf.ts";
+import { CARD, COLORS, drawPhoto, drawQrCode, drawTicket, PHOTO_SIZE, STUB_WIDTH, toSquarePhoto, writeText } from "../ticket-sheet.ts";
+import type { Box, TextStyle } from "../ticket-sheet.ts";
 import type { Voucher } from "./lookup.ts";
 
-type Document = InstanceType<typeof PDFDocument>;
-type FontName = "title" | "titleBold" | "text" | "bold" | "italic";
-type Box = { x: number; y: number; width: number; height: number };
-type TextStyle = { font: FontName; size: number; minSize?: number; color?: string; align?: "left" | "center" };
 type Point = [number, number];
 
-const COLORS = { meadow: "#a3d252", bark: "#503d42", barkDark: "#3c2e32", forest: "#526929", test: "#991b1b" } as const;
-
-const FONT_FILES: Record<FontName, string> = {
-  title: "mulish/files/mulish-latin-400-normal.woff",
-  titleBold: "mulish/files/mulish-latin-700-normal.woff",
-  text: "inter/files/inter-latin-400-normal.woff",
-  bold: "inter/files/inter-latin-700-normal.woff",
-  italic: "inter/files/inter-latin-400-italic.woff",
-};
-
-// Every size is in points. The page is a landscape A4 sheet of 842 x 595
-const PAGE = { width: 841.89, height: 595.28 } as const;
-const BAR: Box = { x: 33, y: 27, width: 776, height: 66 };
-const CARD: Box = { x: 33, y: 114, width: 776, height: 448 };
-const STUB_WIDTH = 225;
-const PHOTO_SIZE = 165;
-const PHOTO_PIXELS = 700;
 const MAX_MESSAGE_LINES = 6;
 
 // Roads around the farm, drawn from the farm's own map. Not to scale
@@ -52,84 +31,6 @@ const TOWNS: { name: string; distance: string; at: Point; label: Point; align: "
   { name: "Lausanne", distance: "70 km", at: [66, 680], label: [130, 655], align: "left" },
 ];
 const FARM_POINT: Point = [380, 287];
-
-/**
- * Keep the characters that the embedded fonts can draw. Others lose their accent or disappear, such as emojis.
- *
- * Args :
- * text (string): any text.
- *
- * Return :
- * The printable text (string)
- */
-export function toPrintable(text: string): string {
-  const unsupported = /[^\n\u0020-\u007e\u00a0-\u00ff\u0152\u0153\u2010-\u2027\u202f-\u205e\u20ac]/gu;
-  return text
-    .normalize("NFC")
-    .replace(/\r\n?/g, "\n")
-    .replace(/\t/g, " ")
-    .replace(unsupported, (character) => character.normalize("NFD").replace(unsupported, ""))
-    .replace(/ {2,}/g, " ")
-    .trim();
-}
-
-/**
- * Write a text inside a box. It shrinks when it is too long, and is cut as a last resort.
- *
- * Args :
- * doc (Document): PDF being written.
- * text (string): text to write.
- * box (Box): available space.
- * style (TextStyle): font, sizes, colour and alignment.
- *
- * Return :
- * The vertical position under the text (number)
- */
-function writeText(doc: Document, text: string, box: Box, style: TextStyle): number {
-  const { font, size, minSize = size, color = "#000000", align = "left" } = style;
-  const content: string = toPrintable(text);
-  if (!content) return box.y;
-  const options = { width: box.width, align, lineGap: size * 0.2 };
-  const fits = (): boolean =>
-    doc.heightOfString(content, options) <= box.height &&
-    // A word wider than the box would be broken in the middle
-    content.split(/\s+/).every((word) => doc.widthOfString(word) <= box.width);
-  let current: number = size;
-  doc.font(font).fontSize(current);
-  while (!fits() && current > minSize) {
-    current = Math.max(minSize, current - 0.5);
-    doc.fontSize(current);
-  }
-  const height: number = Math.min(box.height, doc.heightOfString(content, options));
-  doc.fillColor(color).text(content, box.x, box.y, { ...options, height: box.height, ellipsis: true });
-  return box.y + height;
-}
-
-/**
- * Draw what both sides share: green page, brown bar with the logo, and white ticket with its stub.
- *
- * Args :
- * doc (Document): PDF being written.
- * stubX (number): horizontal position of the dashed line.
- *
- * Return :
- * Nothing (void)
- */
-function drawTicket(doc: Document, stubX: number): void {
-  doc.rect(0, 0, PAGE.width, PAGE.height).fill(COLORS.meadow);
-  doc.roundedRect(BAR.x, BAR.y, BAR.width, BAR.height, 8).fill(COLORS.bark);
-  doc.roundedRect(BAR.x + 21, BAR.y + 10, 126, 46, 4).fill("#ffffff");
-  doc.image(path.join(process.cwd(), "assets/vouchers/logo.png"), BAR.x + 25, BAR.y + 13, { fit: [118, 40], align: "center", valign: "center" });
-  doc.font("bold").fontSize(12).fillColor("#ffffff")
-    .text(new URL(FARM.website).hostname.replace("www.", "").toUpperCase(), BAR.x + 300, BAR.y + 26, {
-      width: BAR.width - 321, align: "right", characterSpacing: 1.5, link: FARM.website,
-    });
-
-  doc.roundedRect(CARD.x, CARD.y, CARD.width, CARD.height, 10).fill("#ffffff");
-  doc.moveTo(stubX, CARD.y + 18).lineTo(stubX, CARD.y + CARD.height - 18).lineWidth(2).dash(6, { space: 5 }).stroke(COLORS.meadow).undash();
-  // Notches of a ticket
-  for (const y of [CARD.y, CARD.y + CARD.height]) doc.circle(stubX, y, 13).fill(COLORS.meadow);
-}
 
 /**
  * Draw the side with the present and its code.
@@ -155,10 +56,7 @@ async function drawFront(doc: Document, voucher: Voucher, photo: Buffer | null):
   }
 
   const top = 218;
-  if (photo) {
-    const radius: number = PHOTO_SIZE / 2;
-    doc.save().circle(left + radius, top + radius, radius).clip().image(photo, left, top, { width: PHOTO_SIZE }).restore();
-  }
+  if (photo) drawPhoto(doc, photo, left, top);
   const textX: number = photo ? left + PHOTO_SIZE + 24 : left;
   const textWidth: number = width - (textX - left);
   const isActivity: boolean = activity !== null && party !== null && durationMinutes !== null;
@@ -182,11 +80,9 @@ async function drawFront(doc: Document, voucher: Voucher, photo: Buffer | null):
   const url: string = appUrl("/bons");
   // After "#", the code stays in the browser and never reaches the logs of the server
   const scanUrl = `${url}#code=${voucher.code ?? ""}`;
-  const qrSize = 132;
-  const qrCode: Buffer = await QRCode.toBuffer(scanUrl, { margin: 0, width: 660, color: { dark: COLORS.barkDark, light: "#ffffff" } });
   writeText(doc, "CODE DU BON", { ...stub, y: 172 }, { font: "bold", size: 9, color: COLORS.bark, align: "center" });
   writeText(doc, voucher.code ?? "", { ...stub, y: 190 }, { font: "bold", size: 19, minSize: 12, color: COLORS.barkDark, align: "center" });
-  doc.image(qrCode, stubX + (STUB_WIDTH - qrSize) / 2, 242, { width: qrSize, link: scanUrl });
+  await drawQrCode(doc, scanUrl, stubX);
   writeText(doc, "Scannez, ou saisissez le code sur", { ...stub, y: 392 }, { ...small, align: "center" });
   writeText(doc, url.replace(/^https?:\/\//, ""), { ...stub, y: 410 }, { font: "bold", size: 10, minSize: 6, align: "center" });
 }
@@ -265,22 +161,10 @@ function drawBack(doc: Document): void {
  * The PDF file (Promise<Buffer>)
  */
 export async function buildVoucherPdf(voucher: Voucher, photo: Buffer | null): Promise<Buffer> {
-  // The PDF only accepts JPEG and PNG, and a phone photo may need its rotation applied
-  const square: Buffer | null = photo && await sharp(photo).rotate().resize(PHOTO_PIXELS, PHOTO_PIXELS, { fit: "cover" })
-    .flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer();
-  const doc: Document = new PDFDocument({
-    size: "A4", layout: "landscape", margin: 0, autoFirstPage: false, lang: "fr-CH",
-    info: { Title: `Bon cadeau - ${FARM.name}`, Author: FARM.name },
+  const square: Buffer | null = photo && await toSquarePhoto(photo);
+  const { doc, file } = openPdf({
+    size: "A4", layout: "landscape", info: { Title: `Bon cadeau - ${FARM.name}`, Author: FARM.name },
   });
-  const chunks: Buffer[] = [];
-  const file: Promise<Buffer> = new Promise((resolve, reject) => {
-    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
-  });
-  for (const [name, fontPath] of Object.entries(FONT_FILES)) {
-    doc.registerFont(name, path.join(process.cwd(), "node_modules/@fontsource", fontPath));
-  }
   doc.addPage();
   await drawFront(doc, voucher, square);
   doc.addPage();

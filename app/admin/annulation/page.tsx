@@ -69,7 +69,10 @@ export default async function AdminCancellationPage({ searchParams }: PageProps<
   }
   const affected: AffectedReservation[] = period ? await listAffected(getPool(), period) : [];
   const withStatus = (status: ReservationStatus): AffectedReservation[] => affected.filter((item) => item.status === status);
-  const [confirmed, paying, cancelled] = [withStatus("confirmed"), withStatus("awaiting_payment"), withStatus("to_reschedule")];
+  const [confirmed, paying] = [withStatus("confirmed"), withStatus("awaiting_payment")];
+  // The email invites to choose a date online, which schools and childcare groups cannot do
+  const cancelled: AffectedReservation[] = withStatus("to_reschedule").filter(({ isGroup }) => !isGroup);
+  const groups: AffectedReservation[] = withStatus("to_reschedule").filter(({ isGroup }) => isGroup);
   const unreachable: AffectedReservation[] = cancelled.filter(({ email }) => !email);
   const mail: MailTemplate | null =
     period && fillCancellationTemplate(await getCancellationTemplate(getPool()), period, appUrl("/mes-reservations"));
@@ -126,7 +129,13 @@ export default async function AdminCancellationPage({ searchParams }: PageProps<
             </AdminForm>
           </Card>
           <Card title="3. Prévenir les clients">
-            {cancelled.length === 0 && <p>Aucun client à prévenir pour le moment. Annulez d&apos;abord la plage.</p>}
+            {groups.length > 0 && (
+              <div className="mb-4 rounded-md bg-meadow-light p-3 text-sm">
+                <p>Écoles et garderies à appeler : elles ne choisissent pas leur date en ligne et ne reçoivent pas ce mail.</p>
+                <ul>{groups.map((item) => <li key={item.publicId}><Link href={`/admin/reservations/${item.publicId}`} className="underline">{describe(item)}</Link></li>)}</ul>
+              </div>
+            )}
+            {cancelled.length === 0 && groups.length === 0 && <p>Aucun client à prévenir pour le moment. Annulez d&apos;abord la plage.</p>}
             {cancelled.length > unreachable.length && (
               <>
                 <p className="mb-4 text-sm">

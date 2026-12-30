@@ -26,7 +26,7 @@ export default async function NewVoucherPage() {
   await requireAdmin();
   const [rows] = await getPool().query<RowDataPacket[]>(
     `SELECT DISTINCT a.id, a.title, a.position, r.duration_minutes FROM activities a JOIN rates r ON r.activity_id = a.id
-     WHERE a.is_active ORDER BY a.position, a.id, r.duration_minutes`,
+     WHERE a.is_active AND a.audience = 'public' ORDER BY a.position, a.id, r.duration_minutes`,
   );
   const activities: { id: number; title: string; durations: number[] }[] = [...new Set(rows.map((row) => row.id as number))].map((id) => {
     const own: RowDataPacket[] = rows.filter((row) => row.id === id);

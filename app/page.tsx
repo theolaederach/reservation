@@ -1,6 +1,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { connection } from "next/server";
+import { isInvoiced } from "@/lib/booking/groups";
 import { listSpecialPeriods } from "@/lib/booking/special-periods";
 import type { SpecialPeriod } from "@/lib/booking/special-periods";
 import { farmToday } from "@/lib/booking/time";
@@ -14,6 +15,41 @@ import { formatDate } from "@/lib/format";
 export const instant = false;
 
 /**
+ * Cards of activities, each with a link to its booking page.
+ *
+ * Args :
+ * activities (ActivitySummary[]): activities to show.
+ * columns (string): classes that set the number of columns.
+ *
+ * Return :
+ * The list (JSX.Element)
+ */
+function ActivityGrid({ activities, columns }: { activities: ActivitySummary[]; columns: string }) {
+  return (
+    <ul className={`grid gap-x-8 gap-y-14 ${columns}`}>
+      {activities.map((activity) => (
+        <li key={activity.id} className="flex flex-col items-center text-center">
+          {activity.photoUrl && (
+            <Image
+              src={activity.photoUrl}
+              alt=""
+              width={520}
+              height={520}
+              className="size-56 rounded-full object-cover"
+            />
+          )}
+          <h3 className="mt-5 text-2xl font-semibold text-bark-dark">{activity.title}</h3>
+          <p className="mb-5 mt-2 max-w-xs">{activity.summary}</p>
+          <Link href={`/${activity.slug}`} className="mt-auto pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark">
+            Réserver<span className="sr-only"> : {activity.title}</span>
+          </Link>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/**
  * Home page: purpose of the site, activities and opening hours.
  *
  * Return :
@@ -22,6 +58,7 @@ export const instant = false;
 export default async function HomePage() {
   await connection();
   const activities: ActivitySummary[] = await listActivities(getPool());
+  const groupActivities: ActivitySummary[] = activities.filter((activity) => isInvoiced(activity.audience));
   const openingDays: OpeningDay[] = await listOpeningDays(getPool());
   // Announce hours of the whole farm that apply now or within a month
   const now = new Date();
@@ -45,27 +82,18 @@ export default async function HomePage() {
 
       <section id="activites" className="mx-auto max-w-6xl px-4 py-16">
         <h2 className="sr-only">Activités</h2>
-        <ul className="grid gap-x-8 gap-y-14 sm:grid-cols-2 lg:grid-cols-3">
-          {activities.map((activity) => (
-            <li key={activity.id} className="flex flex-col items-center text-center">
-              {activity.photoUrl && (
-                <Image
-                  src={activity.photoUrl}
-                  alt=""
-                  width={520}
-                  height={520}
-                  className="size-56 rounded-full object-cover"
-                />
-              )}
-              <h3 className="mt-5 text-2xl font-semibold text-bark-dark">{activity.title}</h3>
-              <p className="mb-5 mt-2 max-w-xs">{activity.summary}</p>
-              <Link href={`/${activity.slug}`} className="mt-auto pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark">
-                Réserver<span className="sr-only"> : {activity.title}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <ActivityGrid activities={activities.filter((activity) => !isInvoiced(activity.audience))} columns="sm:grid-cols-2 lg:grid-cols-3" />
       </section>
+
+      {groupActivities.length > 0 && (
+        <section id="ecoles" className="mx-auto max-w-6xl px-4 pb-16">
+          <h2 className="text-center text-3xl font-semibold text-bark-dark">Écoles et groupes d&apos;enfants</h2>
+          <p className="mx-auto mb-10 mt-3 max-w-2xl text-center">
+            Réservez en ligne, payez après la visite avec une facture. Les accompagnants participent gratuitement.
+          </p>
+          <ActivityGrid activities={groupActivities} columns={groupActivities.length > 1 ? "mx-auto max-w-4xl sm:grid-cols-2" : ""} />
+        </section>
+      )}
 
       <section className="mx-auto max-w-6xl px-4">
         <div className="grid shadow-xl md:grid-cols-2">

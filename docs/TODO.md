@@ -38,6 +38,9 @@
 - [ ] Replace the placeholder on `/conditions` with the validated texts, and validate the voucher rules already published there
 - [ ] Confirm the supplement for extra adults on the riding tour (CHF 20 by default) and its limit of 8 people
 - [ ] Confirm that the farm holds the rights to the logo and photos
+- [ ] Schools: confirm the free cancellation until 7 days before, the 30 days to pay, and what a late cancellation costs
+- [ ] Schools: choose the minimum age for the alpacas. The main site says 6, 7 or 8 years depending on the page
+- [ ] Schools: confirm the conditions of the PER offer. The page of the main site mentions 7 classes
 - [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
 
 ### Content to enter in the panel
@@ -46,13 +49,17 @@
 - [ ] Enter the closures (Christmas) and holiday hours: without them, those days can be booked
 - [ ] Samedi matin à la ferme: add a photo and the Saturdays of the season, then publish the page. Do not add these Saturdays by hand in the online calendar: an event there stops their bookings
 - [ ] Buy a voucher online for Samedi matin à la ferme in test mode, then use it
+- [ ] Schools: type the IBAN of the farm and the exact name of the account holder in the settings, then add the photos and publish `/excursion-scolaire` and `/garderie`
+- [ ] Schools: scan the QR code of a first invoice with a banking app, without paying it
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Disable the vouchers created in the admin panel for tests
+- [ ] Tickets: scan one with the farm's own phone, from a screen and from paper, and allow the camera for the site
 
 ### Main site, on launch day
 
 - [ ] Point the booking links to the new pages, for example `/visite/1h30`
 - [ ] Link `/evevenements-ponctuels` to `/samedi-matin` instead of Calendly, and update its dates: they are those of 2026, and 18 September was a Friday
+- [ ] Replace the pages `/course-d-ecole` and `/ecole-a-la-ferme` with a link to `/excursion-scolaire`, and link `/garderie-parascolaires-passport-vacances` to `/garderie`
 - [ ] Replace the old voucher page `/bon` with a link to `/bons/offrir`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité"
 - [ ] Remove Calendly
@@ -79,12 +86,12 @@
   - Pony games 30 min + short visit 30 min: 1 h, CHF 80
   - Pony games or forest ride 45 min + visit 45 min: 1 h 30, CHF 120
 - [ ] Children's riding lessons (yearly registration)
-- [ ] School trips and school at the farm
-- [ ] After-school groups and holiday passes
+- [x] School trips and school at the farm, joined into one activity, and childcare groups: paid with an invoice
 - [ ] Bachelor and bachelorette parties
 
 ### Main site
 
+- [ ] Add the farm's yellow (`#f0f213`) and its wave to the Infomaniac site, if its editor allows a third colour
 
 ## Not retained
 

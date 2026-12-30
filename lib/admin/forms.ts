@@ -96,6 +96,20 @@ export function readAmount(form: FormData, name: string): number {
 }
 
 /**
+ * Read a discount or an extra in francs.
+ *
+ * Args :
+ * text (string): amount such as "40" or "-120.50".
+ *
+ * Return :
+ * The amount in centimes, NaN when it is not valid (number)
+ */
+export function parseSignedAmount(text: string): number {
+  const value: string = text.trim().replace("−", "-");
+  return value.startsWith("-") ? -parseAmount(value.slice(1).trim()) : parseAmount(value);
+}
+
+/**
  * Convert an amount in francs to centimes.
  *
  * Args :
@@ -198,8 +212,8 @@ export function readWeek(form: FormData): Interval[][] {
  */
 export function readRates(form: FormData, isPackage: boolean): Rate[] {
   const column = (name: string): string[] => readColumn(form, name);
-  const [minPeople, maxPeople, durations, prices, notices] =
-    ["minPeople", "maxPeople", "duration", "price", "notice"].map(column);
+  const [minPeople, maxPeople, durations, prices, notices, maxOptions] =
+    ["minPeople", "maxPeople", "duration", "price", "notice", "maxOptions"].map(column);
   const [maxChildren, includedChildren, includedAdults, extraChild, extraAdult] =
     ["maxChildren", "includedChildren", "includedAdults", "extraChild", "extraAdult"].map(column);
   // Browsers leave out unticked boxes, so each ticked one gives the key of its line
@@ -216,6 +230,7 @@ export function readRates(form: FormData, isPackage: boolean): Rate[] {
     extraChildCents: isPackage ? parseAmount(extraChild[line] ?? "") : 0,
     extraAdultCents: isPackage ? parseAmount(extraAdult[line] ?? "") : 0,
     isDefault: defaultKeys.includes(key),
+    ...(maxOptions[line] && { maxOptions: parseCount(maxOptions[line]) }),
     notice: notices[line] || null,
   }));
 }

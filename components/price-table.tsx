@@ -1,3 +1,5 @@
+import { getChildNoun, isInvoiced } from "@/lib/booking/groups";
+import type { Audience } from "@/lib/booking/groups";
 import type { FamilyPrices, Rate } from "@/lib/booking/pricing";
 import { formatCount, formatDuration, formatPrice } from "@/lib/format";
 
@@ -77,16 +79,69 @@ function FamilyPriceTable({ rate, prices, note }: { rate: Rate; prices: FamilyPr
 }
 
 /**
+ * List the prices of a school or a childcare group.
+ *
+ * Args :
+ * rates (Rate[]): rates of the activity.
+ * audience (Audience): audience of the activity.
+ * note (string | null): free text shown under the prices.
+ *
+ * Return :
+ * The table (JSX.Element)
+ */
+function GroupPriceTable({ rates, audience, note }: { rates: Rate[]; audience: Audience; note: string | null }) {
+  const noun: string = getChildNoun(audience);
+  const maxChildren: number = Math.max(...rates.map((rate) => rate.maxChildren ?? rate.maxPeople));
+  return (
+    <section className="rounded-lg bg-white p-6 shadow-xl sm:p-8">
+      <h2 className="text-2xl font-semibold">Tarifs</h2>
+      <table className="mt-4 w-full text-left">
+        <thead className="border-b-2 border-bark">
+          <tr>
+            <th scope="col" className="py-2 pr-3">Durée</th>
+            <th scope="col" className="py-2 text-right">Prix</th>
+          </tr>
+        </thead>
+        <tbody>
+          {[...rates].sort((a, b) => a.durationMinutes - b.durationMinutes || a.minPeople - b.minPeople).map((rate) => {
+            // The base price is often the price of a child multiplied by a minimum
+            const isPerChild: boolean = rate.extraChildCents > 0 && rate.baseCents === rate.includedChildren * rate.extraChildCents;
+            return (
+              <tr key={`${rate.durationMinutes}-${rate.minPeople}`} className="border-t border-bark/30">
+                <th scope="row" className="py-2 pr-3 align-top font-normal">{formatDuration(rate.durationMinutes)}</th>
+                <td className="py-2 text-right">
+                  <strong>{isPerChild ? `${formatPrice(rate.extraChildCents)} par ${noun}` : `${formatPrice(rate.baseCents)} jusqu'à ${formatCount(rate.includedChildren, noun)}`}</strong>
+                  <span className="block text-sm text-neutral-700">
+                    {isPerChild ? `minimum ${formatPrice(rate.baseCents)}` : `+${formatPrice(rate.extraChildCents)} par ${noun} supplémentaire`}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="mt-4 text-sm">
+        Accompagnants gratuits. {formatCount(maxChildren, noun)} au maximum en ligne : pour un plus grand groupe, contactez-nous.
+        Vous payez après la visite, avec une facture envoyée par courriel.
+      </p>
+      {note && <p className="mt-4 text-sm">{note}</p>}
+    </section>
+  );
+}
+
+/**
  * Table of every duration and price of an activity.
  *
  * Args :
  * rates (Rate[]): rates of the activity.
  * note (string | null): free text shown under the table.
+ * audience (Audience): audience of the activity.
  *
  * Return :
  * The table (JSX.Element)
  */
-export function PriceTable({ rates, note }: { rates: Rate[]; note: string | null }) {
+export function PriceTable({ rates, note, audience }: { rates: Rate[]; note: string | null; audience: Audience }) {
+  if (isInvoiced(audience)) return <GroupPriceTable rates={rates} audience={audience} note={note} />;
   const familyRate: Rate | undefined = rates.find((rate) => rate.family);
   if (familyRate?.family) return <FamilyPriceTable rate={familyRate} prices={familyRate.family} note={note} />;
   const sorted: Rate[] = [...rates].sort(

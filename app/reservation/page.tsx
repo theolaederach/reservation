@@ -10,6 +10,7 @@ import { ReservationSummary } from "@/components/reservation-summary";
 import { VerificationSteps } from "@/components/verification-steps";
 import type { Customer } from "@/lib/auth/sessions";
 import { getSettings } from "@/lib/booking/calendar";
+import { isInvoiced } from "@/lib/booking/groups";
 import { getActiveHold, getDueCents, getReservationBeingPaid } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { listAgeBands } from "@/lib/content/activities";
@@ -50,6 +51,7 @@ export default async function ReservationPage() {
 
   const customer: Customer | null = await getCurrentCustomer();
   const { moveNoticeHours } = await getSettings(getPool());
+  const hasInvoice: boolean = isInvoiced(hold.audience);
   const secondsLeft: number = Math.max(1, Math.ceil(((hold.expiresAt?.getTime() ?? 0) - now.getTime()) / 1000));
 
   return (
@@ -81,14 +83,23 @@ export default async function ReservationPage() {
           isVerified={hold.userId !== null}
           priceCents={getDueCents(hold)}
           isPaymentAvailable={isPaymentConfigured()}
+          group={{ audience: hold.audience, details: hold.group }}
           texts={{
-            commentHelp: "Par exemple : visite en allemand ou en anglais, animaux préférés, besoins particuliers.",
-            rules: [
+            commentHelp: hasInvoice
+              ? "Par exemple : horaires du bus, collation souhaitée, visite en allemand ou en anglais, besoins particuliers."
+              : "Par exemple : visite en allemand ou en anglais, animaux préférés, besoins particuliers.",
+            rules: hasInvoice ? [
+              "La facture arrive par courriel. Elle est payable 30 jours après la visite.",
+              "Si le nombre d'enfants change, prévenez la ferme : elle enverra une facture corrigée.",
+              "Pour déplacer ou annuler, contactez la ferme. L'annulation est gratuite jusqu'à 7 jours avant. Ensuite, la facture peut rester due.",
+            ] : [
               `Vous pourrez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} h avant.`,
               `À moins de ${moveNoticeHours} h ou en cas d'absence, le montant payé n'est pas remboursé${hold.voucher ? " et le bon est perdu" : ""}.`,
               hold.voucher ? "Les bons ne sont pas remboursés." : "Pour toute demande de remboursement, contactez la ferme.",
             ],
-            paymentHelp: "Vous allez payer sur la page sécurisée de Mollie. Votre créneau reste bloqué pendant le paiement.",
+            paymentHelp: hasInvoice
+              ? "Il n'y a rien à payer maintenant. Vous recevrez la confirmation et la facture par courriel."
+              : "Vous allez payer sur la page sécurisée de Mollie. Votre créneau reste bloqué pendant le paiement.",
           }}
           actions={{ submitContact, submitCode, resendCode, pay: payReservation }}
         />

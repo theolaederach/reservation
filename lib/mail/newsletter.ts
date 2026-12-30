@@ -2,6 +2,7 @@ import { appUrl } from "../app-url.ts";
 import { FARM } from "../farm.ts";
 import type { NewsletterContent } from "../newsletter/newsletters.ts";
 import { unsubscribeQuery } from "../newsletter/subscription.ts";
+import { MAIL_BAND } from "./band.ts";
 import type { Mail } from "./mailer.ts";
 import { escapeHtml } from "./reservation.ts";
 
@@ -40,7 +41,7 @@ export function buildNewsletterMail(
       ...paragraphs, ...(buttonLabel && buttonUrl ? [`${buttonLabel} : ${buttonUrl}`] : []), signature, `${reason}\nSe désinscrire : ${unsubscribeUrl}`,
     ].join("\n\n"),
     html:
-      `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${photo}` +
+      `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${MAIL_BAND}${photo}` +
       `${paragraphs.map((text) => `<p>${escapeHtml(text).replace(/\n/g, "<br>")}</p>`).join("")}${button}` +
       `<p style="margin-top:32px;font-size:13px;color:#503d42">${escapeHtml(signature)}<br>${escapeHtml(reason)} ` +
       `<a href="${escapeHtml(unsubscribeUrl)}" style="color:#503d42">Se désinscrire</a></p></div>`,

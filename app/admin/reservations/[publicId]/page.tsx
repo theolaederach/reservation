@@ -3,8 +3,10 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import Link from "next/link";
 import {
-  cancelByAdmin, changeReservationActivity, confirmOnSitePayment, moveReservation, postponeReservation, refundReservation,
+  cancelByAdmin, changeReservationActivity, confirmOnSitePayment, correctReservationGroup, dropInvoice, moveReservation, postponeReservation,
+  refundReservation, resendInvoice,
 } from "@/app/admin/actions";
+import { markArrived, undoArrival } from "@/app/admin/ticket-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
@@ -17,10 +19,13 @@ import { findBan } from "@/lib/bans";
 import type { Ban } from "@/lib/bans";
 import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
-import { farmToday } from "@/lib/booking/time";
+import { addDays, farmToday } from "@/lib/booking/time";
 import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
-import { formatDate, formatDuration, formatTimeInput } from "@/lib/format";
+import { formatDate, formatDuration, formatInstant, formatPrice, formatTimeInput } from "@/lib/format";
+import { getExtraLines, getInvoice } from "@/lib/invoices/invoices";
+import type { Invoice, InvoiceLine } from "@/lib/invoices/invoices";
+import { hasTicket } from "@/lib/tickets/code";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Réservation", robots: { index: false } };
@@ -43,7 +48,11 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
   const payment: Payment | null = await getPayment(getPool(), reservation.id);
   const { contact, status } = reservation;
   const isActive: boolean = status === "confirmed" || status === "to_reschedule";
-  const state = describeState({ status, date: reservation.date, payment }, farmToday(new Date()));
+  const invoice: Invoice | null = reservation.group ? await getInvoice(getPool(), reservation.id) : null;
+  const today: string = farmToday(new Date());
+  const isInvoiceOpen: boolean = invoice?.status === "issued" && payment?.status === "open";
+  const extraLines: InvoiceLine[] = await getExtraLines(getPool(), reservation.id);
+  const state = describeState({ status, date: reservation.date, payment, invoiceDueOn: invoice?.dueOn ?? null }, today);
   const { voucher } = reservation;
   const ban: Ban | null = contact ? await findBan(getPool(), contact) : null;
   const formulas: EquivalentFormula[] = isActive ? await listEquivalentFormulas(getPool(), reservation) : [];
@@ -53,12 +62,15 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
     <AdminPage title={contact?.name || "Réservation"}>
       <div className="grid items-start gap-6 lg:grid-cols-2">
         <Card title={state.label} tone={state.tone}>
-          {status === "to_reschedule" && reservation.rescheduleUntil && (
+          {status === "to_reschedule" && reservation.group && (
+            <p className="mb-4 rounded-md bg-meadow-light p-3">Ce groupe ne peut pas choisir une date en ligne : fixez-la avec lui, puis enregistrez-la ici.</p>
+          )}
+          {status === "to_reschedule" && !reservation.group && reservation.rescheduleUntil && (
             <p className="mb-4 rounded-md bg-meadow-light p-3">Nouvelle date possible jusqu&apos;au {formatDate(reservation.rescheduleUntil)}.</p>
           )}
           <ReservationSummary reservation={reservation} ageBands={await listAgeBands(getPool())} />
           <dl className="mt-2 space-y-2 border-t border-bark/20 pt-4">
-            <div><dt className="inline font-bold">Paiement : </dt><dd className="inline">{describePayment(payment, voucher !== null)}</dd></div>
+            <div><dt className="inline font-bold">Paiement : </dt><dd className="inline">{describePayment(payment, voucher !== null, reservation.audience)}</dd></div>
             {voucher && (
               <div>
                 <dt className="inline font-bold">Bon : </dt>
@@ -81,7 +93,71 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
           )}
         </Card>
         <div className="space-y-6">
-          {payment?.status === "open" && !payment.providerId && isActive && (
+          {hasTicket(reservation) && (
+            <Card title="Billet et arrivée">
+              <div className="space-y-4">
+                <p>
+                  {reservation.arrivedAt ? `Arrivée enregistrée le ${formatInstant(reservation.arrivedAt)}.` : "Le billet n'a pas encore été utilisé."}{" "}
+                  <a href={`/admin/reservations/${publicId}/billet`} target="_blank" className="underline">Ouvrir le billet (PDF)</a>
+                </p>
+                {reservation.arrivedAt
+                  ? <AdminForm key="undo" action={undoArrival.bind(null, publicId)} submitLabel="Annuler l'arrivée" isDiscreet />
+                  : <AdminForm key="mark" action={markArrived.bind(null, publicId)} submitLabel="Marquer comme arrivé" isDiscreet />}
+              </div>
+            </Card>
+          )}
+          {invoice && (
+            <Card title={`Facture ${invoice.number}`} tone={invoice.status === "issued" ? undefined : "muted"}>
+              <p>
+                {formatPrice(invoice.amountCents)}, {invoice.status === "cancelled"
+                  ? "annulée"
+                  : payment?.status === "paid" ? "payée" : `payable jusqu'au ${formatDate(invoice.dueOn)}`}.{" "}
+                <a href={`/admin/reservations/${publicId}/facture`} target="_blank" className="underline">Ouvrir le PDF</a>
+              </p>
+              {isInvoiceOpen && payment && (
+                <div className="mt-4 flex flex-wrap items-start gap-4">
+                  <AdminForm action={confirmOnSitePayment.bind(null, payment.id)} submitLabel="Marquer comme payée" />
+                  <AdminForm action={resendInvoice.bind(null, publicId)} submitLabel="Renvoyer par courriel" isDiscreet />
+                  {status === "cancelled" && (
+                    <AdminForm action={dropInvoice.bind(null, publicId)} submitLabel="Annuler la facture" confirmation="Renoncer à cette facture ?" isDiscreet />
+                  )}
+                </div>
+              )}
+            </Card>
+          )}
+          {isInvoiceOpen && isActive && (
+            <Card title="Corriger l'effectif et la facture">
+              <AdminForm
+                action={correctReservationGroup.bind(null, publicId)}
+                submitLabel="Corriger et envoyer la facture"
+                keepsValues
+              >
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <Field label="Enfants" name="children" type="number" min={1} max={999} defaultValue={reservation.party.children} required />
+                  <Field label="Accompagnants" name="adults" type="number" min={0} max={999} defaultValue={reservation.party.adults} required />
+                  <Field label="Prix sans les lignes (vide : automatique)" name="price" inputMode="decimal" />
+                </div>
+                <fieldset className="space-y-2">
+                  <legend className="font-bold">Lignes supplémentaires</legend>
+                  <p className="text-sm">Par exemple une collation, ou un montant négatif pour l&apos;offre spéciale PER. Videz une ligne pour la retirer.</p>
+                  {Array.from({ length: Math.min(10, extraLines.length + 3) }, (_, index) => (
+                    <div key={index} className="grid grid-cols-[1fr_7rem] gap-2">
+                      <input name="lineLabel" aria-label={`Libellé de la ligne ${index + 1}`} maxLength={120} defaultValue={extraLines[index]?.label} className={INPUT_STYLE} />
+                      <input
+                        name="lineAmount"
+                        aria-label={`Montant de la ligne ${index + 1} en CHF`}
+                        placeholder="CHF"
+                        defaultValue={extraLines[index] ? (extraLines[index].amountCents / 100).toFixed(2) : undefined}
+                        className={INPUT_STYLE}
+                      />
+                    </div>
+                  ))}
+                </fieldset>
+                <p className="text-sm">Si le nombre d&apos;enfants ne change pas, le prix convenu reste le même. Le client reçoit la nouvelle facture par courriel.</p>
+              </AdminForm>
+            </Card>
+          )}
+          {payment?.status === "open" && !payment.providerId && !invoice && isActive && (
             <Card title="Paiement sur place">
               <AdminForm action={confirmOnSitePayment.bind(null, payment.id)} submitLabel="Marquer comme payé" />
             </Card>
@@ -151,13 +227,18 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
               <div className="space-y-6">
                 {status === "confirmed" && (
                   <div className="space-y-2">
-                    <p className="text-sm">La ferme ne peut pas assurer l&apos;activité : le client garde son paiement et a 12 mois pour choisir une autre date en ligne.</p>
+                    <p className="text-sm">
+                      {reservation.group
+                        ? "La ferme ne peut pas assurer l'activité : le créneau est libéré et vous fixez une autre date avec le groupe. La facture attend."
+                        : "La ferme ne peut pas assurer l'activité : le client garde son paiement et a 12 mois pour choisir une autre date en ligne."}
+                    </p>
                     <AdminForm action={postponeReservation.bind(null, publicId)} submitLabel="Annuler et proposer une autre date" confirmation="Annuler cette date et prévenir le client ?" isDiscreet />
                   </div>
                 )}
                 <div className="space-y-2">
-                  <p className="text-sm">Annulation définitive, sans remboursement.</p>
+                  <p className="text-sm">{isInvoiceOpen ? "Annulation définitive. Elle est gratuite jusqu'à 7 jours avant la visite." : "Annulation définitive, sans remboursement."}</p>
                   <AdminForm action={cancelByAdmin.bind(null, publicId)} submitLabel="Annuler définitivement" confirmation="Annuler définitivement, sans remboursement ?" isDiscreet>
+                    {isInvoiceOpen && <Checkbox name="keepsInvoice">La facture reste due{today > addDays(reservation.date, -7) ? " (moins de 7 jours avant la visite)" : ""}</Checkbox>}
                     {voucher && <Checkbox name="returnsVoucher" isChecked>Rendre le bon utilisable</Checkbox>}
                   </AdminForm>
                 </div>

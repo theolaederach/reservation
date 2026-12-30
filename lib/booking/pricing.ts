@@ -31,6 +31,8 @@ export type Rate = {
   // Only for a price per family: extraChildCents then applies to the first two children
   family?: FamilyPrices;
   isDefault: boolean;
+  // Most programme choices, no limit when missing
+  maxOptions?: number;
   notice: string | null;
 };
 

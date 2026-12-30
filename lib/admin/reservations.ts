@@ -4,16 +4,21 @@ import { getBusyPeriods, getSettings, lockDate } from "../booking/calendar.ts";
 import type { Queryable, Settings } from "../booking/calendar.ts";
 import type { ContactFields } from "../booking/contact.ts";
 import { BookingError } from "../booking/errors.ts";
+import { isInvoiced } from "../booking/groups.ts";
+import type { Audience, GroupDetails } from "../booking/groups.ts";
 import { countPeople, getQuotes, isValidParty } from "../booking/pricing.ts";
 import type { Party } from "../booking/pricing.ts";
-import { getReminderAfterMove, getRates, getReservation } from "../booking/reservations.ts";
+import { getReminderAfterMove, getRates, getReservation, saveGroup } from "../booking/reservations.ts";
 import type { Reservation, ReservationStatus } from "../booking/reservations.ts";
 import { isSessionActivity, listSessions, SESSION_END, SESSION_MORNING_END, SESSION_START } from "../booking/sessions.ts";
 import type { Session } from "../booking/sessions.ts";
 import type { Interval } from "../booking/slots.ts";
 import { farmToday, isValidDate } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
+import { cancelInvoice, getExtraLines, issueInvoice, refreshInvoice } from "../invoices/invoices.ts";
+import type { InvoiceLine } from "../invoices/invoices.ts";
 import { logger } from "../logger.ts";
+import { AdminError } from "./forms.ts";
 import { locatePage, PAGE_SIZE } from "./pages.ts";
 import type { ListPage } from "./pages.ts";
 import { PaymentRefusedError } from "../payments/mollie.ts";
@@ -43,6 +48,10 @@ export type ReservationLine = {
   priceCents: number;
   payment: Payment | null;
   hasVoucher: boolean;
+  audience: Audience;
+  // Last day to pay the current invoice, null when there is none
+  invoiceDueOn: string | null;
+  arrivedAt: Date | null;
 };
 
 export type EquivalentFormula = { activityId: number; title: string; durationMinutes: number };
@@ -54,6 +63,8 @@ export type ManualBooking = {
   durationMinutes: number;
   party: Party;
   contact: ContactFields;
+  // Required for a school or a childcare group
+  group?: GroupDetails | null;
   priceCents: number | null;
   isPaid: boolean;
   allowClose: boolean;
@@ -112,10 +123,11 @@ export async function listReservations(
   const orphan: string = "(r.status = 'released' AND p.status = 'paid' AND p.refunded_cents < p.amount_cents)";
   // Abandoned bookings never show, unless they were paid
   const known: string = `(r.status NOT IN ('hold', 'released') OR ${orphan})`;
+  const dueOn: string = "(SELECT MAX(i.due_on) FROM invoices i WHERE i.reservation_id = r.id AND i.status = 'issued')";
   const views: Record<ListView, [string, unknown[]]> = {
     all: [known, []],
     upcoming: ["r.status IN ('confirmed', 'awaiting_payment') AND r.date >= ?", [today]],
-    todo: [`r.status = 'to_reschedule' OR ${orphan}`, []],
+    todo: [`r.status = 'to_reschedule' OR ${orphan} OR (p.status = 'open' AND ${dueOn} < ?)`, [today]],
     past: ["r.status = 'confirmed' AND r.date < ?", [today]],
     cancelled: ["r.status = 'cancelled'", []],
   };
@@ -132,16 +144,18 @@ export async function listReservations(
   const total: number = counts[0].total;
   const { page, pageCount, offset } = locatePage(total, wantedPage);
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.title, ${PAYMENT_COLUMNS} FROM reservations r
+    `SELECT r.*, a.title, a.audience, g.organisation, ${dueOn} AS invoice_due_on, ${PAYMENT_COLUMNS} FROM reservations r
+     LEFT JOIN reservation_groups g ON g.reservation_id = r.id
      JOIN activities a ON a.id = r.activity_id ${PAYMENT_JOIN}
      WHERE ${condition} ORDER BY r.date ${order}, r.start_minute ${order}, r.id ${order} LIMIT ? OFFSET ?`,
     [...values, PAGE_SIZE, offset],
   );
   const lines: ReservationLine[] = rows.map((row) => ({
     publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
-    endMinute: row.end_minute, name: row.contact_name ?? "", phone: row.contact_phone ?? "",
+    endMinute: row.end_minute, name: [row.organisation, row.contact_name].filter(Boolean).join(", "), phone: row.contact_phone ?? "",
     people: row.babies + row.children + row.juniors + row.teens + row.adults, priceCents: row.price_cents,
-    payment: toPayment(row), hasVoucher: row.voucher_id !== null,
+    payment: toPayment(row), hasVoucher: row.voucher_id !== null, audience: row.audience, invoiceDueOn: row.invoice_due_on,
+    arrivedAt: row.arrived_at === null ? null : new Date(`${row.arrived_at.replace(" ", "T")}Z`),
   }));
   return { lines, total, page, pageCount };
 }
@@ -237,11 +251,14 @@ export async function moveByAdmin(
       endMinute: startMinute + reservation.end_minute - reservation.start_minute,
       people: reservation.children + reservation.juniors + reservation.teens + reservation.adults, allowClose, allowOverflow,
     }, now, reservation.id);
+    // The ticket works again on another date. MariaDB assigns from left to right, so the date changes after the test
     await connection.query(
-      `UPDATE reservations SET date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+      `UPDATE reservations SET arrived_at = IF(date = ?, arrived_at, NULL), date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
          calendar_sequence = calendar_sequence + 1, reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
-      [date, start, end, getReminderAfterMove(date, start, now), reservation.id],
+      [date, date, start, end, getReminderAfterMove(date, start, now), reservation.id],
     );
+    // The last day to pay follows the visit
+    await refreshInvoice(connection, reservation.id, publicId, now);
   });
 }
 
@@ -274,7 +291,7 @@ export function getRescheduleLimit(now: Date): string {
 export async function postponeByFarm(pool: Pool, publicId: string, now: Date = new Date()): Promise<string> {
   const until: string = getRescheduleLimit(now);
   const [result] = await pool.query<ResultSetHeader>(
-    "UPDATE reservations SET status = 'to_reschedule', reschedule_until = ? WHERE public_id = ? AND status = 'confirmed'",
+    "UPDATE reservations SET status = 'to_reschedule', reschedule_until = ?, arrived_at = NULL WHERE public_id = ? AND status = 'confirmed'",
     [until, publicId],
   );
   if (result.affectedRows === 0) throw new BookingError("move_not_allowed");
@@ -288,17 +305,88 @@ export async function postponeByFarm(pool: Pool, publicId: string, now: Date = n
  * pool (Pool): database pool.
  * publicId (string): public identifier of the reservation.
  * returnsVoucher (boolean): true to let the customer use their voucher again.
+ * keepsInvoice (boolean): true when a school or a childcare group must still pay its invoice.
  *
  * Return :
  * True when the reservation changed (Promise<boolean>)
  */
-export async function cancelReservation(pool: Pool, publicId: string, returnsVoucher: boolean = false): Promise<boolean> {
-  const [result] = await pool.query<ResultSetHeader>(
-    `UPDATE reservations SET status = 'cancelled', voucher_returned = (? AND voucher_id IS NOT NULL)
-     WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule')`,
-    [returnsVoucher, publicId],
-  );
-  return result.affectedRows > 0;
+export async function cancelReservation(
+  pool: Pool, publicId: string, returnsVoucher: boolean = false, keepsInvoice: boolean = false,
+): Promise<boolean> {
+  return withTransaction(pool, async (connection) => {
+    const [result] = await connection.query<ResultSetHeader>(
+      `UPDATE reservations SET status = 'cancelled', voucher_returned = (? AND voucher_id IS NOT NULL)
+       WHERE public_id = ? AND status IN ('confirmed', 'to_reschedule')`,
+      [returnsVoucher, publicId],
+    );
+    if (result.affectedRows === 0) return false;
+    const [rows] = await connection.query<RowDataPacket[]>("SELECT id FROM reservations WHERE public_id = ?", [publicId]);
+    if (!keepsInvoice) await cancelInvoice(connection, rows[0].id);
+    return true;
+  });
+}
+
+export type GroupCorrection = {
+  children: number;
+  adults: number;
+  // Price without the extra lines, null for the usual rate
+  basePriceCents: number | null;
+  // A discount is negative
+  lines: InvoiceLine[];
+};
+
+/**
+ * Correct the number of people and the extra lines of a school or a childcare group, then issue a new invoice.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * correction (GroupCorrection): new group, price and lines.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing, an AdminError explains a refusal (Promise<void>)
+ */
+export async function correctGroup(
+  pool: Pool, publicId: string, { children, adults, basePriceCents, lines }: GroupCorrection, now: Date = new Date(),
+): Promise<void> {
+  const party: Party = { babies: 0, children, juniors: 0, teens: 0, adults };
+  if (!isValidParty(party) || children === 0) throw new AdminError("Indiquez au moins un enfant.");
+  await withTransaction(pool, async (connection) => {
+    await connection.query("SELECT id FROM reservations WHERE public_id = ? FOR UPDATE", [publicId]);
+    const reservation: Reservation | null = await getReservation(connection, publicId);
+    if (!reservation?.group || !["confirmed", "to_reschedule"].includes(reservation.status)) throw new BookingError("move_not_allowed");
+
+    const previousLines: InvoiceLine[] = await getExtraLines(connection, reservation.id);
+    const previousBase: number = reservation.priceCents - previousLines.reduce((total, line) => total + line.amountCents, 0);
+    const durationMinutes: number = reservation.endMinute - reservation.startMinute;
+    const isSameCount: boolean = children === reservation.party.children;
+    const usualCents: number | undefined = getQuotes(await getRates(connection, reservation.activityId), party)
+      .find((quote) => quote.durationMinutes === durationMinutes)?.priceCents;
+    // The agreed price stays when only the lines or the adults change, even if the rates did
+    const baseCents: number | undefined = basePriceCents ?? (isSameCount ? previousBase : usualCents);
+    if (baseCents === undefined) throw new BookingError("no_rate");
+    const totalCents: number = baseCents + lines.reduce((total, line) => total + line.amountCents, 0);
+    if (totalCents <= 0) throw new AdminError("Le total doit rester supérieur à 0. Pour ne rien facturer, annulez la facture avec la réservation.");
+
+    await connection.query("DELETE FROM reservation_lines WHERE reservation_id = ?", [reservation.id]);
+    if (lines.length > 0) {
+      await connection.query("INSERT INTO reservation_lines (reservation_id, label, amount_cents) VALUES ?", [
+        lines.map((line) => [reservation.id, line.label, line.amountCents]),
+      ]);
+    }
+    await connection.query("UPDATE reservations SET children = ?, adults = ?, price_cents = ? WHERE id = ?", [
+      children, adults, totalCents, reservation.id,
+    ]);
+    if (!(await refreshInvoice(connection, reservation.id, publicId, now))) {
+      throw new AdminError("Cette facture est déjà payée ou annulée, elle ne peut plus être corrigée.");
+    }
+    await connection.query(
+      `UPDATE payments SET amount_cents = ?, updated_at = UTC_TIMESTAMP()
+       WHERE reservation_id = ? AND mollie_id IS NULL AND status = 'open'`,
+      [totalCents, reservation.id],
+    );
+  });
 }
 
 /**
@@ -329,7 +417,7 @@ export async function listEquivalentFormulas(
 ): Promise<EquivalentFormula[]> {
   if (voucher?.kind !== "activity") return [];
   const targetCents: number = getTargetCents(priceCents, voucher.valueCents);
-  const [activities] = await db.query<RowDataPacket[]>("SELECT id, title FROM activities WHERE is_active ORDER BY position, id");
+  const [activities] = await db.query<RowDataPacket[]>("SELECT id, title FROM activities WHERE is_active AND audience = 'public' ORDER BY position, id");
   const formulas: EquivalentFormula[] = [];
   for (const activity of activities) {
     for (const quote of getQuotes(await getRates(db, activity.id), party)) {
@@ -381,12 +469,13 @@ export async function changeActivity(
       getTargetCents(reservation.priceCents, reservation.voucher.valueCents) - reservation.priceCents;
     // The programme belongs to the previous activity
     await connection.query("DELETE FROM reservation_options WHERE reservation_id = ?", [reservation.id]);
+    // The ticket works again on another date, which is assigned after the test
     await connection.query(
-      `UPDATE reservations SET activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+      `UPDATE reservations SET arrived_at = IF(date = ?, arrived_at, NULL), activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
          price_cents = price_cents + ?, voucher_cents = voucher_cents + ?, calendar_sequence = calendar_sequence + 1,
          reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
       [
-        activityId, date, start, end, addedCents, addedCents, getReminderAfterMove(date, start, now),
+        date, activityId, date, start, end, addedCents, addedCents, getReminderAfterMove(date, start, now),
         reservation.id,
       ],
     );
@@ -394,7 +483,7 @@ export async function changeActivity(
 }
 
 /**
- * Record a booking taken by the farm, paid on site.
+ * Record a booking taken by the farm, paid on site or with an invoice for a school or a childcare group.
  *
  * Args :
  * pool (Pool): database pool.
@@ -405,12 +494,20 @@ export async function changeActivity(
  * The public identifier of the reservation (Promise<string>)
  */
 export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Date = new Date()): Promise<string> {
-  const { party, contact, date, startMinute } = booking;
+  const { contact, date, startMinute } = booking;
+  let { party } = booking;
   const people: number = countPeople(party);
   if (!isValidDate(date) || date < farmToday(now) || !isValidParty(party) || people === 0) {
     throw new BookingError("invalid_request");
   }
   return withTransaction(pool, async (connection) => {
+    const [activities] = await connection.query<RowDataPacket[]>("SELECT audience FROM activities WHERE id = ?", [booking.activityId]);
+    const isGroup: boolean = isInvoiced(activities[0]?.audience ?? "public");
+    if (isGroup) {
+      if (!booking.group) throw new AdminError("Remplissez les champs de l'établissement pour une école ou une garderie.");
+      // These activities only count children and adults
+      party = { babies: 0, children: party.children + party.juniors + party.teens, juniors: 0, teens: 0, adults: party.adults };
+    }
     const isShared: boolean = await isSessionActivity(connection, booking.activityId);
     const durationMinutes: number = isShared ? SESSION_END - SESSION_START : booking.durationMinutes;
     const usualCents: number | undefined = getQuotes(await getRates(connection, booking.activityId), party)
@@ -452,6 +549,10 @@ export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Dat
        VALUES (?, NULL, ?, ?, FALSE, ?, ?)`,
       [inserted.insertId, booking.isPaid ? "paid" : "open", priceCents, now, now],
     );
+    if (isGroup && booking.group) {
+      await saveGroup(connection, inserted.insertId, booking.group);
+      if (!booking.isPaid) await issueInvoice(connection, publicId, now);
+    }
     return publicId;
   });
 }

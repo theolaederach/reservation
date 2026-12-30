@@ -12,21 +12,22 @@ alex.l@fermelesbiolles.ch, +41 76 822 97 09
 
 ### 2. Réservation
 
-- La réservation se fait en ligne, au moins 12 heures avant l'activité.
+- La réservation se fait en ligne, au moins 12 heures avant l'activité. Les écoles et les groupes d'enfants réservent au moins 7 jours avant.
 - Le créneau choisi est bloqué pendant 15 minutes, le temps de vérifier l'adresse courriel et de lancer le paiement.
 - La réservation est confirmée dès que le paiement est validé. Une confirmation est envoyée par courriel.
-- Pour un groupe dès 21 personnes ou un événement spécial, il faut contacter la ferme.
+- Pour un groupe dès 21 personnes ou un événement spécial, il faut contacter la ferme. Les écoles et les groupes d'enfants réservent en ligne jusqu'à 30 enfants, voir le point 11.
 
 ### 3. Prix et paiement
 
 - Les prix sont indiqués en francs suisses (CHF). Le total est affiché avant le paiement.
 - La ferme n'est pas assujettie à la TVA. Aucune TVA n'est facturée.
-- Le montant complet est payé en ligne, par l'intermédiaire de Mollie.
+- Le montant complet est payé en ligne, par l'intermédiaire de Mollie. Les écoles et les groupes d'enfants paient sur facture, voir le point 11.
 
 ### 4. Nombre de participants
 
 - Les adultes comptent dans la taille du groupe, car ils participent aussi à l'activité. Les enfants de moins de 1 an ne sont pas comptés.
 - Pour les balades équestres et les anniversaires, 2 adultes sont compris dans le forfait. Les adultes supplémentaires paient le supplément affiché.
+- Pour les balades équestres, la ferme s'occupe d'un enfant et chaque autre enfant doit être accompagné d'un adulte, qui tient le poney ou le cheval. Selon l'âge et le nombre des enfants, ils montent à tour de rôle.
 - Le nombre annoncé doit être exact. **[À VALIDER : que se passe-t-il si le groupe est plus grand que prévu ?]**
 
 ### 5. Déplacement par le client
@@ -67,6 +68,15 @@ Cette section est déjà publiée sur `/conditions`.
 - L'activité peut être changée jusqu'au jour même, si la nouvelle activité a la même valeur que le bon et selon les disponibilités. Il faut prévenir la ferme avant la visite, par courriel ou par message.
 - Le code donne droit au bon : la première personne qui le saisit peut l'utiliser.
 
+### 11. Écoles, garderies et autres groupes d'enfants
+
+- La réservation est confirmée sans paiement. La facture est envoyée par courriel et payable 30 jours après la visite. **[À VALIDER]**
+- Les accompagnants participent gratuitement. Il en faut au moins 1 pour 8 enfants pour les garderies, activités parascolaires et passeports vacances.
+- Si le nombre d'enfants change, l'établissement prévient la ferme, qui envoie une facture corrigée. Le minimum par groupe reste dû.
+- Le déplacement et l'annulation se font auprès de la ferme. L'annulation est gratuite jusqu'à 7 jours avant la visite. Ensuite, la facture peut rester due. **[À VALIDER : montant dû en cas d'annulation tardive ou d'absence]**
+- En cas de mauvais temps, la ferme et l'établissement choisissent ensemble de maintenir, d'adapter ou de reporter la visite.
+- Les bons ne sont pas acceptés.
+
 ## Politique de confidentialité
 
 ### 1. Responsable du traitement
@@ -79,7 +89,9 @@ Ferme les Biolles, à l'adresse indiquée ci-dessus.
 | --- | --- |
 | Nom, courriel, téléphone | Gérer la réservation et contacter le client |
 | Activité, date, nombre de personnes et tranches d'âge | Préparer l'activité et calculer le prix |
+| Date et heure d'arrivée à la ferme, enregistrées au contrôle du billet | Vérifier qu'un billet n'est utilisé qu'une fois |
 | Commentaire facultatif | Adapter l'activité |
+| École ou garderie : établissement, adresse de facturation, référence et degrés | Préparer la visite et établir la facture |
 | Bon : acheteur, code, contenu, message au bénéficiaire et remarque facultatifs | Créer, envoyer et utiliser le bon |
 | État et référence du paiement | Confirmer, comptabiliser ou rembourser |
 | Données de connexion et journaux techniques | Sécuriser le site |
@@ -104,7 +116,7 @@ Les données ne sont pas vendues.
 
 | Données | Durée |
 | --- | --- |
-| Réservations et pièces comptables | 10 ans |
+| Réservations, factures et pièces comptables | 10 ans |
 | Bons payés | 10 ans **[À VALIDER]** |
 | Réservations et bons non payés | 30 jours **[À VALIDER]** |
 | Codes de connexion (valables 10 minutes) | 1 heure |

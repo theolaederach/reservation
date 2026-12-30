@@ -12,6 +12,7 @@ import { sendMail } from "@/lib/mail/mailer";
 import { buildChangeMail, buildFarmMoveMail } from "@/lib/mail/reservation";
 import { getOwnedReservation } from "@/lib/owned-reservation";
 import { getCurrentCustomer } from "@/lib/session-cookie";
+import { attachTicket } from "@/lib/tickets/mail";
 
 /**
  * Tell the customer and the farm about a move. A failure never undoes the move.
@@ -29,7 +30,7 @@ async function sendMoveMails(before: Reservation): Promise<void> {
     const farmAddress: string | undefined = process.env.MAIL_FROM;
     if (!farmAddress) logger.warn("MAIL_FROM is not set, the farm is not notified");
     const results = await Promise.allSettled([
-      sendMail(buildChangeMail(moved, { kind: "moved", isByCustomer: true })),
+      attachTicket(getPool(), buildChangeMail(moved, { kind: "moved", isByCustomer: true }), moved).then(sendMail),
       farmAddress ? sendMail(buildFarmMoveMail(moved, farmAddress, before)) : undefined,
     ]);
     for (const result of results) {

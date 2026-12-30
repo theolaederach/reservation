@@ -4,29 +4,36 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { AutoRefresh } from "@/components/auto-refresh";
+import { QrCode } from "@/components/qr-code";
 import { ReservationSummary } from "@/components/reservation-summary";
 import { getSettings } from "@/lib/booking/calendar";
 import type { Settings } from "@/lib/booking/calendar";
 import { buildGoogleCalendarUrl } from "@/lib/booking/ics";
+import { getPayment } from "@/lib/admin/reservations";
 import { getMoveRefusal } from "@/lib/booking/reservations";
 import type { MoveRefusal, Reservation } from "@/lib/booking/reservations";
 import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { FARM } from "@/lib/farm";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatInstant, formatPrice } from "@/lib/format";
 import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
+import { getInvoice } from "@/lib/invoices/invoices";
+import type { Invoice } from "@/lib/invoices/invoices";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
 import { getOwnedReservation } from "@/lib/owned-reservation";
 import { mollie } from "@/lib/payments/mollie";
 import { syncPayment } from "@/lib/payments/payments";
 import { getCurrentCustomer } from "@/lib/session-cookie";
+import { getTicketUrl, hasTicket } from "@/lib/tickets/code";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Votre réservation", robots: { index: false } };
 
 const MOVE_REFUSALS: Record<MoveRefusal, string> = {
+  by_farm: "Pour déplacer ou annuler cette réservation, contactez la ferme.",
   status: "",
+  arrived: "Votre arrivée à la ferme est déjà enregistrée.",
   already_moved: "Vous avez déjà déplacé cette réservation.",
   too_late: "Le délai pour choisir une autre date en ligne est dépassé.",
 };
@@ -83,13 +90,15 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
 
   const settings: Settings = await getSettings(getPool());
   const refusal: MoveRefusal | null = getMoveRefusal(reservation, settings, new Date());
+  const invoice: Invoice | null = reservation.group ? await getInvoice(getPool(), reservation.id) : null;
+  const isInvoicePaid: boolean = invoice !== null && (await getPayment(getPool(), reservation.id))?.status === "paid";
   const isMoved: boolean = (await searchParams).deplacee === "1";
   const isConfirmed: boolean = reservation.status === "confirmed";
   const isPending: boolean = reservation.status === "awaiting_payment";
   let title: string = "Paiement non abouti";
   if (isConfirmed) title = "Réservation confirmée";
   else if (isPending) title = "Paiement en cours";
-  else if (reservation.status === "to_reschedule") title = "Choisissez une nouvelle date";
+  else if (reservation.status === "to_reschedule") title = reservation.group ? "Date à fixer avec la ferme" : "Choisissez une nouvelle date";
   else if (reservation.status === "cancelled") title = "Réservation annulée";
 
   return (
@@ -127,7 +136,36 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
         {reservation.status === "cancelled" && (
           <p className="rounded-md bg-meadow-light p-4">Cette réservation est annulée. Pour toute question : {FARM.phone}.</p>
         )}
+        {hasTicket(reservation) && (
+          <div className="rounded-md border border-bark p-4 text-center">
+            <h2 className="text-xl font-semibold">Votre billet</h2>
+            {reservation.arrivedAt ? (
+              <p className="mt-2">Billet utilisé le {formatInstant(reservation.arrivedAt)}.</p>
+            ) : (
+              <>
+                <div className="mx-auto mt-3 max-w-60"><QrCode text={getTicketUrl(publicId)} label="QR code de votre billet" /></div>
+                <p className="mt-2">Présentez ce QR code à votre arrivée. Un seul billet suffit pour tout le groupe.</p>
+                <a href={`/reservation/${publicId}/billet`} target="_blank" className="mt-4 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+                  Ouvrir le billet (PDF)
+                </a>
+              </>
+            )}
+          </div>
+        )}
         <ReservationSummary reservation={reservation} ageBands={await listAgeBands(getPool())} />
+        {invoice && invoice.status === "issued" && (
+          <div className="rounded-md border border-bark p-4">
+            <h2 className="text-xl font-semibold">Facture {invoice.number}</h2>
+            <p className="mt-2">
+              {isInvoicePaid
+                ? "Votre paiement est arrivé, merci."
+                : `${formatPrice(invoice.amountCents)}, payable jusqu'au ${formatDate(invoice.dueOn)}. Elle est aussi jointe au courriel de confirmation.`}
+            </p>
+            <a href={`/reservation/${publicId}/facture`} target="_blank" className="mt-3 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+              Ouvrir la facture (PDF)
+            </a>
+          </div>
+        )}
         <div className="flex flex-wrap gap-3">
           {refusal === null && (
             <Link href={`/reservation/${publicId}/deplacer`} className="pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
@@ -152,7 +190,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
         </div>
         {isConfirmed && refusal === null && <p className="text-sm">Vous pouvez la déplacer une seule fois, jusqu&apos;à {settings.moveNoticeHours} h avant.</p>}
         {refusal !== null && MOVE_REFUSALS[refusal] && (
-          <p className="text-sm">{MOVE_REFUSALS[refusal]} Pour toute question : {FARM.phone}.</p>
+          <p className="text-sm">{MOVE_REFUSALS[refusal]} {refusal === "by_farm" ? `${FARM.phone} ou ${FARM.email}` : `Pour toute question : ${FARM.phone}`}.</p>
         )}
         {reservation.status === "released" && (
           <Link href={`/${reservation.slug}`} className="inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">

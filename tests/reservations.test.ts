@@ -6,25 +6,27 @@ import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import {
-  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility,
+  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAdultRule, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility,
   updateActivityTexts,
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
 import { AdminError } from "../lib/admin/forms.ts";
 import { cancelPeriod, listAffected } from "../lib/admin/cancellation.ts";
 import type { CancelledPeriod } from "../lib/admin/cancellation.ts";
-import { getCancellationTemplate, getWeek, saveDelays, saveWeek } from "../lib/admin/settings.ts";
+import { getCancellationTemplate, getWeek, saveDelays, saveInvoiceAccount, saveWeek } from "../lib/admin/settings.ts";
 import {
   addBlock, addClosure, countReservations, getLastCalendarRead, listEntries, listOnlineBlocks, removeEntry, saveSpecialPeriod,
 } from "../lib/admin/calendar.ts";
 import {
-  cancelReservation, changeActivity, createByAdmin, getPayment, listEquivalentFormulas, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+  cancelReservation, changeActivity, correctGroup, createByAdmin, getPayment, listEquivalentFormulas, listReservations, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "../lib/admin/reservations.ts";
 import type { ManualBooking, Payment } from "../lib/admin/reservations.ts";
 import {
   createVoucher, getVoucherPayment, listVouchers, refundVoucher, setVoucherDisabled, updateVoucher,
 } from "../lib/admin/vouchers.ts";
 import type { ManualVoucher, VoucherView } from "../lib/admin/vouchers.ts";
+import { cancelArrival, recordArrival, scanTicket } from "../lib/admin/tickets.ts";
+import type { ScanResult } from "../lib/admin/tickets.ts";
 import {
   changeAdminPassword, createAdminAccount, deleteAdminAccount, listAdminAccounts, resetAdminPassword, setMainAdminPassword,
 } from "../lib/auth/admin-accounts.ts";
@@ -46,6 +48,12 @@ import {
   attachCustomer, createHold, getActiveHold, getRates, getReservation, listCustomerReservations, lockForPayment, moveByCustomer, releaseHold, saveContact,
   settlePayment,
 } from "../lib/booking/reservations.ts";
+import { EMPTY_GROUP, normaliseGroup, validateGroup } from "../lib/booking/groups.ts";
+import type { GroupDetails } from "../lib/booking/groups.ts";
+import { confirmWithInvoice, getInvoice, getPaymentReference, isUsableIban } from "../lib/invoices/invoices.ts";
+import type { Invoice } from "../lib/invoices/invoices.ts";
+import { buildInvoicePdf } from "../lib/invoices/pdf.ts";
+import { sendInvoiceReminders } from "../lib/invoices/reminders.ts";
 import type { HoldRequest } from "../lib/booking/reservations.ts";
 import { listSessions, toPublicSessions } from "../lib/booking/sessions.ts";
 import type { Session } from "../lib/booking/sessions.ts";
@@ -69,10 +77,11 @@ import {
 import { sendNewsletters } from "../lib/newsletter/send.ts";
 import { countSubscribers, ensureCustomer, isSubscribed, setSubscription } from "../lib/newsletter/subscription.ts";
 import {
-  confirmWithVoucher, processPendingPayments, startPayment, startVoucherPayment, syncPayment,
+  confirmGroup, confirmWithVoucher, processPendingPayments, startPayment, startVoucherPayment, syncPayment,
 } from "../lib/payments/payments.ts";
 import { findUsableVoucher, getVoucher } from "../lib/vouchers/lookup.ts";
 import type { Voucher } from "../lib/vouchers/lookup.ts";
+import { getTicketUrl } from "../lib/tickets/code.ts";
 import {
   attachBuyer, createDraft, getActiveDraft, listCustomerVouchers, saveBuyer,
 } from "../lib/vouchers/purchase.ts";
@@ -148,7 +157,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 18);
+  assert.equal((await migrate(url, directory)).length, 21);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -156,7 +165,7 @@ before(async () => {
 });
 
 beforeEach(async () => {
-  for (const table of ["newsletters", "payments", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "session_dates", "bans", "admin_accounts", "admin_login_attempts"]) {
+  for (const table of ["newsletters", "payments", "invoices", "invoice_counters", "reservations", "vouchers", "users", "login_codes", "blocks", "closures", "special_periods", "calendar_blocks", "session_dates", "bans", "admin_accounts", "admin_login_attempts"]) {
     await pool.query(`DELETE FROM ${table}`);
   }
   await pool.query("DELETE FROM opening_hours WHERE activity_id IS NOT NULL");
@@ -1796,4 +1805,432 @@ test("the prices and limits of the families can be changed, the usual editor is 
   } finally {
     await saveFamilyRate(pool, id, rate);
   }
+});
+
+const SCHOOL: GroupDetails = {
+  organisation: "École de Payerne", street: "Rue du Collège 1", postalCode: "1530", city: "Payerne", reference: "Classe Dupont", grades: "5H, 6H",
+};
+// A Thursday
+const SCHOOL_DAY = "2027-01-28";
+// Example of a valid account, which is not the farm's
+const IBAN = "CH9300762011623852957";
+const pupils = (children: number, adults: number = 3): Party => ({ babies: 0, children, juniors: 0, teens: 0, adults });
+
+/**
+ * Prepare the school activities as the farm does: account, hours and published pages.
+ *
+ * Return :
+ * The identifiers of both activities (Promise<{ school: number; childcare: number }>)
+ */
+async function openSchools(): Promise<{ school: number; childcare: number }> {
+  await saveInvoiceAccount(pool, { iban: IBAN, creditor: "Alexandra Läderach" });
+  const [rows] = await pool.query<RowDataPacket[]>("SELECT id FROM activities WHERE audience <> 'public' ORDER BY audience");
+  const [school, childcare]: number[] = rows.map((row) => row.id);
+  await saveWeek(pool, school, weekOf({ 2: [540, 1020], 3: [540, 1020], 4: [540, 1020], 5: [540, 1020] }));
+  await saveWeek(pool, childcare, weekOf({ 2: [540, 1110], 3: [540, 1110], 4: [540, 1110], 5: [540, 1110], 6: [540, 1110] }));
+  for (const id of [school, childcare]) await setActivityVisibility(pool, id, true);
+  return { school, childcare };
+}
+
+/**
+ * Build the request of a class for half a day, with valid programme choices.
+ *
+ * Args :
+ * changes (Partial<HoldRequest>): differences from the default request.
+ * optionCount (number): number of programme choices.
+ *
+ * Return :
+ * The request (Promise<HoldRequest>)
+ */
+async function schoolRequest(changes: Partial<HoldRequest> = {}, optionCount: number = 2): Promise<HoldRequest> {
+  const slug: string = changes.slug ?? "excursion-scolaire";
+  const optionIds: number[] = (await getActivity(pool, slug))!.options.slice(0, optionCount).map((option) => option.id);
+  return request({ slug, date: SCHOOL_DAY, startMinute: 540, durationMinutes: 180, party: pupils(22), optionIds, ...changes });
+}
+
+/**
+ * Hold a slot for a school whose email is verified.
+ *
+ * Args :
+ * changes (Partial<HoldRequest>): differences from the default request.
+ *
+ * Return :
+ * The public identifier of the reservation (Promise<string>)
+ */
+async function verifiedSchool(changes: Partial<HoldRequest> = {}): Promise<string> {
+  const { publicId } = await createHold(pool, await schoolRequest(changes), NOW);
+  const email = "ecole@example.com";
+  await saveContact(pool, publicId, TOKEN, { name: "Test", email, phone: "0791234567", comment: "" }, false, NOW, SCHOOL);
+  await attachCustomer(pool, publicId, TOKEN, email, NOW);
+  return publicId;
+}
+
+/**
+ * Read the invoice of a reservation.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The latest invoice (Promise<Invoice>)
+ */
+async function invoiceOf(publicId: string): Promise<Invoice> {
+  const invoice: Invoice | null = await getInvoice(pool, (await getReservation(pool, publicId))!.id);
+  assert.ok(invoice);
+  return invoice;
+}
+
+test("the prices of schools and childcare groups match the agreed ones", async () => {
+  const { school, childcare } = await openSchools();
+  const price = async (id: number, minutes: number, party: Party): Promise<number | undefined> =>
+    getQuotes(await getRates(pool, id), party).find((quote) => quote.durationMinutes === minutes)?.priceCents;
+  assert.equal(await price(school, 120, pupils(12)), 30000);
+  assert.equal(await price(school, 180, pupils(22)), 33000);
+  assert.equal(await price(school, 240, pupils(22, 8)), 55000);
+  assert.equal(await price(school, 300, pupils(20)), 50000);
+  assert.equal(await price(school, 120, pupils(31)), undefined);
+  assert.equal(await price(childcare, 90, pupils(8)), 12000);
+  assert.equal(await price(childcare, 120, pupils(20)), 24000);
+  assert.equal(await price(childcare, 180, pupils(15, 5)), 24000);
+});
+
+test("school pages need an account, and only a usual Swiss IBAN is accepted", async () => {
+  await pool.query("UPDATE settings SET invoice_iban = NULL");
+  const [[row]] = await pool.query<RowDataPacket[]>("SELECT id FROM activities WHERE audience = 'school'");
+  await setActivityVisibility(pool, row.id, false);
+  await assert.rejects(setActivityVisibility(pool, row.id, true), refused(/IBAN/));
+  // Wrong checksum, QR-IBAN and foreign account
+  for (const iban of ["CH9300762011623852958", "CH4431999123000889012", "DE89370400440532013000", ""]) {
+    assert.equal(isUsableIban(iban), false);
+    await assert.rejects(saveInvoiceAccount(pool, { iban, creditor: "Test" }), AdminError);
+  }
+  await saveInvoiceAccount(pool, { iban: "ch93 0076 2011 6238 5295 7", creditor: "Test" });
+  await setActivityVisibility(pool, row.id, true);
+  await assert.rejects(deleteActivity(pool, row.id), AdminError);
+});
+
+test("a school books within its own rules", async () => {
+  const { school } = await openSchools();
+  const refusal = async (changes: Partial<HoldRequest>, optionCount?: number): Promise<string> => {
+    try {
+      await createHold(pool, await schoolRequest(changes, optionCount), NOW);
+      return "";
+    } catch (error) {
+      return (error as { code: string }).code;
+    }
+  };
+  assert.equal(await refusal({ party: pupils(31) }), "invalid_request");
+  assert.equal(await refusal({ party: pupils(22, 0) }), "invalid_request");
+  assert.equal(await refusal({ party: { ...pupils(10), juniors: 5 } }), "invalid_request");
+  assert.equal(await refusal({}, 3), "invalid_request");
+  assert.equal(await refusal({}, 0), "invalid_request");
+  assert.equal(await refusal({ durationMinutes: 240 }, 4), "");
+  assert.equal(await refusal({ voucherCode: "ABCD-EFGH" }), "voucher_unusable");
+  // One adult for 8 children
+  const childcare = { slug: "garderie", durationMinutes: 120 };
+  assert.equal(await refusal({ ...childcare, party: pupils(17, 2) }), "invalid_request");
+  assert.equal(await refusal({ ...childcare, party: pupils(16, 2) }), "");
+
+  // 7 days of notice: Monday 11 at 10:00 allows Tuesday 19, not the Friday before
+  assert.equal(await refusal({ date: FRIDAY }), "slot_unavailable");
+  assert.ok((await getAvailableStarts(pool, school, "2027-01-19", 180, NOW)).includes(540));
+  assert.deepEqual(await getAvailableStarts(pool, school, SATURDAY, 180, NOW), []);
+  assert.ok((await getAvailableStarts(pool, 1, FRIDAY, 60, NOW)).length > 0);
+});
+
+test("the details of a school are cleaned and checked", () => {
+  const typed = { ...SCHOOL, organisation: "  École   de Payerne ", grades: ["6H", "12H", "5H"] };
+  assert.deepEqual(normaliseGroup(typed), SCHOOL);
+  assert.deepEqual(validateGroup(SCHOOL, "school"), {});
+  assert.deepEqual(Object.keys(validateGroup(EMPTY_GROUP, "school")).sort(), ["city", "grades", "organisation", "postalCode", "street"]);
+  assert.deepEqual(validateGroup({ ...SCHOOL, grades: "" }, "childcare"), {});
+  assert.ok(validateGroup({ ...SCHOOL, postalCode: "75001" }, "school").postalCode);
+});
+
+test("a school is confirmed without payment and gets one invoice by email", async () => {
+  process.env.MAIL_FROM = "ferme@example.com";
+  process.env.APP_URL = "https://reservation.example.com";
+  await openSchools();
+  const publicId: string = await verifiedSchool();
+  // The online payment is closed for these activities
+  await assert.rejects(lockForPayment(pool, publicId, TOKEN, NOW), { code: "hold_expired" });
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => void mails.push(mail);
+  await confirmGroup(pool, publicId, TOKEN, send, NOW);
+  await assert.rejects(confirmGroup(pool, publicId, TOKEN, send, NOW), { code: "hold_expired" });
+
+  const invoice: Invoice = await invoiceOf(publicId);
+  assert.equal(invoice.number, "2027-0001");
+  assert.equal(invoice.amountCents, 33000);
+  assert.equal(invoice.dueOn, "2027-02-27");
+  assert.deepEqual(invoice.debtor, SCHOOL);
+  const reservation = (await getReservation(pool, publicId))!;
+  assert.equal(reservation.status, "confirmed");
+  assert.equal((await getPayment(pool, reservation.id))?.status, "open");
+  assert.equal(mails.length, 2);
+  const mail: Mail = mails.find((item) => item.to === "ecole@example.com")!;
+  assert.deepEqual(mail.attachments?.map((file) => file.filename), ["reservation.ics", "facture-2027-0001.pdf"]);
+  assert.match(mail.text, /22 élèves, 3 accompagnants/);
+  await assert.rejects(moveByCustomer(pool, publicId, reservation.userId!, "2027-01-29", 540, NOW), { code: "move_not_allowed" });
+
+  // The recurring task has nothing left to send
+  await processPendingPayments(pool, {} as PaymentProvider, send, NOW);
+  assert.equal(mails.length, 2);
+});
+
+test("the recurring task sends the confirmation of a school that failed", async () => {
+  process.env.MAIL_FROM = "ferme@example.com";
+  await openSchools();
+  const publicId: string = await verifiedSchool();
+  await confirmGroup(pool, publicId, TOKEN, async () => { throw new Error("down"); }, NOW);
+  const mails: Mail[] = [];
+  await processPendingPayments(pool, {} as PaymentProvider, async (mail) => void mails.push(mail), NOW);
+  assert.equal(mails.length, 2);
+});
+
+test("a customer has 5 unpaid groups at most", async () => {
+  await openSchools();
+  const dates: string[] = ["2027-02-02", "2027-02-03", "2027-02-04", "2027-02-05", "2027-02-09"];
+  const publicIds: string[] = [];
+  for (const date of dates) {
+    const publicId: string = await verifiedSchool({ date });
+    await confirmWithInvoice(pool, publicId, TOKEN, NOW);
+    publicIds.push(publicId);
+  }
+  assert.deepEqual((await Promise.all(publicIds.map(invoiceOf))).map((invoice) => invoice.number),
+    ["2027-0001", "2027-0002", "2027-0003", "2027-0004", "2027-0005"]);
+  const sixth: string = await verifiedSchool({ date: "2027-02-10" });
+  await assert.rejects(confirmWithInvoice(pool, sixth, TOKEN, NOW), { code: "too_many_unpaid" });
+  const payment: Payment = (await getPayment(pool, (await getReservation(pool, publicIds[0]))!.id))!;
+  await markPaidOnSite(pool, payment.id);
+  await confirmWithInvoice(pool, sixth, TOKEN, NOW);
+});
+
+test("simultaneous invoices never share a number", async () => {
+  const { school } = await openSchools();
+  const contact = { name: "Test", email: "", phone: "0791234567", comment: "" };
+  const dates: string[] = ["2027-02-02", "2027-02-03", "2027-02-04", "2027-02-05", "2027-02-09", "2027-02-10"];
+  const publicIds: string[] = await Promise.all(dates.map((date) => createByAdmin(pool, {
+    activityId: school, date, startMinute: 540, durationMinutes: 120, party: pupils(10), contact, group: SCHOOL,
+    priceCents: null, isPaid: false, allowClose: false,
+  }, NOW)));
+  const numbers: string[] = (await Promise.all(publicIds.map(invoiceOf))).map((invoice) => invoice.number);
+  assert.deepEqual(numbers.sort(), dates.map((_, index) => `2027-000${index + 1}`));
+});
+
+test("the farm corrects a group, and the new invoice replaces the first one", async () => {
+  const { school } = await openSchools();
+  const publicId: string = await verifiedSchool();
+  await confirmWithInvoice(pool, publicId, TOKEN, NOW);
+  const correction = { children: 25, adults: 4, basePriceCents: null, lines: [{ label: "Dégustation de laits", amountCents: 5800 }] };
+  await correctGroup(pool, publicId, correction, NOW);
+  let invoice: Invoice = await invoiceOf(publicId);
+  assert.deepEqual([invoice.number, invoice.replacesNumber, invoice.amountCents], ["2027-0002", "2027-0001", 43300]);
+  const { id, priceCents, party } = (await getReservation(pool, publicId))!;
+  assert.deepEqual([priceCents, party.children, party.adults], [43300, 25, 4]);
+  assert.equal((await getPayment(pool, id))?.amountCents, 43300);
+
+  // The agreed price survives a new rate while the number of children stays the same
+  await pool.query("UPDATE rates SET base_cents = base_cents * 2 WHERE activity_id = ?", [school]);
+  await correctGroup(pool, publicId, { ...correction, adults: 2, lines: [{ label: "Offre PER", amountCents: -25000 }] }, NOW);
+  await pool.query("UPDATE rates SET base_cents = base_cents / 2 WHERE activity_id = ?", [school]);
+  invoice = await invoiceOf(publicId);
+  assert.equal(invoice.amountCents, 12500);
+  assert.deepEqual(invoice.lines.map((line) => line.amountCents), [37500, -25000]);
+
+  await assert.rejects(correctGroup(pool, publicId, { ...correction, lines: [{ label: "Trop", amountCents: -90000 }] }, NOW), AdminError);
+  await assert.rejects(correctGroup(pool, publicId, { ...correction, children: 40 }, NOW), { code: "no_rate" });
+  await correctGroup(pool, publicId, { ...correction, children: 40, basePriceCents: 60000, lines: [] }, NOW);
+  await markPaidOnSite(pool, (await getPayment(pool, id))!.id);
+  await assert.rejects(correctGroup(pool, publicId, correction, NOW), refused(/déjà payée/));
+  // A refused correction leaves everything as it was
+  assert.equal((await getReservation(pool, publicId))?.priceCents, 60000);
+});
+
+test("the invoice follows a move and a cancellation by the farm", async () => {
+  await openSchools();
+  const publicId: string = await verifiedSchool();
+  await confirmWithInvoice(pool, publicId, TOKEN, NOW);
+  await moveByAdmin(pool, publicId, "2027-02-04", 540, false, NOW);
+  let invoice: Invoice = await invoiceOf(publicId);
+  assert.deepEqual([invoice.number, invoice.dueOn, invoice.visitDate], ["2027-0002", "2027-03-06", "2027-02-04"]);
+  const { id } = (await getReservation(pool, publicId))!;
+
+  assert.equal(await cancelReservation(pool, publicId, false, true), true);
+  assert.deepEqual([(await invoiceOf(publicId)).status, (await getPayment(pool, id))?.status], ["issued", "open"]);
+  await pool.query("UPDATE reservations SET status = 'confirmed' WHERE id = ?", [id]);
+  await cancelReservation(pool, publicId);
+  invoice = await invoiceOf(publicId);
+  assert.deepEqual([invoice.status, (await getPayment(pool, id))?.status], ["cancelled", "canceled"]);
+});
+
+test("an overdue invoice alerts the farm, then reminds the customer once", async () => {
+  process.env.MAIL_FROM = "ferme@example.com";
+  process.env.APP_URL = "https://reservation.example.com";
+  await openSchools();
+  const publicId: string = await verifiedSchool();
+  await confirmWithInvoice(pool, publicId, TOKEN, NOW);
+  const mails: string[] = [];
+  const run = async (date: string): Promise<void> => {
+    await sendInvoiceReminders(pool, async (mail) => void mails.push(mail.to), new Date(`${date}T10:00:00Z`));
+  };
+  // Payable until 27 February
+  await run("2027-02-27");
+  assert.deepEqual(mails, []);
+  assert.equal((await listReservations(pool, "todo", "", new Date("2027-02-27T10:00:00Z"))).total, 0);
+  await Promise.all([run("2027-02-28"), run("2027-02-28")]);
+  assert.deepEqual(mails, ["ferme@example.com"]);
+  assert.equal((await listReservations(pool, "todo", "", new Date("2027-02-28T10:00:00Z"))).total, 1);
+  await pool.query("UPDATE invoices SET farm_alerted_at = '2027-02-28 10:00:00'");
+  await run("2027-03-10");
+  await run("2027-03-20");
+  assert.deepEqual(mails, ["ferme@example.com", "ecole@example.com"]);
+});
+
+test("a paid, cancelled or postponed visit gets no reminder", async () => {
+  process.env.MAIL_FROM = "ferme@example.com";
+  await openSchools();
+  const publicId: string = await verifiedSchool();
+  await confirmWithInvoice(pool, publicId, TOKEN, NOW);
+  const { id } = (await getReservation(pool, publicId))!;
+  const late = new Date("2027-06-01T10:00:00Z");
+  const count = async (): Promise<number> => (await sendInvoiceReminders(pool, async () => {}, late)).sent;
+  await postponeByFarm(pool, publicId, NOW);
+  assert.equal(await count(), 0);
+  await pool.query("UPDATE reservations SET status = 'confirmed' WHERE id = ?", [id]);
+  await markPaidOnSite(pool, (await getPayment(pool, id))!.id);
+  assert.equal(await count(), 0);
+});
+
+test("vouchers cannot be bought for a school, and the panel asks for its details", async () => {
+  const { school } = await openSchools();
+  await assert.rejects(createDraft(pool, {
+    slug: "excursion-scolaire", durationMinutes: 120, party: pupils(20), recipientMessage: "", holderToken: TOKEN,
+  }, NOW), { code: "activity_not_found" });
+  await assert.rejects(createByAdmin(pool, {
+    activityId: school, date: SCHOOL_DAY, startMinute: 540, durationMinutes: 120, party: pupils(20),
+    contact: { name: "Test", email: "", phone: "0791234567", comment: "" }, priceCents: null, isPaid: false, allowClose: false,
+  }, NOW), AdminError);
+});
+
+test("the invoice is a PDF of one page with a valid reference", async () => {
+  // ISO 11649: the digits followed by "RF" (27 and 15) and the checksum give 1 modulo 97
+  const reference: string = getPaymentReference("2027-0001");
+  const digits: string = `${reference.slice(4)}2715${reference.slice(2, 4)}`;
+  assert.equal(Number(BigInt(digits) % BigInt(97)), 1);
+  const lines = Array.from({ length: 11 }, (_, index) => ({ label: `Ligne ${index} ${"très longue ".repeat(12)}`, amountCents: 1000 }));
+  const invoice: Invoice = {
+    id: 1, number: "2027-0001", status: "issued", replacesNumber: "2027-0000", amountCents: 11000, issuedOn: "2027-01-11", dueOn: "2027-02-27",
+    iban: IBAN, creditor: "Alexandra Läderach", debtor: SCHOOL, visitDate: SCHOOL_DAY, lines,
+  };
+  for (const status of ["issued", "cancelled"] as const) {
+    const pdf: Buffer = await buildInvoicePdf({ ...invoice, status });
+    assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+    assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length, 1);
+  }
+});
+
+test("a ride needs one adult per child, except the one held by the farm", async () => {
+  const ride = (children: number, adults: number): Promise<unknown> =>
+    createHold(pool, request({ slug: "balade", party: { babies: 0, children, juniors: 1, teens: 0, adults } }), NOW);
+  await ride(0, 0);
+  await assert.rejects(ride(1, 0), { code: "adults_missing" });
+  await ride(1, 1);
+  await assert.rejects(ride(3, 2), { code: "adults_missing" });
+  await ride(3, 3);
+  const party: Party = { ...PARTY, children: 4, adults: 2 };
+  await assert.rejects(createDraft(pool, {
+    slug: "balade", durationMinutes: 60, party, recipientMessage: "", holderToken: TOKEN,
+  }, NOW), { code: "adults_missing" });
+
+  // The farm changes the rule: 2 children per adult, and it holds 2 itself
+  const before = (await getEditableActivity(pool, 3))!;
+  assert.match(before.groupNote, /3 chevaux et 3 poneys/);
+  await saveAdultRule(pool, 3, { childrenPerAdult: 2, guidedChildren: 2 }, "");
+  await ride(3, 1);
+  await saveAdultRule(pool, 3, { childrenPerAdult: null, guidedChildren: 0 }, "");
+  await ride(3, 0);
+  assert.equal((await getActivity(pool, "balade"))?.groupNote, null);
+  await saveAdultRule(pool, 3, before.adultRule, before.groupNote);
+  // The other activities ask for no adult
+  await createHold(pool, request({ party: { ...PARTY, adults: 0 } }), NOW);
+});
+
+const VISIT_DAY = new Date("2027-01-15T08:30:00Z");
+const getArrival = async (publicId: string): Promise<Date | null> => (await getReservation(pool, publicId))?.arrivedAt ?? null;
+
+test("a ticket is accepted once, even when two phones scan it together", async () => {
+  const { publicId } = await confirmed();
+  const scans: ScanResult[] = await Promise.all([1, 2, 3].map(() => scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY)));
+  assert.deepEqual(scans.map((scan) => scan.status).sort(), ["accepted", "already_used", "already_used"]);
+  assert.deepEqual(await getArrival(publicId), VISIT_DAY);
+  const later: ScanResult = await scanTicket(pool, getTicketUrl(publicId), true, new Date("2027-01-15T12:00:00Z"));
+  assert.ok(later.status === "already_used");
+  assert.match(later.message, /15 janvier 2027 à 9h30/);
+  assert.equal(later.ticket.people, 4);
+
+  assert.equal(await cancelArrival(pool, publicId), true);
+  assert.equal(await cancelArrival(pool, publicId), false);
+  assert.equal((await scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY)).status, "accepted");
+});
+
+test("a ticket for another day waits for the farm's decision", async () => {
+  const { publicId } = await confirmed();
+  assert.equal((await scanTicket(pool, getTicketUrl(publicId), false, NOW)).status, "other_day");
+  assert.equal(await getArrival(publicId), null);
+  assert.equal((await scanTicket(pool, getTicketUrl(publicId), true, NOW)).status, "accepted");
+});
+
+test("cancelled, unpaid, school and unknown tickets never record an arrival", async () => {
+  const { publicId } = await confirmed();
+  await cancelReservation(pool, publicId);
+  assert.equal((await recordArrival(pool, publicId, true, VISIT_DAY)).status, "refused");
+  const unpaid = await verified({ holderToken: "b".repeat(64) });
+  assert.equal((await recordArrival(pool, unpaid.publicId, true, VISIT_DAY)).status, "refused");
+  const school = await confirmed({ holderToken: "c".repeat(64), startMinute: 900 });
+  await pool.query("UPDATE reservations SET activity_id = (SELECT id FROM activities WHERE audience = 'school' LIMIT 1) WHERE public_id = ?", [school.publicId]);
+  assert.equal((await recordArrival(pool, school.publicId, true, VISIT_DAY)).status, "refused");
+  for (const id of [publicId, unpaid.publicId, school.publicId]) assert.equal(await getArrival(id), null);
+  assert.deepEqual(await scanTicket(pool, getTicketUrl("0f8fad5b-d9cb-469f-a165-70867728950e"), true, VISIT_DAY), { status: "unknown" });
+});
+
+test("the scan shows what is still to pay at the farm", async () => {
+  const publicId: string = await createByAdmin(pool, {
+    activityId: 1, date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, group: null, priceCents: 8250, isPaid: false,
+    contact: { name: "Marie", email: "", phone: "0791234567", comment: "" }, allowClose: false, allowOverflow: false,
+  }, NOW);
+  const scan: ScanResult = await scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY);
+  assert.ok(scan.status === "accepted" && scan.ticket.unpaid);
+  assert.equal(scan.ticket.unpaid.amount, "82.50 CHF");
+  await markPaidOnSite(pool, scan.ticket.unpaid.paymentId);
+  const again: ScanResult = await scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY);
+  assert.ok(again.status === "already_used" && again.ticket.unpaid === null);
+});
+
+test("a used ticket cannot be moved by the customer, and works again on a date chosen by the farm", async () => {
+  const { publicId, userId } = await confirmed();
+  await recordArrival(pool, publicId, true, NOW);
+  await assert.rejects(moveByCustomer(pool, publicId, userId, SATURDAY, 600, NOW), { code: "move_not_allowed" });
+  await moveByAdmin(pool, publicId, FRIDAY, 840, false, NOW);
+  assert.deepEqual(await getArrival(publicId), NOW);
+  await moveByAdmin(pool, publicId, SATURDAY, 600, false, NOW);
+  assert.equal(await getArrival(publicId), null);
+  await recordArrival(pool, publicId, true, NOW);
+  await postponeByFarm(pool, publicId, NOW);
+  assert.equal(await getArrival(publicId), null);
+});
+
+test("the ticket travels with the confirmation and the reminder, not after the arrival", async () => {
+  const { publicId } = await confirmed({ date: "2027-01-20" });
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  const beforeVisit = new Date("2027-01-19T09:00:00Z");
+  await recordArrival(pool, publicId, true, NOW);
+  assert.equal((await sendReminders(pool, send, beforeVisit)).sent, 0);
+  await cancelArrival(pool, publicId);
+  assert.equal((await sendReminders(pool, send, beforeVisit)).sent, 1);
+  const files = mails[0].attachments ?? [];
+  assert.ok(files.some((file) => file.filename === "billet-ferme-les-biolles.pdf"));
+  const image = files.find((file) => file.cid);
+  assert.ok(image && mails[0].html.includes(`src="cid:${image.cid}"`));
 });

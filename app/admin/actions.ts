@@ -1,15 +1,16 @@
 "use server";
 
+import type { RowDataPacket } from "mysql2/promise";
 import { refresh } from "next/cache";
 import { redirect } from "next/navigation";
 import {
   addBlock, addClosure, countReservations, removeEntry, saveSpecialPeriod,
 } from "@/lib/admin/calendar";
 import type { EntryKind } from "@/lib/admin/calendar";
-import { AdminError, readAmount, readCount, readText, readTime, readWeek } from "@/lib/admin/forms";
+import { AdminError, parseSignedAmount, readAmount, readCount, readText, readTime, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import {
-  cancelReservation, changeActivity, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
+  cancelReservation, changeActivity, correctGroup, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
 } from "@/lib/admin/reservations";
 import type { Payment } from "@/lib/admin/reservations";
 import { clearAdminToken, readAdminToken, requireAdmin, writeAdminToken } from "@/lib/admin-session";
@@ -24,22 +25,31 @@ import { getSettings } from "@/lib/booking/calendar";
 import { normaliseContact, validateContact } from "@/lib/booking/contact";
 import type { ContactFields } from "@/lib/booking/contact";
 import { BookingError } from "@/lib/booking/errors";
+import { isInvoiced, validateGroup } from "@/lib/booking/groups";
+import type { Audience, GroupDetails } from "@/lib/booking/groups";
 import type { BookingErrorCode } from "@/lib/booking/errors";
 import { getReservation } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { farmToday, isValidDate } from "@/lib/booking/time";
+import { readGroup } from "@/lib/checkout";
 import { getVisitorHash } from "@/lib/current-visitor";
-import { getPool } from "@/lib/db/pool";
+import { getPool, withTransaction } from "@/lib/db/pool";
 import { refreshCalendarLater, syncFarmCalendar } from "@/lib/farm-calendar/refresh";
 import type { FarmSync } from "@/lib/farm-calendar/refresh";
 import { formatPrice } from "@/lib/format";
+import { cancelInvoice, getInvoice } from "@/lib/invoices/invoices";
+import type { Invoice, InvoiceLine } from "@/lib/invoices/invoices";
+import { prepareGroupConfirmation, prepareInvoiceMail } from "@/lib/invoices/mails";
+import { buildInvoicePdf } from "@/lib/invoices/pdf";
 import { logger } from "@/lib/logger";
+import { attachInvoice } from "@/lib/mail/invoice";
 import { buildLoginCodeMail } from "@/lib/mail/login-code";
 import { sendMail } from "@/lib/mail/mailer";
 import type { Mail } from "@/lib/mail/mailer";
 import { buildChangeMail, buildConfirmationMail } from "@/lib/mail/reservation";
 import type { ChangeNotice } from "@/lib/mail/reservation";
 import { mollie } from "@/lib/payments/mollie";
+import { attachTicket } from "@/lib/tickets/mail";
 
 export type AdminLoginState = { step: "credentials" | "code"; message: string; isError: boolean };
 
@@ -58,6 +68,7 @@ const ERRORS: Partial<Record<BookingErrorCode, string>> = {
   no_session: "Ce jour n'est pas un samedi matin à la ferme. Ajoutez-le d'abord dans « Samedis matin ».",
   session_full: "Il ne reste pas assez de places ce samedi. Cochez la case pour accepter le dépassement.",
   family_too_large: "Ce groupe dépasse la limite de personnes payantes. Cochez la case pour accepter le dépassement et indiquez un prix.",
+  invoice_unavailable: "La facture ne peut pas être créée. Indiquez l'IBAN dans les réglages et un prix supérieur à 0.",
   move_not_allowed: "L'état de cette réservation ne le permet plus. Rechargez la page.",
 };
 const SERVER_ERROR: ActionResult = { isOk: false, message: "Une erreur est survenue. Rechargez la page pour vérifier l'état actuel." };
@@ -86,14 +97,15 @@ function explain(error: unknown): ActionResult {
  *
  * Args :
  * mail (Mail): email to send.
+ * invoice (Invoice | null): invoice to attach.
  *
  * Return :
  * A sentence about the email, to add to the result (Promise<string>)
  */
-async function notify(mail: Mail): Promise<string> {
+async function notify(mail: Mail, invoice: Invoice | null = null): Promise<string> {
   if (!mail.to) return "Aucune adresse courriel : prévenez le client par téléphone.";
   try {
-    await sendMail(mail);
+    await sendMail(invoice ? attachInvoice(mail, invoice, await buildInvoicePdf(invoice)) : mail);
     return "Le client est prévenu par courriel.";
   } catch (error) {
     logger.error("Customer could not be notified", { error });
@@ -113,7 +125,15 @@ async function notify(mail: Mail): Promise<string> {
  */
 async function notifyChange(publicId: string, notice: ChangeNotice): Promise<string> {
   const reservation: Reservation | null = await getReservation(getPool(), publicId);
-  return reservation ? notify(buildChangeMail(reservation, notice)) : "";
+  if (!reservation) return "";
+  // Only these changes create a new invoice
+  const changesInvoice: boolean = reservation.group !== null && ["moved", "group_changed"].includes(notice.kind);
+  const invoice: Invoice | null = changesInvoice ? await getInvoice(getPool(), reservation.id) : null;
+  const isPaid: boolean = invoice !== null && (await getPayment(getPool(), reservation.id))?.status === "paid";
+  const mail: Mail = buildChangeMail(reservation, notice);
+  // The former ticket shows the former date or activity
+  const changesTicket: boolean = ["moved", "activity_changed"].includes(notice.kind);
+  return notify(changesTicket ? await attachTicket(getPool(), mail, reservation) : mail, isPaid ? null : invoice);
 }
 
 /**
@@ -314,7 +334,7 @@ export async function postponeReservation(publicId: string): Promise<ActionResul
  *
  * Args :
  * publicId (string): public identifier of the reservation.
- * form (FormData): tells whether the voucher can be used again.
+ * form (FormData): tells whether the voucher can be used again and whether the invoice stays due.
  *
  * Return :
  * The result to display (Promise<ActionResult>)
@@ -322,9 +342,11 @@ export async function postponeReservation(publicId: string): Promise<ActionResul
 export async function cancelByAdmin(publicId: string, form: FormData): Promise<ActionResult> {
   await requireAdmin();
   try {
-    if (!(await cancelReservation(getPool(), publicId, form.has("returnsVoucher")))) throw new BookingError("move_not_allowed");
+    if (!(await cancelReservation(getPool(), publicId, form.has("returnsVoucher"), form.has("keepsInvoice")))) throw new BookingError("move_not_allowed");
     refreshCalendarLater();
-    const mail: string = await notifyChange(publicId, { kind: "cancelled", returnedCode: await getReturnedCode(publicId) });
+    const mail: string = await notifyChange(publicId, {
+      kind: "cancelled", returnedCode: await getReturnedCode(publicId), keepsInvoice: form.has("keepsInvoice"),
+    });
     refresh();
     return { isOk: true, message: `Réservation annulée. ${mail}` };
   } catch (error) {
@@ -366,6 +388,88 @@ export async function refundReservation(publicId: string, form: FormData): Promi
       isOk: true,
       message: `${formatPrice(amountCents)} ${payment.providerId ? "en cours de remboursement par Mollie" : "enregistrés comme remboursés"}.${isCancelled ? " Réservation annulée." : ""} ${mail}`,
     };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Correct the number of people and the invoice of a school or a childcare group.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ * form (FormData): number of people, optional price and extra lines.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function correctReservationGroup(publicId: string, form: FormData): Promise<ActionResult> {
+  await requireAdmin();
+  const children: number = readCount(form, "children");
+  const adults: number = readCount(form, "adults");
+  const basePriceCents: number | null = readText(form, "price") ? readAmount(form, "price") : null;
+  if ([children, adults].some(Number.isNaN)) return failure("Indiquez le nombre d'enfants et d'accompagnants.");
+  if (Number.isNaN(basePriceCents)) return failure("Indiquez un prix valable, par exemple 330 ou 82.50.");
+  const amounts: string[] = form.getAll("lineAmount").map(String);
+  const lines: InvoiceLine[] = form.getAll("lineLabel").map((label, index) => ({
+    label: String(label).trim().slice(0, 120), amountCents: amounts[index]?.trim() ? parseSignedAmount(amounts[index]) : 0,
+  })).filter((line) => line.label || line.amountCents !== 0);
+  if (lines.length > 10) return failure("La facture accepte 10 lignes supplémentaires au maximum.");
+  if (lines.some((line) => !line.label || !line.amountCents)) {
+    return failure("Chaque ligne supplémentaire a besoin d'un libellé et d'un montant, par exemple 40 ou -120.");
+  }
+  try {
+    await correctGroup(getPool(), publicId, { children, adults, basePriceCents, lines });
+    refreshCalendarLater();
+    const mail: string = await notifyChange(publicId, { kind: "group_changed" });
+    refresh();
+    return { isOk: true, message: `Réservation corrigée et nouvelle facture créée. ${mail}` };
+  } catch (error) {
+    return explain(error);
+  }
+}
+
+/**
+ * Send the current invoice again.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function resendInvoice(publicId: string): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    const reservation: Reservation | null = await getReservation(getPool(), publicId);
+    const invoice: Invoice | null = reservation && await getInvoice(getPool(), reservation.id);
+    if (!reservation || invoice?.status !== "issued") return failure("Cette réservation n'a pas de facture à envoyer.");
+    if (!reservation.contact?.email) return failure("Cette réservation n'a pas d'adresse courriel. Ouvrez la facture pour l'imprimer.");
+    await sendMail(await prepareInvoiceMail(reservation, invoice, false));
+    return { isOk: true, message: `Facture envoyée à ${reservation.contact.email}.` };
+  } catch (error) {
+    logger.error("Invoice could not be sent", { error, publicId });
+    return failure("La facture n'a pas pu être envoyée. Réessayez dans quelques instants.");
+  }
+}
+
+/**
+ * Give up the unpaid invoice of a cancelled reservation.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function dropInvoice(publicId: string): Promise<ActionResult> {
+  await requireAdmin();
+  try {
+    const reservation: Reservation | null = await getReservation(getPool(), publicId);
+    if (reservation?.status !== "cancelled") return failure("Annulez d'abord la réservation.");
+    await withTransaction(getPool(), (connection) => cancelInvoice(connection, reservation.id));
+    refresh();
+    return { isOk: true, message: "Facture annulée. Prévenez le client." };
   } catch (error) {
     return explain(error);
   }
@@ -424,12 +528,17 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
   const isPaid: boolean = form.has("isPaid");
   let publicId: string;
   try {
+    const [activities] = await getPool().query<RowDataPacket[]>("SELECT audience FROM activities WHERE id = ?", [activityId]);
+    const audience: Audience = activities[0]?.audience ?? "public";
+    const group: GroupDetails | null = isInvoiced(audience) ? readGroup(form) : null;
+    const groupError: string | undefined = group ? Object.values(validateGroup(group, audience))[0] : undefined;
+    if (groupError) return failure(groupError);
     const ban: Ban | null = form.has("ignoresBan") ? null : await findBan(getPool(), contact);
     if (ban) {
       return failure(`Cette personne correspond à un bannissement${ban.reason && ` (motif : ${ban.reason})`}. Cochez la case pour réserver quand même.`);
     }
     publicId = await createByAdmin(getPool(), {
-      activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, priceCents, isPaid,
+      activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, group, priceCents, isPaid,
       allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"),
       party: {
         babies: 0, children: readCount(form, "children"), juniors: readCount(form, "juniors"),
@@ -440,7 +549,9 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
     const reservation: Reservation | null = await getReservation(getPool(), publicId);
     if (reservation && contact.email) {
       const { moveNoticeHours } = await getSettings(getPool());
-      await notify(buildConfirmationMail(reservation, false, moveNoticeHours, !isPaid));
+      await notify(reservation.group
+        ? await prepareGroupConfirmation(getPool(), reservation)
+        : await attachTicket(getPool(), buildConfirmationMail(reservation, false, moveNoticeHours, !isPaid), reservation));
     }
   } catch (error) {
     return explain(error);

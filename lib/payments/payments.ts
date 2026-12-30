@@ -6,10 +6,13 @@ import {
 } from "../booking/reservations.ts";
 import type { Reservation } from "../booking/reservations.ts";
 import { formatDate, formatTime } from "../format.ts";
+import { confirmWithInvoice } from "../invoices/invoices.ts";
+import { prepareGroupConfirmation } from "../invoices/mails.ts";
 import { logger } from "../logger.ts";
 import type { Mail } from "../mail/mailer.ts";
 import { buildConfirmationMail, buildFarmMail, buildOrphanPaymentMail } from "../mail/reservation.ts";
 import { sendOnce } from "../mail/send-once.ts";
+import { attachTicket } from "../tickets/mail.ts";
 import { buildVoucherFarmMail, prepareVoucherMail } from "../mail/voucher.ts";
 import { getVoucher } from "../vouchers/lookup.ts";
 import type { Voucher } from "../vouchers/lookup.ts";
@@ -142,7 +145,32 @@ export async function confirmWithVoucher(
 }
 
 /**
- * Send the emails of a reservation entirely paid by a voucher.
+ * Confirm the reservation of a school or a childcare group, then send the emails with the invoice.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * publicId (string): public identifier of the reservation.
+ * holderToken (string): browser token that created the hold.
+ * send (Send): sends an email.
+ * now (Date): current instant.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function confirmGroup(
+  pool: Pool, publicId: string, holderToken: string, send: Send, now: Date = new Date(),
+): Promise<void> {
+  await confirmWithInvoice(pool, publicId, holderToken, now);
+  try {
+    await sendFreeConfirmation(pool, publicId, send);
+  } catch (error) {
+    // The reservation is valid, the recurring task sends the missing emails
+    logger.error("Confirmation could not be sent", { error, publicId });
+  }
+}
+
+/**
+ * Send the emails of a reservation confirmed without an online payment.
  *
  * Args :
  * pool (Pool): database pool.
@@ -217,7 +245,10 @@ async function sendConfirmationMails(pool: Pool, publicId: string, isTest: boole
   const { moveNoticeHours } = await getSettings(pool);
 
   await settleAll([
-    sendOnce(pool, reservation.id, "confirmation_sent_at", () => send(buildConfirmationMail(reservation, isTest, moveNoticeHours))),
+    sendOnce(pool, reservation.id, "confirmation_sent_at", async () =>
+      send(reservation.group
+        ? await prepareGroupConfirmation(pool, reservation)
+        : await attachTicket(pool, buildConfirmationMail(reservation, isTest, moveNoticeHours), reservation))),
     farmAddress
       ? sendOnce(pool, reservation.id, "farm_notified_at", () => send(buildFarmMail(reservation, farmAddress, isTest)))
       : undefined,
@@ -326,10 +357,13 @@ export async function processPendingPayments(
          OR (v.status = 'active' AND p.status = 'paid' AND (v.confirmation_sent_at IS NULL OR (? AND v.farm_notified_at IS NULL))))`,
     [notifiesFarm, notifiesFarm],
   );
-  // Reservations entirely paid by a voucher have no payment to read again
+  // Reservations paid by a voucher or an invoice have no online payment to read again.
+  // Those typed in the panel are left out: nobody accepted the terms, and their email leaves at once.
   const [free] = await pool.query<RowDataPacket[]>(
     `SELECT r.public_id FROM reservations r
-     WHERE r.status = 'confirmed' AND r.voucher_id IS NOT NULL AND r.voucher_cents = r.price_cents
+     WHERE r.status = 'confirmed'
+       AND ((r.voucher_id IS NOT NULL AND r.voucher_cents = r.price_cents)
+         OR (r.terms_accepted_at IS NOT NULL AND EXISTS (SELECT 1 FROM invoices i WHERE i.reservation_id = r.id)))
        AND (r.confirmation_sent_at IS NULL OR (? AND r.farm_notified_at IS NULL))`,
     [notifiesFarm],
   );

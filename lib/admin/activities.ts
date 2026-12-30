@@ -1,11 +1,15 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
+import { isInvoiced } from "../booking/groups.ts";
+import type { AdultRule } from "../booking/adults.ts";
+import type { Audience } from "../booking/groups.ts";
 import type { AgeCode, Rate } from "../booking/pricing.ts";
 import { AGE_CODES } from "../booking/pricing.ts";
-import { getRates, toExcludedAges } from "../booking/reservations.ts";
+import { getRates, toAdultRule, toExcludedAges } from "../booking/reservations.ts";
 import { withTransaction } from "../db/pool.ts";
 import { formatDuration } from "../format.ts";
+import { getInvoiceAccount } from "../invoices/invoices.ts";
 import { AdminError } from "./forms.ts";
 
 export type ActivityTexts = {
@@ -29,6 +33,11 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
   isPackage: boolean;
   // True when several families share a session
   isSession: boolean;
+  audience: Audience;
+  // Only for schools and childcare groups
+  minNoticeHours: number | null;
+  adultRule: AdultRule;
+  groupNote: string;
   rates: Rate[];
   optionLabels: string[];
   excludedAges: AgeCode[];
@@ -78,6 +87,7 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
     priceNote: row.price_note ?? "", photoUrl: row.photo_url, position: row.position,
     isActive: Boolean(row.is_active), isPackage: row.pricing_model === "package" || row.pricing_model === "per_person",
     isSession: row.session_capacity !== null,
+    audience: row.audience, minNoticeHours: row.min_notice_hours, adultRule: toAdultRule(row), groupNote: row.group_note ?? "",
     rates: rates.sort((a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes),
     optionLabels: options.map((option) => option.label),
     excludedAges: toExcludedAges(row),
@@ -199,7 +209,10 @@ export async function updateActivityTexts(
  */
 export async function setActivityVisibility(pool: Pool, id: number, isActive: boolean): Promise<void> {
   await withTransaction(pool, async (connection) => {
-    await lockActivity(connection, id);
+    const row: RowDataPacket = await lockActivity(connection, id);
+    if (isActive && isInvoiced(row.audience) && !(await getInvoiceAccount(connection)).iban) {
+      throw new AdminError("Indiquez d'abord l'IBAN des factures dans les réglages.");
+    }
     if (isActive && (await getRates(connection, id)).length === 0) {
       throw new AdminError("Ajoutez au moins un tarif avant de publier la page.");
     }
@@ -221,7 +234,7 @@ export async function deleteActivity(pool: Pool, id: number): Promise<void> {
   try {
     await withTransaction(pool, async (connection) => {
       const row: RowDataPacket = await lockActivity(connection, id);
-      if (row.session_capacity !== null) throw new AdminError("Cette activité ne peut pas être supprimée. Masquez sa page.");
+      if (row.session_capacity !== null || isInvoiced(row.audience)) throw new AdminError("Cette activité ne peut pas être supprimée. Masquez sa page.");
       await connection.query("DELETE FROM activities WHERE id = ?", [id]);
       await deletePhoto(connection, row.photo_url);
     });
@@ -272,6 +285,9 @@ export function validateRates(rates: Rate[]): void {
     if (![rate.includedChildren, rate.includedAdults, rate.maxChildren ?? 0].every((count) => count <= MAX_PEOPLE)) {
       throw new AdminError(`${line} : vérifiez le nombre d'enfants et d'adultes.`);
     }
+    if (rate.maxOptions !== undefined && !(rate.maxOptions >= 1 && rate.maxOptions <= 99)) {
+      throw new AdminError(`${line} : le nombre de choix au maximum va de 1 à 99.`);
+    }
     if ((rate.notice ?? "").length > 200) throw new AdminError(`${line} : la remarque dépasse 200 caractères.`);
 
     for (const other of rates.slice(0, index)) {
@@ -311,13 +327,59 @@ export async function saveRates(pool: Pool, id: number, isPackage: boolean, rate
     await connection.query(
       `INSERT INTO rates
          (activity_id, duration_minutes, min_people, max_people, max_children, base_cents, minimum_cents,
-          included_children, included_adults, extra_child_cents, extra_adult_cents, is_default, notice)
+          included_children, included_adults, extra_child_cents, extra_adult_cents, is_default, max_options, notice)
        VALUES ?`,
       [rates.map((rate) => [
         id, rate.durationMinutes, rate.minPeople, rate.maxPeople, rate.maxChildren, rate.baseCents, rate.minimumCents,
-        rate.includedChildren, rate.includedAdults, rate.extraChildCents, rate.extraAdultCents, rate.isDefault, rate.notice,
+        rate.includedChildren, rate.includedAdults, rate.extraChildCents, rate.extraAdultCents, rate.isDefault, rate.maxOptions ?? null, rate.notice,
       ])],
     );
+  });
+}
+
+/**
+ * Change the adults required by an activity, and the note about the group.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * id (number): activity to change.
+ * rule (AdultRule): adults required for the children.
+ * note (string): text shown under the choice of the group, empty for none.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveAdultRule(pool: Pool, id: number, rule: AdultRule, note: string): Promise<void> {
+  await withTransaction(pool, async (connection) => {
+    const row: RowDataPacket = await lockActivity(connection, id);
+    if (isInvoiced(row.audience)) throw new AdminError("Les groupes d'enfants ont leurs propres règles.");
+    await connection.query("UPDATE activities SET children_per_adult = ?, guided_children = ?, group_note = ? WHERE id = ?", [
+      rule.childrenPerAdult, rule.guidedChildren, note || null, id,
+    ]);
+  });
+}
+
+/**
+ * Change the rules of an activity for schools or childcare groups.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * id (number): activity to change.
+ * minNoticeHours (number): hours of notice to book online.
+ * childrenPerAdult (number | null): most children per adult, null when one adult is enough.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveGroupRules(
+  pool: Pool, id: number, minNoticeHours: number, childrenPerAdult: number | null,
+): Promise<void> {
+  await withTransaction(pool, async (connection) => {
+    const row: RowDataPacket = await lockActivity(connection, id);
+    if (!isInvoiced(row.audience)) throw new AdminError("Cette activité n'est pas réservée aux groupes d'enfants.");
+    await connection.query("UPDATE activities SET min_notice_hours = ?, children_per_adult = ? WHERE id = ?", [
+      minNoticeHours, childrenPerAdult, id,
+    ]);
   });
 }
 

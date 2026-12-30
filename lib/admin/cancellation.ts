@@ -1,6 +1,7 @@
 import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import { lockDate } from "../booking/calendar.ts";
 import type { Queryable } from "../booking/calendar.ts";
+import { isInvoiced } from "../booking/groups.ts";
 import type { ReservationStatus } from "../booking/reservations.ts";
 import { addDays, farmToday, isValidDate, toInstant } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
@@ -24,6 +25,8 @@ export type AffectedReservation = {
   name: string;
   email: string;
   phone: string;
+  // Schools and childcare groups cannot choose another date online
+  isGroup: boolean;
 };
 
 /**
@@ -69,7 +72,7 @@ export async function listAffected(
 ): Promise<AffectedReservation[]> {
   // A reservation cancelled by the farm keeps its old date until the customer chooses another one
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.title FROM reservations r JOIN activities a ON a.id = r.activity_id
+    `SELECT r.*, a.title, a.audience FROM reservations r JOIN activities a ON a.id = r.activity_id
      WHERE r.status IN ('confirmed', 'awaiting_payment', 'to_reschedule')
        AND r.date BETWEEN ? AND ? AND r.start_minute < ? AND r.end_minute > ?
      ORDER BY r.date, r.start_minute, r.id`,
@@ -80,6 +83,7 @@ export async function listAffected(
     .map((row) => ({
       publicId: row.public_id, status: row.status, title: row.title, date: row.date, startMinute: row.start_minute,
       endMinute: row.end_minute, name: row.contact_name ?? "", email: row.contact_email ?? "", phone: row.contact_phone ?? "",
+      isGroup: isInvoiced(row.audience),
     }));
 }
 
@@ -118,7 +122,7 @@ export async function cancelPeriod(
     await connection.query(`UPDATE reservations SET status = 'released' WHERE status = 'hold' AND ${overlap}`, limits);
     if (publicIds.length === 0) return 0;
     const [result] = await connection.query<ResultSetHeader>(
-      `UPDATE reservations SET status = 'to_reschedule', reschedule_until = ?
+      `UPDATE reservations SET status = 'to_reschedule', reschedule_until = ?, arrived_at = NULL
        WHERE status = 'confirmed' AND ${overlap} AND public_id IN (?)`,
       [getRescheduleLimit(now), ...limits, publicIds],
     );

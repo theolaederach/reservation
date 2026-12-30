@@ -1,10 +1,12 @@
 import { appUrl } from "../app-url.ts";
 import { buildIcs } from "../booking/ics.ts";
+import { describeGroupParty, isInvoiced } from "../booking/groups.ts";
 import type { Party } from "../booking/pricing.ts";
 import { getDueCents } from "../booking/reservations.ts";
 import type { Reservation } from "../booking/reservations.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatPrice, formatTime } from "../format.ts";
+import { MAIL_BAND } from "./band.ts";
 import type { Mail } from "./mailer.ts";
 
 const PARTY_LABELS: Record<keyof Party, string> = {
@@ -55,15 +57,19 @@ export function listFacts(reservation: Reservation, amountLabel: string = "Monta
     ["Activité", reservation.title],
     ["Date", formatDate(reservation.date)],
     ["Heure", `${formatTime(reservation.startMinute)} à ${formatTime(reservation.endMinute)}`],
-    ["Groupe", describeParty(reservation.party)],
+    ["Groupe", isInvoiced(reservation.audience) ? describeGroupParty(reservation.party, reservation.audience) : describeParty(reservation.party)],
   ];
+  const { group } = reservation;
+  if (group) facts.push(["Établissement", `${group.organisation}, ${group.street}, ${group.postalCode} ${group.city}`]);
+  if (group?.grades) facts.push(["Degrés", group.grades]);
   if (reservation.options.length > 0) facts.push(["Programme", reservation.options.join(", ")]);
   if (reservation.contact?.comment) facts.push(["Message", reservation.contact.comment]);
   const { voucher } = reservation;
   if (voucher) {
     facts.push(["Prix", formatPrice(reservation.priceCents)], [`Bon ${voucher.code}`, `- ${formatPrice(voucher.coveredCents)}`]);
   }
-  facts.push([voucher ? "Payé en plus du bon" : amountLabel, formatPrice(getDueCents(reservation))]);
+  if (group) facts.push(["Prix", formatPrice(reservation.priceCents)]);
+  else facts.push([voucher ? "Payé en plus du bon" : amountLabel, formatPrice(getDueCents(reservation))]);
   return facts;
 }
 
@@ -84,7 +90,7 @@ function explainActivityChange(reservation: Reservation): string[] {
   ];
 }
 
-type MailLink = { label: string; url: string };
+export type MailLink = { label: string; url: string };
 
 /**
  * Link to the page where the customer manages a reservation.
@@ -96,9 +102,12 @@ type MailLink = { label: string; url: string };
  * Return :
  * The link (MailLink)
  */
-function customerLink(reservation: Reservation, label: string): MailLink {
+export function customerLink(reservation: Reservation, label: string): MailLink {
   return { label, url: appUrl(`/reservation/${reservation.publicId}`) };
 }
+
+// Place kept in every email for the QR code of the ticket. A comment stays invisible when nothing replaces it
+export const TICKET_SPOT = "<!--ticket-->";
 
 /**
  * Put paragraphs and facts together as text and HTML.
@@ -133,8 +142,8 @@ export function composeMail(
     subject,
     text: [...intro, facts.map(([label, value]) => `${label} : ${value}`).join("\n"), ...(link ? [`${link.label} : ${link.url}`] : []), ...outro].join("\n\n"),
     html:
-      `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${intro.map(paragraph).join("")}` +
-      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${button}${outro.map(paragraph).join("")}</div>`,
+      `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${MAIL_BAND}${intro.map(paragraph).join("")}` +
+      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${TICKET_SPOT}${button}${outro.map(paragraph).join("")}</div>`,
   };
 }
 
@@ -147,7 +156,7 @@ export function composeMail(
  * Return :
  * The attachment (object)
  */
-function calendarFile(reservation: Reservation): NonNullable<Mail["attachments"]>[number] {
+export function calendarFile(reservation: Reservation): NonNullable<Mail["attachments"]>[number] {
   return {
     filename: "reservation.ics",
     content: buildIcs(reservation),
@@ -277,8 +286,9 @@ export type ChangeNotice =
   | { kind: "moved"; isByCustomer: boolean }
   | { kind: "postponed"; until: string }
   | { kind: "activity_changed" }
+  | { kind: "group_changed" }
   // The code when the farm lets the customer use the voucher again
-  | { kind: "cancelled"; returnedCode?: string }
+  | { kind: "cancelled"; returnedCode?: string; keepsInvoice?: boolean }
   | { kind: "refunded"; amountCents: number; isOnline: boolean; isCancelled: boolean; returnedCode?: string };
 
 /**
@@ -318,15 +328,22 @@ export function buildChangeMail(reservation: Reservation, notice: ChangeNotice):
       title = "Activité à replacer";
       message =
         "Nous devons malheureusement annuler votre activité à la date ci-dessous. Votre réservation reste valable : " +
-        `choisissez une autre date, jusqu'au ${formatDate(notice.until)}.`;
+        (reservation.group
+          ? "contactez la ferme pour fixer une autre date. Ne payez pas encore la facture, une nouvelle suivra."
+          : `choisissez une autre date, jusqu'au ${formatDate(notice.until)}.`);
       break;
     case "activity_changed":
       title = "Activité modifiée";
       message = "La ferme a changé l'activité de votre réservation, comme convenu. Voici les nouvelles informations.";
       break;
+    case "group_changed":
+      title = "Réservation modifiée";
+      message = "La ferme a corrigé votre réservation. Voici les nouvelles informations.";
+      break;
     case "cancelled":
       title = "Réservation annulée";
       message = `Votre réservation est annulée.${explainReturn(notice.returnedCode)}`;
+      if (reservation.group) message += notice.keepsInvoice ? " La facture reste due, comme prévu par nos conditions." : " Si une facture était ouverte, ne la payez pas.";
       break;
     case "refunded":
       title = "Remboursement";
@@ -342,7 +359,7 @@ export function buildChangeMail(reservation: Reservation, notice: ChangeNotice):
     [`Bonjour ${reservation.contact?.name ?? ""},`, message],
     listFacts(reservation, "Montant de la réservation"),
     [`Pour toute question : ${FARM.phone} ou ${FARM.email}`, `${FARM.name}, ${FARM.owner}`],
-    customerLink(reservation, notice.kind === "postponed" ? "Choisir une nouvelle date" : "Voir ma réservation"),
+    customerLink(reservation, notice.kind === "postponed" && !reservation.group ? "Choisir une nouvelle date" : "Voir ma réservation"),
   );
   return notice.kind === "moved" || notice.kind === "activity_changed" ? { ...mail, attachments: [calendarFile(reservation)] } : mail;
 }
