@@ -12,22 +12,25 @@ import { sendMail } from "@/lib/mail/mailer";
 import { readDailyLimit, sendNewsletters } from "@/lib/newsletter/send";
 import { mollie } from "@/lib/payments/mollie";
 import { processPendingPayments } from "@/lib/payments/payments";
+import { farmToday } from "@/lib/booking/time";
 import { forgetCandidateVisitors } from "@/lib/stages/applications";
+import { deleteExpiredApplications } from "@/lib/stages/retention";
+import type { Erasure } from "@/lib/stages/retention";
 
 /**
- * Erase the old visitor hashes of the internships. Their database may be down without stopping the other tasks.
+ * Erase the old visitor hashes and the expired applications of the internships. Their database may be down without stopping the other tasks.
  *
  * Return :
- * False when it failed (Promise<boolean>)
+ * How many applications were erased, and how many tasks failed (Promise<Erasure>)
  */
-async function cleanInternships(): Promise<boolean> {
-  if (!hasStagesConfig(process.env)) return true;
+async function cleanInternships(): Promise<Erasure> {
+  if (!hasStagesConfig(process.env)) return { deleted: 0, failed: 0 };
   try {
     await forgetCandidateVisitors(getStagesPool());
-    return true;
+    return await deleteExpiredApplications(getStagesPool(), farmToday(new Date()), process.env);
   } catch (error) {
     logger.error("Internship cleanup failed", { error });
-    return false;
+    return { deleted: 0, failed: 1 };
   }
 }
 
@@ -55,10 +58,10 @@ export async function GET(request: NextRequest): Promise<Response> {
     const calendar = await syncFarmCalendar();
     // Last, because confirmations and reminders matter more
     const newsletters = await sendNewsletters(getPool(), sendMail, readDailyLimit(process.env));
-    const isStagesClean: boolean = await cleanInternships();
-    const failed: number = (isStagesClean ? 0 : 1) + payments.failed + reminders.failed + invoices.failed + (calendar?.failed ?? 0) + newsletters.failed;
+    const internships: Erasure = await cleanInternships();
+    const failed: number = internships.failed + payments.failed + reminders.failed + invoices.failed + (calendar?.failed ?? 0) + newsletters.failed;
     // An error status makes the scheduler report the problem
-    return Response.json({ payments, reminders, invoices, deleted, calendar, newsletters, isStagesClean }, { status: failed > 0 ? 500 : 200 });
+    return Response.json({ payments, reminders, invoices, deleted, calendar, newsletters, internships }, { status: failed > 0 ? 500 : 200 });
   } catch (error) {
     logger.error("Recurring task failed", { error });
     return Response.json({ error: "server_error" }, { status: 500 });

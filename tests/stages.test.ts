@@ -19,6 +19,7 @@ import type { Application } from "../lib/stages/applications.ts";
 import { CvError, deleteCv, readCv, saveCv } from "../lib/stages/cv.ts";
 import { addBlockedPeriod, deleteBlockedPeriod, listPeriods, listPublicPeriods } from "../lib/stages/periods.ts";
 import { addQuestion, deleteQuestion, listQuestions, moveQuestion, updateQuestion } from "../lib/stages/questions.ts";
+import { deleteExpiredApplications } from "../lib/stages/retention.ts";
 import { fillTemplate, getTemplates, saveTemplate } from "../lib/stages/templates.ts";
 import { computeAge, isOverlapping, listStepFields, readApplication, summariseQuestions, validateApplication } from "../lib/stages/validation.ts";
 import type { ApplicationFields, FieldErrors, Question } from "../lib/stages/validation.ts";
@@ -224,6 +225,52 @@ test("only real CVs are stored, under a random private name", async () => {
   assert.equal(await readCv(directory, "../../../../etc/passwd"), null);
   await deleteCv(directory, stored.filename);
   assert.equal(await readCv(directory, stored.filename), null);
+});
+
+test("applications are erased with their CVs once their time is over", async () => {
+  const env = { STAGES_CV_DIR: directory };
+  const add = async (status: string, endDate: string, rejectedOn: string | null = null): Promise<{ id: number; filename: string }> => {
+    const cv = await saveCv(directory, new File(["%PDF-1.4 test"], "cv.pdf"));
+    const id: number = await createApplication(pool, { ...FIELDS, startDate: "2025-01-01", endDate }, cv, null);
+    await pool.query("UPDATE applications SET status = ?, rejected_on = ? WHERE id = ?", [status, rejectedOn, id]);
+    return { id, filename: cv.filename };
+  };
+  const expired = [
+    await add("rejected", "2027-12-01", "2026-07-10"), await add("pending", "2026-07-10"), await add("accepted", "2026-01-10"),
+  ];
+  const kept = [
+    await add("rejected", "2025-02-01", "2026-07-11"), await add("pending", "2026-07-11"), await add("accepted", "2026-01-11"),
+  ];
+  // A CV that is already missing does not keep its application
+  await deleteCv(directory, expired[0].filename);
+
+  // Without the folder, nothing with a CV is erased and the next run tries again
+  assert.deepEqual(await deleteExpiredApplications(pool, TODAY, {}), { deleted: 0, failed: 3 });
+  assert.deepEqual(await deleteExpiredApplications(pool, TODAY, env), { deleted: 3, failed: 0 });
+  assert.deepEqual(await deleteExpiredApplications(pool, TODAY, env), { deleted: 0, failed: 0 });
+  for (const { id, filename } of expired) {
+    assert.equal(await getApplication(pool, id), null);
+    assert.equal(await readCv(directory, filename), null);
+  }
+  for (const { id, filename } of kept) {
+    assert.ok(await getApplication(pool, id));
+    assert.ok(await readCv(directory, filename));
+  }
+});
+
+test("only a refusal has a date, and refusing again keeps the first one", async () => {
+  const id: number = await createApplication(pool, FIELDS, null, null);
+  const readDate = async (): Promise<string | null> => {
+    const [rows] = await pool.query<RowDataPacket[]>("SELECT rejected_on FROM applications WHERE id = ?", [id]);
+    return rows[0].rejected_on;
+  };
+  await setApplicationStatus(pool, id, "rejected");
+  assert.ok(await readDate());
+  await pool.query("UPDATE applications SET rejected_on = '2026-01-01' WHERE id = ?", [id]);
+  await setApplicationStatus(pool, id, "rejected");
+  assert.equal(await readDate(), "2026-01-01");
+  await setApplicationStatus(pool, id, "pending");
+  assert.equal(await readDate(), null);
 });
 
 test("templates are filled once and survive another migration", async () => {

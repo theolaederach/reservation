@@ -4,6 +4,7 @@ import type { ListPage } from "../admin/pages.ts";
 import { AdminError } from "../admin/forms.ts";
 import { withLock } from "../db/lock.ts";
 import type { Tone } from "../tone.ts";
+import { farmToday } from "../booking/time.ts";
 import type { StoredCv } from "./cv.ts";
 import { findConflicts } from "./periods.ts";
 import type { Period } from "./periods.ts";
@@ -221,7 +222,11 @@ export async function setApplicationStatus(
       const found: Period[] = await findConflicts(connection, application);
       if (found.length > 0) return found;
     }
-    await connection.query("UPDATE applications SET status = ? WHERE id = ?", [status, id]);
+    // Refusing twice keeps the first date, any other status erases it
+    await connection.query(
+      "UPDATE applications SET status = ?, rejected_on = IF(? = 'rejected', COALESCE(rejected_on, ?), NULL) WHERE id = ?",
+      [status, status, farmToday(new Date()), id],
+    );
     return [];
   });
   if (conflicts === null) throw new AdminError("Un autre changement est en cours. Réessayez dans un instant.");
