@@ -4,6 +4,8 @@ import { useState, useTransition } from "react";
 import { prepareVoucher } from "@/app/bons/actions";
 import { AdultNotice } from "@/components/adult-notice";
 import { PartyPicker } from "@/components/party-picker";
+import { isBlocked, RemainingSteps } from "@/components/remaining-steps";
+import type { Step } from "@/components/remaining-steps";
 import { hasEnoughAdults } from "@/lib/booking/adults";
 import type { AdultRule } from "@/lib/booking/adults";
 import { countPeople, getQuotes } from "@/lib/booking/pricing";
@@ -40,6 +42,11 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
   const quotes: Quote[] = activity ? getQuotes(activity.rates, party) : [];
   const quote: Quote | undefined =
     quotes.find((item) => item.durationMinutes === wantedDuration) ?? quotes.find((item) => item.isDefault) ?? quotes[0];
+  // The button only shows with a price, so nothing else can be missing
+  const hasAdults: boolean = !activity || hasEnoughAdults(party, activity.adultRule);
+  const steps: Step[] = [
+    { id: "adults", done: "Adultes en nombre suffisant", todo: hasAdults ? null : "Ajoutez des adultes : il en manque pour ce groupe." },
+  ];
   const titleStyle: string = "font-heading text-xl font-semibold";
 
   const changeActivity = (nextSlug: string): void => {
@@ -104,9 +111,10 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
           <div className="border-t-2 border-bark pt-5">
             <p className="flex items-baseline justify-between gap-2"><span>Prix du bon</span><strong className="text-2xl">{formatPrice(quote.priceCents)}</strong></p>
             {error && <p role="alert" className="mt-3 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{error}</p>}
-            <button type="button" disabled={isPending || !activity || !hasEnoughAdults(party, activity.adultRule)} onClick={submit} className="pressable mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
+            <button type="button" disabled={isPending || isBlocked(steps)} aria-describedby="voucher-steps" onClick={submit} className="pressable mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
               {isPending ? "Un instant…" : "Continuer"}
             </button>
+            <RemainingSteps id="voucher-steps" steps={steps} />
           </div>
         </>
       )}

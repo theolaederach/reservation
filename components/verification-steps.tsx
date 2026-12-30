@@ -4,6 +4,8 @@ import Link from "next/link";
 import { useActionState, useState, useTransition } from "react";
 import { FormField as Field, INPUT_STYLE } from "@/components/form-field";
 import { GroupFields } from "@/components/group-fields";
+import { isBlocked, RemainingSteps } from "@/components/remaining-steps";
+import type { Step } from "@/components/remaining-steps";
 import { normaliseContact, validateContact } from "@/lib/booking/contact";
 import type { ContactErrors, ContactFields } from "@/lib/booking/contact";
 import { EMPTY_GROUP, isInvoiced } from "@/lib/booking/groups";
@@ -75,6 +77,9 @@ function ContactForm({
     { errors: {}, message: "", values: { ...initial, group: group.details ?? EMPTY_GROUP, newsletter: false, terms: false } },
   );
   const [hasAccepted, setHasAccepted] = useState<boolean>(false);
+  const steps: Step[] = [
+    { id: "terms", done: "Conditions acceptées", todo: hasAccepted ? null : "Acceptez les conditions de réservation pour continuer." },
+  ];
   const { values } = state;
   const errors: ContactState["errors"] = { ...state.errors, ...checked };
   const errorProps = (id: keyof ContactState["errors"]) =>
@@ -152,10 +157,10 @@ function ContactForm({
       </div>
 
       {state.message && <p role="alert" className="appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{state.message}</p>}
-      {!hasAccepted && <p id="terms-hint" className="text-sm">Acceptez les conditions de réservation pour continuer.</p>}
-      <button type="submit" disabled={isPending || !hasAccepted} aria-describedby={hasAccepted ? undefined : "terms-hint"} className={BUTTON_STYLE}>
+      <button type="submit" disabled={isPending || isBlocked(steps)} aria-describedby="terms-steps" className={BUTTON_STYLE}>
         {isPending ? "Envoi…" : "Continuer"}
       </button>
+      <RemainingSteps id="terms-steps" steps={steps} />
     </form>
   );
 }
