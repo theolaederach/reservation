@@ -58,7 +58,7 @@ export function buildGroupConfirmationMail(reservation: Reservation, invoice: In
     ],
     invoice ? [...facts, ...listInvoiceFacts(invoice)] : facts,
     [
-      `Adresse : ${FARM.street}, ${FARM.city}`,
+      `Adresse : ${FARM.street}, ${FARM.cityLabel}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
       ...(invoice ? ["Si le nombre d'enfants change, prévenez-nous : nous vous enverrons une facture corrigée. Attendez la visite pour payer si vous n'êtes pas sûr."] : []),
       "Pour déplacer ou annuler la visite, contactez la ferme. L'annulation est gratuite jusqu'à 7 jours avant.",

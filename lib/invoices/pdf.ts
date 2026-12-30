@@ -39,7 +39,7 @@ export async function buildInvoicePdf(invoice: Invoice): Promise<Buffer> {
 
   doc.rect(0, 0, 595.28, 10).fill(MEADOW);
   doc.image(path.join(process.cwd(), "assets/vouchers/logo.png"), LEFT, 32, { fit: [130, 48] });
-  write([invoice.creditor, FARM.name, FARM.street, FARM.city, FARM.phone, FARM.email].join("\n"), LEFT, 92, 230, "text", 9);
+  write([invoice.creditor, FARM.name, FARM.street, FARM.cityLabel, FARM.phone, FARM.email].join("\n"), LEFT, 92, 230, "text", 9);
   write([
     debtor.organisation, debtor.street, `${debtor.postalCode} ${debtor.city}`,
     ...(debtor.reference ? [`Référence : ${debtor.reference}`] : []),

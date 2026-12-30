@@ -1,11 +1,64 @@
 import type { Metadata } from "next";
-import { FARM } from "@/lib/farm";
-import { VALIDITY_YEARS } from "@/lib/vouchers/purchase";
+import { formatDate } from "@/lib/format";
+import { LEGAL_UPDATED_ON, PRIVACY, TERMS } from "@/lib/legal";
+import type { LegalBlock, LegalSection } from "@/lib/legal";
 
-export const metadata: Metadata = { title: "Conditions et confidentialité", robots: { index: false } };
+export const metadata: Metadata = { title: "Conditions et confidentialité" };
 
 /**
- * Rules of the vouchers, and a placeholder until the farm validates the rest of docs/legal.md.
+ * One paragraph, list or table of the legal texts.
+ *
+ * Args :
+ * block (LegalBlock): content to show.
+ *
+ * Return :
+ * The matching element (JSX.Element)
+ */
+function Block({ block }: { block: LegalBlock }) {
+  if (block.kind === "text") return <p>{block.text}</p>;
+  if (block.kind === "list") {
+    return <ul className="list-disc space-y-2 pl-5">{block.items.map((item) => <li key={item}>{item}</li>)}</ul>;
+  }
+  return (
+    <table className="w-full text-left text-sm">
+      <thead>
+        <tr>{block.head.map((cell) => <th key={cell} scope="col" className="border-b-2 border-bark py-2 pr-4">{cell}</th>)}</tr>
+      </thead>
+      <tbody>
+        {block.rows.map((row) => (
+          <tr key={row[0]}>{row.map((cell, index) => <td key={index} className="border-b border-bark/20 py-2 pr-4 align-top">{cell}</td>)}</tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/**
+ * One of the two legal texts, with its numbered sections.
+ *
+ * Args :
+ * title (string): title of the text.
+ * sections (LegalSection[]): sections in reading order.
+ *
+ * Return :
+ * The text (JSX.Element)
+ */
+function LegalText({ title, sections }: { title: string; sections: LegalSection[] }) {
+  return (
+    <section className="mt-6 rounded-lg bg-white p-6 shadow-xl">
+      <h2 className="text-2xl font-semibold">{title}</h2>
+      {sections.map((section, index) => (
+        <section key={section.id} id={section.id} className="mt-6 space-y-3">
+          <h3 className="text-lg font-semibold">{index + 1}. {section.title}</h3>
+          {section.blocks.map((block, position) => <Block key={position} block={block} />)}
+        </section>
+      ))}
+    </section>
+  );
+}
+
+/**
+ * Terms of the reservations and privacy policy. The texts are in lib/legal.ts.
  *
  * Return :
  * The page (JSX.Element)
@@ -14,24 +67,9 @@ export default function ConditionsPage() {
   return (
     <div className="mx-auto max-w-2xl px-4 py-16">
       <h1 className="text-4xl font-semibold text-bark-dark">Conditions et confidentialité</h1>
-      <p className="mt-6 rounded-lg bg-white p-6 shadow-xl">
-        Site en développement : les autres textes sont en cours de validation par la ferme. Pour toute question, écrivez à{" "}
-        <a className="underline" href={`mailto:${FARM.email}`}>{FARM.email}</a>.
-      </p>
-      <section id="bons" className="mt-6 rounded-lg bg-white p-6 shadow-xl">
-        <h2 className="text-2xl font-semibold">Bons</h2>
-        <ul className="mt-4 list-disc space-y-2 pl-5">
-          <li>Un bon est valable {VALIDITY_YEARS} ans dès son achat. L&apos;activité doit avoir lieu avant cette échéance.</li>
-          <li>Un bon s&apos;utilise en une seule fois, pour une seule réservation. Si l&apos;activité choisie coûte moins que le bon, la différence n&apos;est pas rendue.</li>
-          <li>Il est possible d&apos;ajouter des personnes ou du temps lors de la réservation, en payant la différence.</li>
-          <li><strong>Les bons ne sont pas remboursés.</strong></li>
-          <li>
-            L&apos;activité peut être changée jusqu&apos;au jour même, si la nouvelle activité a la même valeur que le bon et selon
-            les disponibilités. Il faut prévenir la ferme avant la visite, par courriel ou par message ({FARM.phone}).
-          </li>
-          <li>Le code donne droit au bon : la première personne qui le saisit peut l&apos;utiliser. Gardez-le en lieu sûr.</li>
-        </ul>
-      </section>
+      <LegalText title="Conditions de réservation" sections={TERMS} />
+      <LegalText title="Politique de confidentialité" sections={PRIVACY} />
+      <p className="mt-6 text-sm">Dernière mise à jour : {formatDate(LEGAL_UPDATED_ON)}</p>
     </div>
   );
 }

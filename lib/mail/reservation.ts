@@ -194,7 +194,7 @@ export function buildConfirmationMail(
     intro,
     listFacts(reservation, isDue ? "À payer sur place" : undefined),
     [
-      `Adresse : ${FARM.street}, ${FARM.city}`,
+      `Adresse : ${FARM.street}, ${FARM.cityLabel}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
       `Vous pouvez déplacer votre réservation une fois, jusqu'à ${moveNoticeHours} h avant l'activité. Ensuite, ou en cas d'absence, le montant n'est pas remboursé${reservation.voucher ? " et le bon est perdu" : ""}.`,
       ...explainActivityChange(reservation),
@@ -228,7 +228,7 @@ export function buildReminderMail(
     [`Bonjour ${reservation.contact?.name ?? ""},`, "Votre activité à la ferme approche. Voici un rappel de votre réservation."],
     listFacts(reservation, isDue ? "À payer sur place" : "Montant de la réservation"),
     [
-      `Adresse : ${FARM.street}, ${FARM.city}`,
+      `Adresse : ${FARM.street}, ${FARM.cityLabel}`,
       "Prévoyez des vêtements adaptés à la météo et des chaussures fermées.",
       ...(canMove ? [`Vous pouvez encore déplacer votre réservation, jusqu'à ${moveNoticeHours} h avant l'activité.`] : []),
       ...explainActivityChange(reservation),

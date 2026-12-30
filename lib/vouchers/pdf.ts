@@ -136,7 +136,7 @@ function drawBack(doc: Document): void {
   const text: TextStyle = { font: "text", size: 11.5, minSize: 8 };
   writeText(doc, "CONTACT", { ...stub, y: 172 }, label);
   writeText(doc, FARM.owner, { ...stub, y: 190 }, { ...text, font: "bold", size: 13 });
-  writeText(doc, `${FARM.street}\n${FARM.city}`, { ...stub, y: 212 }, text);
+  writeText(doc, `${FARM.street}\n${FARM.cityLabel}`, { ...stub, y: 212 }, text);
   writeText(doc, FARM.phone, { ...stub, y: 256 }, { ...text, font: "bold" });
   writeText(doc, FARM.email, { ...stub, y: 275 }, text);
   writeText(doc, "À LA FERME", { ...stub, y: 336 }, label);

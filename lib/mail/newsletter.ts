@@ -24,7 +24,7 @@ export function buildNewsletterMail(
   const query: string | null = userId === null ? null : unsubscribeQuery(userId);
   const unsubscribeUrl: string = appUrl(query ? `/newsletter/desinscription?${query}` : "/newsletter");
   const paragraphs: string[] = body.split(/\n{2,}/).map((text) => text.trim()).filter(Boolean);
-  const signature: string = `${FARM.name}, ${FARM.street}, ${FARM.city}`;
+  const signature: string = `${FARM.name}, ${FARM.street}, ${FARM.cityLabel}`;
   const reason: string = "Vous recevez ce message car cette adresse est inscrite à la newsletter de la ferme.";
 
   const photo: string = photoId
