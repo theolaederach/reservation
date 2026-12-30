@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { bookSlot } from "@/app/reservation/actions";
 import { forgetVoucher } from "@/app/bons/actions";
 import { AdultNotice } from "@/components/adult-notice";
@@ -12,6 +12,8 @@ import { hasEnoughAdults } from "@/lib/booking/adults";
 import type { AdultRule } from "@/lib/booking/adults";
 import { getMaxOptions, isGroupPartyValid, isInvoiced } from "@/lib/booking/groups";
 import type { Audience } from "@/lib/booking/groups";
+import { canAddOption, GIFTS, isProgrammeComplete, listOffered, listProgrammes } from "@/lib/booking/programmes";
+import type { Formula, Gift } from "@/lib/booking/programmes";
 import { countPeople, getQuotes } from "@/lib/booking/pricing";
 import type { Party, Quote, Rate } from "@/lib/booking/pricing";
 import { SESSION_START } from "@/lib/booking/sessions";
@@ -30,6 +32,8 @@ type Props = {
   groupNote: string | null;
   rates: Rate[];
   options: ActivityOption[];
+  // What each duration offers, empty when nothing depends on it
+  formulas: Formula[];
   ageBands: AgeBand[];
   excludedBands: AgeBand[];
   // Babies are welcome but never declared
@@ -63,6 +67,28 @@ function getInitialParty(voucher: VoucherOffer | null, ageBands: AgeBand[]): Par
 }
 
 /**
+ * Explain how to fill a programme.
+ *
+ * Args :
+ * formula (Formula): formula of the chosen duration.
+ * programmes (number[][]): complete programmes of the formula.
+ * offered (ActivityOption[]): choices of the formula.
+ *
+ * Return :
+ * The explanation in French (string)
+ */
+function describeChoice(formula: Formula, programmes: number[][], offered: ActivityOption[]): string {
+  const alone: string[] = offered
+    .filter((option) => programmes.some((programme) => programme.length === 1 && programme[0] === option.id))
+    .map((option) => option.label);
+  const size: number = formula.requiredOptions ?? 1;
+  if (size === 1) return "Choisissez 1 activité, sans supplément.";
+  const start: string = `Choisissez ${formatCount(size, "activité")}, sans supplément.`;
+  if (alone.length === 0) return start;
+  return `${start} ${alone.length > 1 ? "Ces activités remplissent chacune" : "Cette activité remplit"} toute la durée à elle seule : ${alone.join(", ")}.`;
+}
+
+/**
  * Booking form: group, duration, programme, then day and time.
  *
  * Args :
@@ -71,10 +97,11 @@ function getInitialParty(voucher: VoucherOffer | null, ageBands: AgeBand[]): Par
  * Return :
  * The form (JSX.Element)
  */
-export function BookingForm({ slug, audience, adultRule, groupNote, rates, options, ageBands, excludedBands, acceptsBabies, advisedAge, adultsInfo, initialDuration, today, voucher }: Props) {
+export function BookingForm({ slug, audience, adultRule, groupNote, rates, options, formulas, ageBands, excludedBands, acceptsBabies, advisedAge, adultsInfo, initialDuration, today, voucher }: Props) {
   const [party, setParty] = useState<Party>(() => getInitialParty(voucher, ageBands));
   const [wantedDuration, setWantedDuration] = useState<number | null>(voucher?.durationMinutes ?? initialDuration);
   const [optionIds, setOptionIds] = useState<number[]>([]);
+  const [gift, setGift] = useState<Gift | null>(null);
   const [slot, setSlot] = useState<{ date: string | null; start: number | null }>({ date: null, start: null });
   const [message, setMessage] = useState<string>("");
   const [refreshKey, setRefreshKey] = useState<number>(0);
@@ -92,12 +119,38 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
   const packageRate: Rate | undefined = rates.find((rate) => rate.includedAdults > 0);
   // Several families share the same date, so there is no time to choose
   const familyRate: Rate | undefined = rates.find((rate) => rate.family);
+  const formula: Formula | undefined = formulas.find((item) => item.durationMinutes === quote?.durationMinutes);
+  // Null when every choice goes with the others
+  const programmes: number[][] | null = useMemo(
+    () => (formula && formula.requiredOptions !== null ? listProgrammes(formula) : null), [formula],
+  );
+  const offered: ActivityOption[] = formula && programmes ? options.filter((option) => listOffered(formula).includes(option.id)) : options;
+  const isProgrammeReady: boolean = !formula || !programmes || isProgrammeComplete(formula, optionIds);
+  const endsAtClosing: boolean = options.some((option) => option.endsAtClosing && optionIds.includes(option.id));
+  const needsGift: boolean = Boolean(formula?.offersGift) && gift === null;
   const maxOptions: number = (quote && getMaxOptions(rates, quote.durationMinutes)) ?? options.length;
   const hasTooManyOptions: boolean = optionIds.length > maxOptions;
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
   const split: VoucherSplit | null = voucher && quote ? splitPrice(quote.priceCents, getCreditCents(voucher, rates)) : null;
   const isReady: boolean = quote !== undefined && slot.date !== null && slot.start !== null && !needsOption && !hasTooManyOptions
+    && isProgrammeReady && !needsGift
     && (isGroup ? isGroupPartyValid(party, adultRule.childrenPerAdult) : hasEnoughAdults(party, adultRule));
+
+  // A programme only suits the duration it was chosen for
+  const clearProgramme = (): void => {
+    if (formulas.length === 0) return;
+    setOptionIds([]);
+    setGift(null);
+  };
+
+  const toggleOption = (option: ActivityOption, isChecked: boolean): void => {
+    setOptionIds(isChecked ? [...optionIds, option.id] : optionIds.filter((id) => id !== option.id));
+    // This choice changes the possible start times
+    if (option.endsAtClosing) setSlot({ date: null, start: null });
+  };
+
+  const canCheck = (option: ActivityOption): boolean =>
+    programmes ? canAddOption(programmes, optionIds, option.id) : optionIds.length < maxOptions;
 
   const changeParty = (next: Party): void => {
     const nextQuotes: Quote[] = getQuotes(rates, next);
@@ -107,6 +160,7 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
       nextQuotes[0];
     // Start times depend on the duration, and free seats on the group, so a change clears the slot
     if (familyRate || nextQuote?.durationMinutes !== quote?.durationMinutes) setSlot({ date: null, start: null });
+    if (nextQuote?.durationMinutes !== quote?.durationMinutes) clearProgramme();
     setParty(next);
   };
 
@@ -118,7 +172,7 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
   const submit = (): void => {
     if (!quote || slot.date === null || slot.start === null) return;
     const choice = {
-      slug, date: slot.date, startMinute: slot.start, durationMinutes: quote.durationMinutes, party, optionIds,
+      slug, date: slot.date, startMinute: slot.start, durationMinutes: quote.durationMinutes, party, optionIds, gift,
       usesVoucher: voucher !== null,
     };
     startTransition(async () => {
@@ -218,6 +272,7 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
                       checked={item.durationMinutes === quote.durationMinutes}
                       onChange={() => {
                         setWantedDuration(item.durationMinutes);
+                        clearProgramme();
                         setSlot({ date: null, start: null });
                       }}
                     />
@@ -230,6 +285,7 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
                 <p className="mt-2 text-sm">La durée de {formatDuration(wantedDuration)} n&apos;est pas proposée pour ce groupe.</p>
               )}
               {notice && <p className="mt-2 text-sm">{notice}</p>}
+              {formula?.info && <p className="mt-3 rounded-md bg-meadow-light p-3 text-sm">{formula.info}</p>}
             </fieldset>
           )}
 
@@ -237,8 +293,9 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
             <fieldset className="appear">
               <legend className={titleStyle}>Votre programme</legend>
               <p className="mt-1 text-sm">
-                {maxOptions < options.length ? `Choisissez jusqu'à ${formatCount(maxOptions, "activité")}.` : "Choisissez une ou plusieurs activités."}{" "}
-                Elles se partagent la durée choisie, sans supplément.
+                {formula && programmes
+                  ? describeChoice(formula, programmes, offered)
+                  : `${maxOptions < options.length ? `Choisissez jusqu'à ${formatCount(maxOptions, "activité")}.` : "Choisissez une ou plusieurs activités."} Elles se partagent la durée choisie, sans supplément.`}
               </p>
               {hasTooManyOptions && (
                 <p role="alert" className="mt-2 text-sm font-bold text-red-900">
@@ -246,20 +303,41 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
                 </p>
               )}
               <div className="mt-3 space-y-2">
-                {options.map((option) => (
-                  <label key={option.id} className="flex cursor-pointer items-center gap-3 py-1">
+                {offered.map((option) => (
+                  <label key={option.id} className="flex cursor-pointer items-center gap-3 py-1 has-disabled:cursor-default has-disabled:opacity-50">
                     <input
                       type="checkbox"
                       className="size-5 accent-bark"
                       checked={optionIds.includes(option.id)}
-                      disabled={!optionIds.includes(option.id) && optionIds.length >= maxOptions}
-                      onChange={(event) =>
-                        setOptionIds(
-                          event.target.checked ? [...optionIds, option.id] : optionIds.filter((id) => id !== option.id),
-                        )
-                      }
+                      disabled={!optionIds.includes(option.id) && !canCheck(option)}
+                      onChange={(event) => toggleOption(option, event.target.checked)}
                     />
                     {option.label}
+                  </label>
+                ))}
+              </div>
+              {programmes && offered.some((option) => !optionIds.includes(option.id) && !canCheck(option)) && (
+                <p className="mt-2 text-sm">
+                  {isProgrammeReady ? "Votre programme est complet." : "Les activités grisées ne vont pas avec votre choix."} Décochez une activité pour en changer.
+                </p>
+              )}
+              {offered.filter((option) => option.endsAtClosing).map((option) => (
+                <p key={option.id} className="mt-2 text-sm">
+                  {option.label} : uniquement le soir. Seuls les créneaux qui se terminent à la fermeture de la ferme sont alors proposés.
+                </p>
+              ))}
+            </fieldset>
+          )}
+
+          {formula?.offersGift && (
+            <fieldset className="appear">
+              <legend className={titleStyle}>Le cadeau des enfants</legend>
+              <p className="mt-1 text-sm">Chaque enfant repart avec ce cadeau. Vous pourrez encore changer d&apos;avis sur place.</p>
+              <div className="mt-3 space-y-2">
+                {(Object.keys(GIFTS) as Gift[]).map((code) => (
+                  <label key={code} className="flex cursor-pointer items-center gap-3 py-1">
+                    <input type="radio" name="gift" className="size-5 accent-bark" checked={gift === code} onChange={() => setGift(code)} />
+                    {GIFTS[code]}
                   </label>
                 ))}
               </div>
@@ -275,6 +353,7 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
                 <SlotCalendar
                   slug={slug}
                   durationMinutes={quote.durationMinutes}
+                  endsAtClosing={endsAtClosing}
                   today={today}
                   refreshKey={refreshKey}
                   date={slot.date}
@@ -307,6 +386,8 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
               </>
             )}
             {needsOption && slot.start !== null && <p className="mt-2 text-sm">Choisissez au moins une activité dans votre programme.</p>}
+            {!needsOption && !isProgrammeReady && slot.start !== null && <p className="mt-2 text-sm">Complétez votre programme : il manque une activité.</p>}
+            {needsGift && slot.start !== null && <p className="mt-2 text-sm">Choisissez le cadeau des enfants.</p>}
             {message && <p role="alert" className="mt-3 appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
             <button
               type="button"

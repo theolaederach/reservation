@@ -44,7 +44,7 @@ async function getMoveAvailability(publicId: string, month: string, now: Date): 
   const { activityId, startMinute, endMinute, rescheduleUntil, status } = reservation;
   const dates: string[] = datesOfMonth(month).filter((date) => rescheduleUntil === null || date <= rescheduleUntil);
   const days: Record<string, number[]> = await getAvailability(
-    getPool(), activityId, dates, endMinute - startMinute, now, reservation.id,
+    getPool(), activityId, dates, endMinute - startMinute, now, reservation.id, 1, reservation.endsAtClosing,
   );
   if (status === "confirmed" && days[reservation.date]) {
     // The current slot is not a new date
@@ -58,7 +58,7 @@ async function getMoveAvailability(publicId: string, month: string, now: Date): 
  * Give the free start times of a month.
  *
  * Args :
- * request (NextRequest): query with month as "YYYY-MM", then slug and duration in minutes, or the reservation to move.
+ * request (NextRequest): query with month as "YYYY-MM", then slug, duration in minutes and closing=1 to finish as the farm closes, or the reservation to move.
  *
  * Return :
  * The start times per date and the shared sessions, as JSON (Promise<Response>)
@@ -80,7 +80,7 @@ export async function GET(request: NextRequest): Promise<Response> {
       return Response.json({ error: "invalid_activity" }, { status: 400 });
     }
     const days: Record<string, number[]> = await getAvailability(
-      getPool(), activity.id, datesOfMonth(month), duration, now,
+      getPool(), activity.id, datesOfMonth(month), duration, now, 0, 1, query.get("closing") === "1",
     );
     return Response.json({ days, sessions: await getMonthSessions(month, now) }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

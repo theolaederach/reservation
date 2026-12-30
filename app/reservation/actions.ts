@@ -2,6 +2,8 @@
 
 import { redirect } from "next/navigation";
 import { BookingError } from "@/lib/booking/errors";
+import { isGift } from "@/lib/booking/programmes";
+import type { Gift } from "@/lib/booking/programmes";
 import { AGE_CODES } from "@/lib/booking/pricing";
 import type { Party } from "@/lib/booking/pricing";
 import { createHold, releaseHold } from "@/lib/booking/reservations";
@@ -19,6 +21,7 @@ export type SlotChoice = {
   durationMinutes: number;
   party: Party;
   optionIds: number[];
+  gift: Gift | null;
   // True when the form showed a price with the voucher
   usesVoucher: boolean;
 };
@@ -45,6 +48,7 @@ function isSlotChoice(value: unknown): value is SlotChoice {
     typeof choice.usesVoucher === "boolean" &&
     Array.isArray(choice.optionIds) &&
     choice.optionIds.every(Number.isInteger) &&
+    (choice.gift === null || isGift(choice.gift)) &&
     typeof party === "object" &&
     party !== null &&
     AGE_CODES.every((code) => Number.isInteger(party[code]))
@@ -80,7 +84,7 @@ export async function bookSlot(choice: SlotChoice): Promise<string> {
       if (error.code === "session_full") return "Il ne reste plus assez de places ce samedi. Choisissez une autre date.";
       return error.code === "slot_unavailable"
         ? "Ce créneau vient d'être pris. Choisissez une autre heure."
-        : "Cette réservation n'est pas possible. Vérifiez votre groupe et la durée.";
+        : "Cette réservation n'est pas possible. Vérifiez votre groupe, la durée et le programme.";
     }
     logger.error("Hold creation failed", { error, slug: choice.slug, date: choice.date });
     return "Le créneau n'a pas pu être bloqué. Réessayez dans quelques instants.";

@@ -6,7 +6,10 @@ import type { AdultRule } from "../booking/adults.ts";
 import type { Audience } from "../booking/groups.ts";
 import type { AgeCode, Rate } from "../booking/pricing.ts";
 import { AGE_CODES } from "../booking/pricing.ts";
-import { getRates, toAdultRule, toExcludedAges } from "../booking/reservations.ts";
+import { listOffered, listProgrammes, MAX_REQUIRED_OPTIONS } from "../booking/programmes.ts";
+import type { Formula } from "../booking/programmes.ts";
+import { getFormulas, getRates, toAdultRule, toExcludedAges } from "../booking/reservations.ts";
+import type { ActivityOption } from "../content/activities.ts";
 import { withTransaction } from "../db/pool.ts";
 import { formatDuration } from "../format.ts";
 import { getInvoiceAccount } from "../invoices/invoices.ts";
@@ -39,7 +42,9 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
   adultRule: AdultRule;
   groupNote: string;
   rates: Rate[];
-  optionLabels: string[];
+  options: ActivityOption[];
+  // One per duration, even when nothing was set for it
+  formulas: Formula[];
   excludedAges: AgeCode[];
   advisedAge: number | null;
 };
@@ -78,10 +83,12 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
   const row: RowDataPacket | undefined = rows[0];
   if (!row) return null;
   const [options] = await db.query<RowDataPacket[]>(
-    "SELECT label FROM activity_options WHERE activity_id = ? AND is_active ORDER BY position, id",
+    "SELECT id, label, ends_at_closing FROM activity_options WHERE activity_id = ? AND is_active ORDER BY position, id",
     [id],
   );
   const rates: Rate[] = await getRates(db, id);
+  const formulas: Formula[] = await getFormulas(db, id);
+  const durations: number[] = [...new Set(rates.map((rate) => rate.durationMinutes))].sort((a, b) => a - b);
   return {
     id, slug: row.slug, title: row.title, summary: row.summary, description: row.description,
     priceNote: row.price_note ?? "", photoUrl: row.photo_url, position: row.position,
@@ -89,7 +96,10 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
     isSession: row.session_capacity !== null,
     audience: row.audience, minNoticeHours: row.min_notice_hours, adultRule: toAdultRule(row), groupNote: row.group_note ?? "",
     rates: rates.sort((a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes),
-    optionLabels: options.map((option) => option.label),
+    options: options.map((option) => ({ id: option.id, label: option.label, endsAtClosing: Boolean(option.ends_at_closing) })),
+    formulas: durations.map((durationMinutes) =>
+      formulas.find((formula) => formula.durationMinutes === durationMinutes)
+        ?? { durationMinutes, requiredOptions: null, info: null, offersGift: false, pairs: [] }),
     excludedAges: toExcludedAges(row),
     advisedAge: row.advised_age,
   };
@@ -441,6 +451,79 @@ export async function saveOptions(pool: Pool, id: number, labels: string[]): Pro
       } else {
         await connection.query("UPDATE activity_options SET is_active = TRUE, position = ? WHERE id = ?", [index + 1, optionId]);
       }
+    }
+  });
+}
+
+/**
+ * Check that every choice of a formula can be booked.
+ *
+ * Args :
+ * formula (Formula): formula to check.
+ * labels (Map<number, string>): active choices of the activity.
+ *
+ * Return :
+ * Nothing, a mistake throws an AdminError (void)
+ */
+function validateFormula(formula: Formula, labels: Map<number, string>): void {
+  const duration: string = formatDuration(formula.durationMinutes);
+  const { requiredOptions: size } = formula;
+  if (formula.info !== null && formula.info.length > 300) throw new AdminError(`${duration} : le texte dépasse 300 caractères.`);
+  if (!formula.pairs.flat().every((id) => labels.has(id))) {
+    throw new AdminError("Le programme a changé entre-temps. Rechargez la page.");
+  }
+  if (size === null) {
+    if (formula.pairs.length > 0) throw new AdminError(`${duration} : indiquez le nombre d'activités, ou décochez toute la grille.`);
+    return;
+  }
+  if (!(Number.isInteger(size) && size >= 1 && size <= MAX_REQUIRED_OPTIONS)) {
+    throw new AdminError(`${duration} : le nombre d'activités va de 1 à ${MAX_REQUIRED_OPTIONS}.`);
+  }
+  const programmes: number[][] = listProgrammes(formula);
+  if (programmes.length === 0) throw new AdminError(`${duration} : la grille ne permet aucun programme complet.`);
+  // A ticked choice that never completes a programme would only confuse the customer
+  const useless: number | undefined = listOffered(formula).find((id) => !programmes.some((programme) => programme.includes(id)));
+  if (useless !== undefined) {
+    throw new AdminError(`${duration} : « ${labels.get(useless)} » ne fait partie d'aucun programme de ${size} activités. Cochez d'autres cases ou retirez-la.`);
+  }
+}
+
+/**
+ * Replace the formulas of an activity: programmes allowed, text and gift of each duration.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * id (number): activity to change.
+ * formulas (Formula[]): one formula per duration.
+ * closingIds (number[]): choices that must finish when the farm closes.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveProgrammes(pool: Pool, id: number, formulas: Formula[], closingIds: number[]): Promise<void> {
+  await withTransaction(pool, async (connection) => {
+    await lockActivity(connection, id);
+    const [options] = await connection.query<RowDataPacket[]>(
+      "SELECT id, label FROM activity_options WHERE activity_id = ? AND is_active", [id],
+    );
+    const labels: Map<number, string> = new Map(options.map((option) => [option.id, option.label]));
+    for (const formula of formulas) validateFormula(formula, labels);
+
+    // The pairs are deleted with their formula
+    await connection.query("DELETE FROM activity_formulas WHERE activity_id = ?", [id]);
+    for (const { durationMinutes, requiredOptions, info, offersGift, pairs } of formulas) {
+      await connection.query(
+        "INSERT INTO activity_formulas (activity_id, duration_minutes, required_options, info, offers_gift) VALUES (?, ?, ?, ?, ?)",
+        [id, durationMinutes, requiredOptions, info || null, offersGift],
+      );
+      if (pairs.length === 0) continue;
+      await connection.query(
+        "INSERT IGNORE INTO option_pairs (activity_id, duration_minutes, first_option_id, second_option_id) VALUES ?",
+        [pairs.map(([a, b]) => [id, durationMinutes, Math.min(a, b), Math.max(a, b)])],
+      );
+    }
+    for (const option of options) {
+      await connection.query("UPDATE activity_options SET ends_at_closing = ? WHERE id = ?", [closingIds.includes(option.id), option.id]);
     }
   });
 }

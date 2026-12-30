@@ -2,8 +2,9 @@ import type { RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
 import type { AdultRule } from "../booking/adults.ts";
 import type { Audience } from "../booking/groups.ts";
+import type { Formula } from "../booking/programmes.ts";
 import type { AgeCode, Rate } from "../booking/pricing.ts";
-import { getRates, toAdultRule, toExcludedAges } from "../booking/reservations.ts";
+import { getFormulas, getRates, toAdultRule, toExcludedAges } from "../booking/reservations.ts";
 import type { Interval } from "../booking/slots.ts";
 import { formatTime } from "../format.ts";
 
@@ -19,6 +20,8 @@ export type ActivitySummary = {
 export type ActivityOption = {
   id: number;
   label: string;
+  // True when the booking must finish as the farm closes
+  endsAtClosing: boolean;
 };
 
 export type Activity = ActivitySummary & {
@@ -26,6 +29,7 @@ export type Activity = ActivitySummary & {
   priceNote: string | null;
   rates: Rate[];
   options: ActivityOption[];
+  formulas: Formula[];
   excludedAges: AgeCode[];
   // Younger children are advised against, not refused. Null for no advice.
   advisedAge: number | null;
@@ -89,7 +93,7 @@ export async function getActivity(db: Queryable, slug: string): Promise<Activity
   const row: RowDataPacket | undefined = rows[0];
   if (!row) return null;
   const [options] = await db.query<RowDataPacket[]>(
-    "SELECT id, label FROM activity_options WHERE activity_id = ? AND is_active ORDER BY position, id",
+    "SELECT id, label, ends_at_closing FROM activity_options WHERE activity_id = ? AND is_active ORDER BY position, id",
     [row.id],
   );
   return {
@@ -97,7 +101,8 @@ export async function getActivity(db: Queryable, slug: string): Promise<Activity
     description: row.description,
     priceNote: row.price_note,
     rates: await getRates(db, row.id),
-    options: options.map((option) => ({ id: option.id, label: option.label })),
+    options: options.map((option) => ({ id: option.id, label: option.label, endsAtClosing: Boolean(option.ends_at_closing) })),
+    formulas: await getFormulas(db, row.id),
     excludedAges: toExcludedAges(row),
     advisedAge: row.advised_age,
     adultRule: toAdultRule(row),

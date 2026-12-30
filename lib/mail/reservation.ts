@@ -1,3 +1,4 @@
+import { GIFTS } from "../booking/programmes.ts";
 import { appUrl } from "../app-url.ts";
 import { buildIcs } from "../booking/ics.ts";
 import { describeGroupParty, isInvoiced } from "../booking/groups.ts";
@@ -63,6 +64,7 @@ export function listFacts(reservation: Reservation, amountLabel: string = "Monta
   if (group) facts.push(["Établissement", `${group.organisation}, ${group.street}, ${group.postalCode} ${group.city}`]);
   if (group?.grades) facts.push(["Degrés", group.grades]);
   if (reservation.options.length > 0) facts.push(["Programme", reservation.options.join(", ")]);
+  if (reservation.gift) facts.push(["Cadeau", `${GIFTS[reservation.gift]} (modifiable sur place)`]);
   if (reservation.contact?.comment) facts.push(["Message", reservation.contact.comment]);
   const { voucher } = reservation;
   if (voucher) {

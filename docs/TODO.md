@@ -63,6 +63,7 @@
 - [ ] Replace the pages `/course-d-ecole` and `/ecole-a-la-ferme` with a link to `/excursion-scolaire`, and link `/garderie-parascolaires-passport-vacances` to `/garderie`
 - [ ] Replace the old voucher page `/bon` with a link to `/bons/offrir`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité"
+- [ ] Update `/anniversaire`: it announces the same activities for 2 and 3 hours, and leaves out the visit. The allowed programmes are those of the panel
 - [ ] Remove Calendly
 
 ### Moving the internships from `stages.fermelesbiolles.ch`

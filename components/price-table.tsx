@@ -1,6 +1,7 @@
 import { getChildNoun, isInvoiced } from "@/lib/booking/groups";
 import type { Audience } from "@/lib/booking/groups";
 import type { FamilyPrices, Rate } from "@/lib/booking/pricing";
+import type { Formula } from "@/lib/booking/programmes";
 import { formatCount, formatDuration, formatPrice } from "@/lib/format";
 
 /**
@@ -136,16 +137,20 @@ function GroupPriceTable({ rates, audience, note }: { rates: Rate[]; audience: A
  * rates (Rate[]): rates of the activity.
  * note (string | null): free text shown under the table.
  * audience (Audience): audience of the activity.
+ * formulas (Formula[]): what each duration includes.
  *
  * Return :
  * The table (JSX.Element)
  */
-export function PriceTable({ rates, note, audience }: { rates: Rate[]; note: string | null; audience: Audience }) {
+export function PriceTable({ rates, note, audience, formulas }: { rates: Rate[]; note: string | null; audience: Audience; formulas: Formula[] }) {
   if (isInvoiced(audience)) return <GroupPriceTable rates={rates} audience={audience} note={note} />;
   const familyRate: Rate | undefined = rates.find((rate) => rate.family);
   if (familyRate?.family) return <FamilyPriceTable rate={familyRate} prices={familyRate.family} note={note} />;
   const sorted: Rate[] = [...rates].sort(
     (a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes,
+  );
+  const described: Formula[] = formulas.filter(
+    (formula) => formula.info && rates.some((rate) => rate.durationMinutes === formula.durationMinutes),
   );
   return (
     <section className="rounded-lg bg-white p-6 shadow-xl sm:p-8">
@@ -175,6 +180,16 @@ export function PriceTable({ rates, note, audience }: { rates: Rate[]; note: str
           })}
         </tbody>
       </table>
+      {described.length > 0 && (
+        <dl className="mt-4 space-y-2 text-sm">
+          {described.map((formula) => (
+            <div key={formula.durationMinutes}>
+              <dt className="inline font-bold">{formatDuration(formula.durationMinutes)} :</dt>{" "}
+              <dd className="inline">{formula.info}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       {note && <p className="mt-4 text-sm">{note}</p>}
     </section>
   );

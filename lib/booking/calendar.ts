@@ -7,6 +7,9 @@ import { getSpecialHours, listSpecialPeriods } from "./special-periods.ts";
 import type { SpecialPeriod } from "./special-periods.ts";
 import { isoWeekday, isValidDate, toInstant } from "./time.ts";
 
+// A farm that closes earlier has no evening, so no milking either
+const EARLIEST_EVENING_CLOSING = 1020;
+
 export type Queryable = Pool | PoolConnection;
 
 export type Settings = {
@@ -102,6 +105,7 @@ export async function getBusyPeriods(
  * now (Date): current instant.
  * ignoredReservationId (number): reservation being replaced, 0 for none.
  * people (number): seats needed, which only matter for a shared session.
+ * endsAtClosing (boolean): true to keep only the starts that finish when the farm closes in the evening.
  *
  * Return :
  * The start times in minutes since midnight, for dates that have some (Promise<Record<string, number[]>>)
@@ -114,6 +118,7 @@ export async function getAvailability(
   now: Date,
   ignoredReservationId: number = 0,
   people: number = 1,
+  endsAtClosing: boolean = false,
 ): Promise<Record<string, number[]>> {
   if (dates.length === 0 || !dates.every(isValidDate)) return {};
   const range: [string, string] = [dates[0], dates[dates.length - 1]];
@@ -160,13 +165,15 @@ export async function getAvailability(
       regular
         .filter((row) => row.weekday === isoWeekday(date))
         .map((row) => ({ start: row.start, end: row.end }));
+    const closing: number = Math.max(0, ...hours.map((period) => period.end));
+    if (endsAtClosing && closing < EARLIEST_EVENING_CLOSING) continue;
     const windows: Interval[] = sessions.some((session) => session.date === date) ? withoutMorning(hours) : hours;
     const starts: number[] = getStartTimes(windows, periodsOn(busy, date), {
       durationMinutes,
       shortestMinutes: shortest[0]?.minutes ?? durationMinutes,
       bufferMinutes: settings.bufferMinutes,
       stepMinutes: settings.stepMinutes,
-    }).filter((start) => toInstant(date, start).getTime() >= earliest);
+    }).filter((start) => toInstant(date, start).getTime() >= earliest && (!endsAtClosing || start + durationMinutes === closing));
     if (starts.length > 0) availability[date] = starts;
   }
   return availability;
@@ -183,6 +190,7 @@ export async function getAvailability(
  * now (Date): current instant.
  * ignoredReservationId (number): reservation being replaced, 0 for none.
  * people (number): seats needed, which only matter for a shared session.
+ * endsAtClosing (boolean): true to keep only the starts that finish when the farm closes in the evening.
  *
  * Return :
  * The start times in minutes since midnight (Promise<number[]>)
@@ -195,9 +203,10 @@ export async function getAvailableStarts(
   now: Date,
   ignoredReservationId: number = 0,
   people: number = 1,
+  endsAtClosing: boolean = false,
 ): Promise<number[]> {
   const days: Record<string, number[]> = await getAvailability(
-    db, activityId, [date], durationMinutes, now, ignoredReservationId, people,
+    db, activityId, [date], durationMinutes, now, ignoredReservationId, people, endsAtClosing,
   );
   return days[date] ?? [];
 }
