@@ -45,7 +45,7 @@ export function VoucherCodeForm({ initialCode, onAccepted }: { initialCode: stri
         />
       </label>
       {message && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
-      <button type="submit" disabled={isPending} className="w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
+      <button type="submit" disabled={isPending} className="pressable w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
         {isPending ? "Vérification…" : "Utiliser ce bon"}
       </button>
     </form>

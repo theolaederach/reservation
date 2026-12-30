@@ -22,7 +22,7 @@ export const metadata: Metadata = {
 export default async function VouchersPage() {
   await connection();
   const voucher: Voucher | null = await getCurrentVoucher();
-  const buttonStyle: string = "inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark";
+  const buttonStyle: string = "pressable inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark";
   return (
     <div className="mx-auto max-w-5xl px-4 pt-10">
       <h1 className="text-4xl font-semibold text-bark-dark">Bons</h1>

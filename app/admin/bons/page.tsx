@@ -44,7 +44,7 @@ export default async function AdminVouchersPage({ searchParams }: PageProps<"/ad
                 key={code}
                 href={`/admin/bons?vue=${code}`}
                 aria-current={!search && code === view ? "page" : undefined}
-                className="rounded-md border border-bark px-3 py-2 aria-[current=page]:bg-bark aria-[current=page]:text-white"
+                className="pressable rounded-md border border-bark px-3 py-2 aria-[current=page]:bg-bark aria-[current=page]:text-white"
               >
                 {label}
               </Link>
@@ -55,12 +55,12 @@ export default async function AdminVouchersPage({ searchParams }: PageProps<"/ad
               Code, nom ou courriel
               <input type="search" name="q" defaultValue={search} className={`${INPUT_STYLE} font-normal`} />
             </label>
-            <button type="submit" className="rounded-md bg-bark px-4 py-2 text-white hover:bg-bark-dark">Chercher</button>
+            <button type="submit" className="pressable rounded-md bg-bark px-4 py-2 text-white hover:bg-bark-dark">Chercher</button>
           </form>
         </div>
       </Card>
       <Card title={search ? `Résultats pour « ${search} »` : undefined}>
-        <Link href="/admin/bons/nouveau" className="mb-4 inline-block rounded-md bg-bark px-4 py-2 text-white hover:bg-bark-dark">Nouveau bon</Link>
+        <Link href="/admin/bons/nouveau" className="pressable mb-4 inline-block rounded-md bg-bark px-4 py-2 text-white hover:bg-bark-dark">Nouveau bon</Link>
         {vouchers.length === 0 && <p>Aucun bon.</p>}
         <ul className="space-y-2">
           {vouchers.map((voucher) => (

@@ -403,11 +403,11 @@ export function ApplicationForm({ today, periods, questions: initialQuestions }:
       {message && <p role="alert" className="mt-6 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
       <div className="mt-8 flex flex-wrap-reverse justify-between gap-3">
         {step > 0 && (
-          <button type="button" disabled={isPending} onClick={() => goTo(step - 1)} className="min-h-12 rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white disabled:opacity-60">
+          <button type="button" disabled={isPending} onClick={() => goTo(step - 1)} className="pressable min-h-12 rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white disabled:opacity-60">
             Retour
           </button>
         )}
-        <button type="submit" disabled={isPending} className="ml-auto min-h-12 rounded-md bg-bark px-6 py-2.5 text-lg text-white hover:bg-bark-dark disabled:opacity-60">
+        <button type="submit" disabled={isPending} className="pressable ml-auto min-h-12 rounded-md bg-bark px-6 py-2.5 text-lg text-white hover:bg-bark-dark disabled:opacity-60">
           {isPending ? "Envoi…" : isLast ? "Envoyer ma candidature" : "Continuer"}
         </button>
       </div>

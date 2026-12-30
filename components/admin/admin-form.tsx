@@ -55,8 +55,8 @@ export function AdminForm({
   return (
     <form onSubmit={submit} className="space-y-4">
       {children}
-      {result && <p role={result.isOk ? "status" : "alert"} className={`rounded-md p-3 ${resultStyle}`}>{result.message}</p>}
-      <button type="submit" disabled={isPending} className={`rounded-md disabled:opacity-60 ${buttonStyle}`}>
+      {result && <p role={result.isOk ? "status" : "alert"} className={`appear rounded-md p-3 ${resultStyle}`}>{result.message}</p>}
+      <button type="submit" disabled={isPending} className={`pressable rounded-md disabled:opacity-60 ${buttonStyle}`}>
         {isPending ? "Un instant…" : submitLabel}
       </button>
     </form>

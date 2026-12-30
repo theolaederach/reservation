@@ -9,7 +9,7 @@ import { FARM } from "@/lib/farm";
  * The header (JSX.Element)
  */
 export function SiteHeader() {
-  const linkStyle: string = "rounded px-3 py-2 hover:bg-white hover:text-bark";
+  const linkStyle: string = "pressable rounded px-3 py-2 hover:bg-white hover:text-bark";
   return (
     <header className="print:hidden relative z-10 px-4 pt-4 sm:pt-6">
       <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-lg bg-bark px-4 py-3 sm:px-8">

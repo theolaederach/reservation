@@ -84,7 +84,7 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
             <legend className={titleStyle}>3. La durée</legend>
             <div className="mt-3 grid gap-2 sm:grid-cols-2">
               {quotes.map((item) => (
-                <label key={item.durationMinutes} className="flex cursor-pointer items-center gap-3 rounded-md border border-bark px-4 py-3 has-checked:bg-bark has-checked:text-white">
+                <label key={item.durationMinutes} className="pressable flex cursor-pointer items-center gap-3 rounded-md border border-bark px-4 py-3 has-checked:bg-bark has-checked:text-white">
                   <input type="radio" name="duration" className="accent-meadow" checked={item.durationMinutes === quote.durationMinutes} onChange={() => setWantedDuration(item.durationMinutes)} />
                   <span className="flex-1">{formatDuration(item.durationMinutes)}</span>
                   <strong>{formatPrice(item.priceCents)}</strong>
@@ -100,7 +100,7 @@ export function VoucherForm({ activities, ageBands, maxMessageLength }: { activi
           <div className="border-t-2 border-bark pt-5">
             <p className="flex items-baseline justify-between gap-2"><span>Prix du bon</span><strong className="text-2xl">{formatPrice(quote.priceCents)}</strong></p>
             {error && <p role="alert" className="mt-3 rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{error}</p>}
-            <button type="button" disabled={isPending} onClick={submit} className="mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
+            <button type="button" disabled={isPending} onClick={submit} className="pressable mt-4 w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40">
               {isPending ? "Un instant…" : "Continuer"}
             </button>
           </div>

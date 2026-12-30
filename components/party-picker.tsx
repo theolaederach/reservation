@@ -15,7 +15,7 @@ import type { AgeBand } from "@/lib/content/activities";
  * The list (JSX.Element)
  */
 export function PartyPicker({ ageBands, party, onChange }: { ageBands: AgeBand[]; party: Party; onChange: (party: Party) => void }) {
-  const stepStyle: string = "size-11 rounded-md border border-bark text-xl disabled:opacity-30";
+  const stepStyle: string = "pressable size-11 rounded-md border border-bark text-xl disabled:opacity-30";
   const change = (code: keyof Party, step: number): void => onChange({ ...party, [code]: Math.max(0, party[code] + step) });
   return (
     <ul className="mt-3 divide-y divide-bark/20">

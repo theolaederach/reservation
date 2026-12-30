@@ -34,7 +34,7 @@ export function VoucherSheet({ voucher, pdfPath }: { voucher: Voucher; pdfPath: 
         ))}
       </dl>
       <p className="mt-4 text-sm">Pour réserver, saisissez le code dans la page « Bons » du site. Le bon s&apos;utilise en une seule fois.</p>
-      <a href={pdfPath} target="_blank" className="mt-5 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark print:hidden">
+      <a href={pdfPath} target="_blank" className="pressable mt-5 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark print:hidden">
         Ouvrir le bon à imprimer (PDF)
       </a>
       <p className="mt-3 text-sm print:hidden">Format A4 paysage. Pour un recto verso, choisissez « Retourner sur les bords courts ».</p>

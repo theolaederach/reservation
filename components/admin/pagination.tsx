@@ -16,7 +16,7 @@ export function Pagination({ path, filters, page, pageCount }: { path: string; f
   if (pageCount === 1) return null;
   const linkTo = (target: number): string =>
     `${path}?${new URLSearchParams([...Object.entries(filters).filter(([, value]) => value), ["page", String(target)]])}`;
-  const linkStyle: string = "flex min-h-11 items-center rounded-md border border-bark px-4 text-bark hover:bg-bark hover:text-white";
+  const linkStyle: string = "pressable flex min-h-11 items-center rounded-md border border-bark px-4 text-bark hover:bg-bark hover:text-white";
   return (
     <nav aria-label="Pages" className="mt-6 grid grid-cols-[1fr_auto_1fr] items-center gap-3 text-sm">
       <span className="justify-self-start">{page > 1 && <Link href={linkTo(page - 1)} className={linkStyle}>Précédente</Link>}</span>

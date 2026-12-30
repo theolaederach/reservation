@@ -18,7 +18,7 @@ export default function ErrorPage() {
       <button
         type="button"
         onClick={() => window.location.reload()}
-        className="mt-8 rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark"
+        className="mt-8 pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark"
       >
         Recharger la page
       </button>

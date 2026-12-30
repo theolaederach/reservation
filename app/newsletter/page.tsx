@@ -32,7 +32,7 @@ export default async function NewsletterPage() {
               La newsletter est <strong>{isOn ? "activée" : "désactivée"}</strong> pour <span className="break-all">{customer.email}</span>.
             </p>
             <form action={changeSubscription.bind(null, !isOn)}>
-              <button type="submit" className="w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark">
+              <button type="submit" className="w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark">
                 {isOn ? "Désactiver la newsletter" : "Activer la newsletter"}
               </button>
             </form>

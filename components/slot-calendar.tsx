@@ -17,6 +17,9 @@ type Props = {
   onSelect: (date: string | null, startMinute: number | null) => void;
 };
 
+// Longest month layout: 6 weeks of 7 days
+const GRID_CELLS = 42;
+
 type LoadedMonth = {
   key: string;
   days: Record<string, number[]> | null;
@@ -62,6 +65,8 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
   const days: Record<string, number[]> = current?.days ?? {};
   const sessions: PublicSession[] = current?.sessions ?? [];
   const dates: string[] = datesOfMonth(month);
+  // Fill the last weeks, so the page does not jump when the month changes
+  const emptyCells: number = GRID_CELLS - (isoWeekday(dates[0]) - 1) - dates.length;
   const starts: number[] = date ? (days[date] ?? []) : [];
   const monthLabel: string = new Intl.DateTimeFormat("fr-CH", { timeZone: "UTC", month: "long", year: "numeric" }).format(
     new Date(`${month}-01T00:00:00Z`),
@@ -76,7 +81,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
     setMonth(addMonths(month, offset));
     onSelect(null, null);
   };
-  const arrowStyle: string = "size-11 rounded-md border border-bark text-xl disabled:opacity-30";
+  const arrowStyle: string = "pressable size-11 rounded-md border border-bark text-xl disabled:opacity-30";
 
   return (
     <div>
@@ -89,7 +94,11 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
           ›
         </button>
       </div>
-      <div className="mt-3 grid grid-cols-7 gap-1 text-center">
+      <div
+        aria-busy={!current}
+        // The delay avoids a flash when the answer is quick
+        className="mt-3 grid grid-cols-7 gap-1 text-center transition-opacity aria-busy:opacity-60 aria-busy:delay-150"
+      >
         {["Lu", "Ma", "Me", "Je", "Ve", "Sa", "Di"].map((weekday) => (
           <span key={weekday} aria-hidden="true" className="py-1 text-sm font-bold">{weekday}</span>
         ))}
@@ -102,20 +111,24 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
           if (sessions.some((session) => session.date === day)) style += " ring-2 ring-inset ring-forest";
           return (
             <button
-              key={day}
+              // Keep the same cells between months, so their colour can fade
+              key={index}
               type="button"
               disabled={!isOpen}
               aria-pressed={isSelected}
               aria-label={formatDate(day)}
               // The first day sits under its weekday, the others follow
               style={index === 0 ? { gridColumnStart: isoWeekday(day) } : undefined}
-              className={`aspect-square max-h-12 w-full rounded-md ${style}`}
+              className={`pressable aspect-square max-h-12 w-full rounded-md ${style}`}
               onClick={() => onSelect(day, null)}
             >
               {index + 1}
             </button>
           );
         })}
+        {Array.from({ length: emptyCells }, (_, index) => (
+          <span key={`empty-${index}`} aria-hidden="true" className="aspect-square max-h-12 w-full" />
+        ))}
       </div>
       <p role="status" className="mt-3 min-h-6 text-sm">{status}</p>
       {sessions.map((session) => (
@@ -127,7 +140,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
         </p>
       ))}
       {date && starts.length > 0 && (
-        <fieldset className="mt-2">
+        <fieldset key={date} className="appear mt-2">
           <legend className="font-bold">Heure de début, {formatDate(date)}</legend>
           <div className="mt-2 flex flex-wrap gap-2">
             {starts.map((start) => (
@@ -135,7 +148,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
                 key={start}
                 type="button"
                 aria-pressed={start === startMinute}
-                className={`rounded-md border border-bark px-4 py-2.5 ${start === startMinute ? "bg-bark text-white" : "hover:bg-meadow-light"}`}
+                className={`pressable rounded-md border border-bark px-4 py-2.5 ${start === startMinute ? "bg-bark text-white" : "hover:bg-meadow-light"}`}
                 onClick={() => onSelect(date, start)}
               >
                 {formatTime(start)}

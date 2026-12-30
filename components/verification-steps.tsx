@@ -3,14 +3,18 @@
 import Link from "next/link";
 import { useActionState, useState, useTransition } from "react";
 import type { ReactNode } from "react";
-import type { ContactFields } from "@/lib/booking/contact";
+import { normaliseContact, validateContact } from "@/lib/booking/contact";
+import type { ContactErrors, ContactFields } from "@/lib/booking/contact";
 import type { CodeState, ContactState } from "@/lib/checkout";
 import { FARM } from "@/lib/farm";
 import { formatPrice } from "@/lib/format";
 
 const INPUT_STYLE = "mt-1 w-full rounded-md border border-bark bg-white px-3 py-2.5 aria-invalid:border-red-800";
-const BUTTON_STYLE = "w-full rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:cursor-not-allowed disabled:bg-neutral-500 disabled:opacity-60";
+const BUTTON_STYLE = "w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:cursor-not-allowed disabled:bg-neutral-500 disabled:opacity-60";
 const LINK_STYLE = "text-bark underline disabled:opacity-40";
+const EMPTY_CONTACT: ContactFields = { name: "", email: "", phone: "", comment: "" };
+// Time for a click to finish before an error message moves the page
+const BLUR_DELAY_MS = 200;
 
 export type CheckoutActions = {
   submitContact: (previous: ContactState, form: FormData) => Promise<ContactState>;
@@ -44,7 +48,7 @@ function Field({ id, label, error, children }: { id: string; label: string; erro
     <div>
       <label htmlFor={id} className="font-bold">{label}</label>
       {children}
-      {error && <p id={`${id}-error`} className="mt-1 text-sm text-red-900">{error}</p>}
+      {error && <p id={`${id}-error`} className="appear mt-1 text-sm text-red-900">{error}</p>}
     </div>
   );
 }
@@ -72,8 +76,12 @@ function ContactForm({
   submitContact: CheckoutActions["submitContact"];
   onSubmitted: () => void;
 }) {
+  // Result of the checks made in the browser, undefined for a corrected field
+  const [checked, setChecked] = useState<ContactErrors>({});
   const [state, action, isPending] = useActionState<ContactState, FormData>(
     async (previous, form) => {
+      // The answer of the server replaces the checks of the browser
+      setChecked({});
       const next: ContactState = await submitContact(previous, form);
       if (Object.keys(next.errors).length === 0 && !next.message) onSubmitted();
       return next;
@@ -81,12 +89,44 @@ function ContactForm({
     { errors: {}, message: "", values: { ...initial, newsletter: false, terms: false } },
   );
   const [hasAccepted, setHasAccepted] = useState<boolean>(false);
-  const { errors, values } = state;
+  const { values } = state;
+  const errors: ContactState["errors"] = { ...state.errors, ...checked };
   const errorProps = (id: keyof ContactState["errors"]) =>
     errors[id] ? { "aria-invalid": true, "aria-describedby": `${id}-error` } : {};
 
+  /**
+   * Check one field while the customer fills in the form.
+   *
+   * Args :
+   * target (EventTarget): input that changed or lost the focus.
+   * isLeaving (boolean): true to show a new error, false to only remove a corrected one.
+   *
+   * Return :
+   * Nothing (void)
+   */
+  const checkField = (target: EventTarget, isLeaving: boolean): void => {
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+    // The consents are not contact fields
+    if (!(target.name in EMPTY_CONTACT)) return;
+    const id = target.name as keyof ContactFields;
+    const contact: ContactFields = normaliseContact({ ...EMPTY_CONTACT, [id]: target.value });
+    // An empty field is only a problem once the form is sent
+    if (contact[id] === "") return;
+    const error: string | undefined = validateContact(contact)[id];
+    if (isLeaving || !error) setChecked((previous) => ({ ...previous, [id]: error }));
+  };
+
   return (
-    <form action={action} noValidate className="space-y-5">
+    <form
+      action={action}
+      noValidate
+      className="appear space-y-5"
+      onChange={(event) => checkField(event.target, false)}
+      onBlur={(event) => {
+        const target: EventTarget = event.target;
+        window.setTimeout(() => checkField(target, true), BLUR_DELAY_MS);
+      }}
+    >
       <h2 className="text-2xl font-semibold">Vos coordonnées</h2>
       <Field id="name" label="Prénom et nom" error={errors.name}>
         <input id="name" name="name" autoComplete="name" maxLength={120} defaultValue={values.name} className={INPUT_STYLE} {...errorProps("name")} />
@@ -124,7 +164,7 @@ function ContactForm({
         </label>
       </div>
 
-      {state.message && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{state.message}</p>}
+      {state.message && <p role="alert" className="appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{state.message}</p>}
       {!hasAccepted && <p id="terms-hint" className="text-sm">Acceptez les conditions de réservation pour continuer.</p>}
       <button type="submit" disabled={isPending || !hasAccepted} aria-describedby={hasAccepted ? undefined : "terms-hint"} className={BUTTON_STYLE}>
         {isPending ? "Envoi…" : "Continuer"}
@@ -157,7 +197,7 @@ function CodeForm({ email, actions, onEdit }: { email: string; actions: Checkout
   const shown: CodeState = resent ?? state;
 
   return (
-    <form action={action} noValidate className="space-y-5">
+    <form action={action} noValidate className="appear space-y-5">
       <h2 className="text-2xl font-semibold">Confirmez votre adresse</h2>
       <p>
         Un code à 6 chiffres a été envoyé à <strong className="break-all">{email}</strong>. Vérifiez aussi vos courriers
@@ -211,7 +251,7 @@ function PaymentForm({ priceCents, isAvailable, help, pay }: { priceCents: numbe
   return (
     <form action={action} className="space-y-3">
       <p className="text-sm">{isFree ? "Votre bon couvre tout le montant : il n'y a rien à payer." : help}</p>
-      {message && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
+      {message && <p role="alert" className="appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
       <button type="submit" disabled={isPending} className={BUTTON_STYLE}>
         {isPending ? "Un instant…" : isFree ? "Confirmer la réservation" : `Payer ${formatPrice(priceCents)}`}
       </button>
@@ -256,7 +296,7 @@ export function VerificationSteps({
   if (isEditing || savedEmail === null) return <ContactForm initial={initial} texts={texts} submitContact={actions.submitContact} onSubmitted={() => setIsEditing(false)} />;
   if (!isVerified) return <CodeForm key={savedEmail} email={savedEmail} actions={actions} onEdit={() => setIsEditing(true)} />;
   return (
-    <div className="space-y-4">
+    <div className="appear space-y-4">
       <h2 className="text-2xl font-semibold">Adresse confirmée</h2>
       <p>
         {initial.name}, <span className="break-all">{savedEmail}</span>, {initial.phone}

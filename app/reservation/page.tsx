@@ -41,7 +41,7 @@ export default async function ReservationPage() {
       <div className="mx-auto max-w-2xl px-4 py-24 text-center">
         <h1 className="text-4xl font-semibold text-bark-dark">Aucun créneau réservé</h1>
         <p className="mt-4">Le délai pour terminer est peut-être écoulé. Choisissez à nouveau une activité et une heure.</p>
-        <Link href="/#activites" className="mt-8 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+        <Link href="/#activites" className="mt-8 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
           Voir les activités
         </Link>
       </div>
@@ -61,7 +61,7 @@ export default async function ReservationPage() {
         </p>
         <ReservationSummary reservation={hold} ageBands={await listAgeBands(getPool())} />
         <form action={giveUpSlot.bind(null, hold.slug)} className="mt-6">
-          <button type="submit" className="rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
+          <button type="submit" className="pressable rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
             Libérer ce créneau
           </button>
         </form>

@@ -49,7 +49,7 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
                 key={code}
                 href={`/admin?vue=${code}`}
                 aria-current={!search && code === view ? "page" : undefined}
-                className="rounded-md border border-bark px-3 py-2 aria-[current=page]:bg-bark aria-[current=page]:text-white"
+                className="pressable rounded-md border border-bark px-3 py-2 aria-[current=page]:bg-bark aria-[current=page]:text-white"
               >
                 {label}{code === "todo" && todoCount > 0 ? ` (${todoCount})` : ""}
               </Link>
@@ -60,7 +60,7 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
               Nom, courriel ou téléphone
               <input type="search" name="q" defaultValue={search} className={`${INPUT_STYLE} font-normal`} />
             </label>
-            <button type="submit" className="rounded-md bg-bark px-4 py-2 text-white hover:bg-bark-dark">Chercher</button>
+            <button type="submit" className="pressable rounded-md bg-bark px-4 py-2 text-white hover:bg-bark-dark">Chercher</button>
           </form>
         </div>
       </Card>
