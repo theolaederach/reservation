@@ -2,10 +2,11 @@ import { randomUUID } from "node:crypto";
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
 import { isInvoiced } from "../booking/groups.ts";
+import type { AdultRule } from "../booking/adults.ts";
 import type { Audience } from "../booking/groups.ts";
 import type { AgeCode, Rate } from "../booking/pricing.ts";
 import { AGE_CODES } from "../booking/pricing.ts";
-import { getRates, toExcludedAges } from "../booking/reservations.ts";
+import { getRates, toAdultRule, toExcludedAges } from "../booking/reservations.ts";
 import { withTransaction } from "../db/pool.ts";
 import { formatDuration } from "../format.ts";
 import { getInvoiceAccount } from "../invoices/invoices.ts";
@@ -35,7 +36,8 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
   audience: Audience;
   // Only for schools and childcare groups
   minNoticeHours: number | null;
-  childrenPerAdult: number | null;
+  adultRule: AdultRule;
+  groupNote: string;
   rates: Rate[];
   optionLabels: string[];
   excludedAges: AgeCode[];
@@ -85,7 +87,7 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
     priceNote: row.price_note ?? "", photoUrl: row.photo_url, position: row.position,
     isActive: Boolean(row.is_active), isPackage: row.pricing_model === "package" || row.pricing_model === "per_person",
     isSession: row.session_capacity !== null,
-    audience: row.audience, minNoticeHours: row.min_notice_hours, childrenPerAdult: row.children_per_adult,
+    audience: row.audience, minNoticeHours: row.min_notice_hours, adultRule: toAdultRule(row), groupNote: row.group_note ?? "",
     rates: rates.sort((a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes),
     optionLabels: options.map((option) => option.label),
     excludedAges: toExcludedAges(row),
@@ -332,6 +334,28 @@ export async function saveRates(pool: Pool, id: number, isPackage: boolean, rate
         rate.includedChildren, rate.includedAdults, rate.extraChildCents, rate.extraAdultCents, rate.isDefault, rate.maxOptions ?? null, rate.notice,
       ])],
     );
+  });
+}
+
+/**
+ * Change the adults required by an activity, and the note about the group.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * id (number): activity to change.
+ * rule (AdultRule): adults required for the children.
+ * note (string): text shown under the choice of the group, empty for none.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveAdultRule(pool: Pool, id: number, rule: AdultRule, note: string): Promise<void> {
+  await withTransaction(pool, async (connection) => {
+    const row: RowDataPacket = await lockActivity(connection, id);
+    if (isInvoiced(row.audience)) throw new AdminError("Les groupes d'enfants ont leurs propres règles.");
+    await connection.query("UPDATE activities SET children_per_adult = ?, guided_children = ?, group_note = ? WHERE id = ?", [
+      rule.childrenPerAdult, rule.guidedChildren, note || null, id,
+    ]);
   });
 }
 

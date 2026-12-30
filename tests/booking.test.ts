@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { describeAdultRule, getMinimumAdults } from "../lib/booking/adults.ts";
 import { test } from "node:test";
 import { buildGoogleCalendarUrl, buildIcs } from "../lib/booking/ics.ts";
 import { MAIL_BAND } from "../lib/mail/band.ts";
@@ -231,4 +232,14 @@ test("an incomplete answer of the calendar server is refused", () => {
   assert.throws(() => readCalendarData(answer(response(data) + response(""))));
   assert.throws(() => readCalendarData(answer(response(data)).slice(0, -5)));
   assert.throws(() => readCalendarData("<html>Maintenance</html>"));
+});
+
+test("the required adults follow the children the farm does not hold", () => {
+  const ride = { childrenPerAdult: 1, guidedChildren: 1 };
+  assert.deepEqual([0, 1, 2, 3, 4].map((children) => getMinimumAdults(children, ride)), [0, 0, 1, 2, 3]);
+  assert.deepEqual([1, 2, 3, 5].map((children) => getMinimumAdults(children, { childrenPerAdult: 2, guidedChildren: 0 })), [1, 1, 2, 3]);
+  assert.equal(getMinimumAdults(9, { childrenPerAdult: null, guidedChildren: 0 }), 0);
+  assert.equal(describeAdultRule(ride), "La ferme s'occupe de 1 enfant. Il faut 1 adulte pour chaque autre enfant.");
+  assert.equal(describeAdultRule({ childrenPerAdult: 3, guidedChildren: 1 }), "La ferme s'occupe de 1 enfant. Il faut 1 adulte pour 3 autres enfants.");
+  assert.equal(describeAdultRule({ childrenPerAdult: null, guidedChildren: 1 }), "");
 });

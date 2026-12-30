@@ -73,7 +73,8 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
           voucher={offer}
           slug={activity.slug}
           audience={activity.audience}
-          childrenPerAdult={activity.childrenPerAdult}
+          adultRule={activity.adultRule}
+          groupNote={activity.groupNote}
           rates={activity.rates}
           options={activity.options}
           ageBands={ageBands.filter((band) => band.code !== "babies" && !activity.excludedAges.includes(band.code))}

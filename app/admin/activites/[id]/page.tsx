@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import {
-  changeVisibility, removeActivity, removePhoto, saveActivityAges, saveActivityGroupRules, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
+  changeVisibility, removeActivity, removePhoto, saveActivityAdults, saveActivityAges, saveActivityGroupRules, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
   uploadPhoto,
 } from "@/app/admin/content-actions";
 import { saveFamilyPrices } from "@/app/admin/samedis/actions";
@@ -124,7 +124,7 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
           <AdminForm action={saveActivityGroupRules.bind(null, id)} submitLabel="Enregistrer les règles" keepsValues>
             <div className="grid gap-4 sm:grid-cols-2">
               <Field label="Réserver au plus tard (jours avant)" name="noticeDays" type="number" min={0} max={60} defaultValue={Math.round((activity.minNoticeHours ?? 0) / 24)} required />
-              <Field label="Enfants par accompagnant (vide : un seul suffit)" name="childrenPerAdult" type="number" min={1} max={99} defaultValue={activity.childrenPerAdult ?? ""} />
+              <Field label="Enfants par accompagnant (vide : un seul suffit)" name="childrenPerAdult" type="number" min={1} max={99} defaultValue={activity.adultRule.childrenPerAdult ?? ""} />
             </div>
             <p className="text-sm">Le nombre maximal d&apos;enfants en ligne se règle dans les tarifs, avec « Enfants au maximum ».</p>
           </AdminForm>
@@ -159,6 +159,22 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
                 <WeekFields week={week} />
               </div>
             </div>
+          </AdminForm>
+        </Card>
+      )}
+
+      {!isInvoiced(activity.audience) && (
+        <Card title="Adultes obligatoires">
+          <AdminForm action={saveActivityAdults.bind(null, id)} submitLabel="Enregistrer la règle" keepsValues>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Enfants par adulte (vide : aucun adulte exigé)" name="childrenPerAdult" type="number" min={1} max={99} defaultValue={activity.adultRule.childrenPerAdult ?? ""} />
+              <Field label="Enfants pris en charge par la ferme" name="guidedChildren" type="number" min={0} max={99} defaultValue={activity.adultRule.guidedChildren} required />
+            </div>
+            <p className="text-sm">
+              Par exemple, avec 1 enfant par adulte et 1 enfant pris en charge par la ferme, 4 enfants demandent 3 adultes. Les moins
+              de 18 ans comptent comme enfants. Le prix ne change pas : un adulte en plus du forfait paie le supplément.
+            </p>
+            <TextArea label="Information sur le groupe, par exemple les tournus (facultatif)" name="groupNote" rows={3} defaultValue={activity.groupNote} maxLength={500} />
           </AdminForm>
         </Card>
       )}

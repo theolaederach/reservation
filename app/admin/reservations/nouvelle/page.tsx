@@ -80,7 +80,7 @@ export default async function NewReservationPage() {
           <Checkbox name="allowOverflow">Samedi matin : accepter le dépassement des places ou du nombre de payants par groupe</Checkbox>
           <Checkbox name="ignoresBan">Réserver même si la personne est bannie</Checkbox>
           <p className="text-sm">Pour un samedi matin à la ferme, l&apos;heure et la durée sont toujours 9h30 et 2h : l&apos;heure peut rester vide.</p>
-          <p className="text-sm">Les horaires d&apos;ouverture et les âges acceptés ne sont pas vérifiés. Avec une adresse courriel, le client reçoit une confirmation.</p>
+          <p className="text-sm">Les horaires d&apos;ouverture, les âges acceptés et le nombre d&apos;adultes ne sont pas vérifiés. Avec une adresse courriel, le client reçoit une confirmation.</p>
         </AdminForm>
       </Card>
     </AdminPage>

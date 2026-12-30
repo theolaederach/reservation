@@ -9,6 +9,8 @@ import { getCreditCents, splitPrice } from "../vouchers/pricing.ts";
 import { getAvailableStarts, getSettings, lockDate } from "./calendar.ts";
 import type { Queryable, Settings } from "./calendar.ts";
 import type { ContactFields } from "./contact.ts";
+import { hasEnoughAdults } from "./adults.ts";
+import type { AdultRule } from "./adults.ts";
 import { BookingError } from "./errors.ts";
 import { getMaxOptions, isGroupPartyValid, isInvoiced } from "./groups.ts";
 import type { Audience, GroupDetails } from "./groups.ts";
@@ -144,6 +146,19 @@ export function toExcludedAges(row: RowDataPacket): AgeCode[] {
 }
 
 /**
+ * Read how many adults an activity requires.
+ *
+ * Args :
+ * row (RowDataPacket): row of the activities table.
+ *
+ * Return :
+ * The rule (AdultRule)
+ */
+export function toAdultRule(row: RowDataPacket): AdultRule {
+  return { childrenPerAdult: row.children_per_adult, guidedChildren: row.guided_children };
+}
+
+/**
  * Refuse a hold when the visitor blocks too many slots, even with several browsers.
  *
  * Args :
@@ -213,7 +228,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
 
   return withTransaction(pool, async (connection) => {
     const [activities] = await connection.query<RowDataPacket[]>(
-      "SELECT id, excluded_ages, session_capacity, audience, children_per_adult FROM activities WHERE slug = ? AND is_active",
+      "SELECT id, excluded_ages, session_capacity, audience, children_per_adult, guided_children FROM activities WHERE slug = ? AND is_active",
       [request.slug],
     );
     if (!activities[0]) throw new BookingError("activity_not_found");
@@ -222,6 +237,8 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     if (isInvoiced(activities[0].audience)) {
       if (!isGroupPartyValid(request.party, activities[0].children_per_adult)) throw new BookingError("invalid_request");
       if (request.voucherCode) throw new BookingError("voucher_unusable");
+    } else if (!hasEnoughAdults(request.party, toAdultRule(activities[0]))) {
+      throw new BookingError("adults_missing");
     }
 
     // The price always comes from the database, never from the browser

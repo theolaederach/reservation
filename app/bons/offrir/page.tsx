@@ -48,7 +48,7 @@ export default async function BuyVoucherPage() {
         </div>
         <VoucherForm
           activities={activities.flatMap((activity) =>
-            activity ? [{ slug: activity.slug, title: activity.title, rates: activity.rates, excludedAges: activity.excludedAges }] : [])}
+            activity ? [{ slug: activity.slug, title: activity.title, rates: activity.rates, excludedAges: activity.excludedAges, adultRule: activity.adultRule, groupNote: activity.groupNote }] : [])}
           ageBands={await listCountedBands(getPool())}
           maxMessageLength={MAX_MESSAGE_LENGTH}
         />

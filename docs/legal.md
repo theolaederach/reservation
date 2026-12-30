@@ -27,6 +27,7 @@ alex.l@fermelesbiolles.ch, +41 76 822 97 09
 
 - Les adultes comptent dans la taille du groupe, car ils participent aussi à l'activité. Les enfants de moins de 1 an ne sont pas comptés.
 - Pour les balades équestres et les anniversaires, 2 adultes sont compris dans le forfait. Les adultes supplémentaires paient le supplément affiché.
+- Pour les balades équestres, la ferme s'occupe d'un enfant et chaque autre enfant doit être accompagné d'un adulte, qui tient le poney ou le cheval. Selon l'âge et le nombre des enfants, ils montent à tour de rôle.
 - Le nombre annoncé doit être exact. **[À VALIDER : que se passe-t-il si le groupe est plus grand que prévu ?]**
 
 ### 5. Déplacement par le client

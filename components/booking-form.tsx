@@ -3,10 +3,13 @@
 import { useState, useTransition } from "react";
 import { bookSlot } from "@/app/reservation/actions";
 import { forgetVoucher } from "@/app/bons/actions";
+import { AdultNotice } from "@/components/adult-notice";
 import { GroupPicker } from "@/components/group-picker";
 import { PartyPicker } from "@/components/party-picker";
 import { SessionPicker } from "@/components/session-picker";
 import { SlotCalendar } from "@/components/slot-calendar";
+import { hasEnoughAdults } from "@/lib/booking/adults";
+import type { AdultRule } from "@/lib/booking/adults";
 import { getMaxOptions, isGroupPartyValid, isInvoiced } from "@/lib/booking/groups";
 import type { Audience } from "@/lib/booking/groups";
 import { countPeople, getQuotes } from "@/lib/booking/pricing";
@@ -22,7 +25,9 @@ type Props = {
   slug: string;
   // Schools and childcare groups only type two numbers
   audience: Audience;
-  childrenPerAdult: number | null;
+  adultRule: AdultRule;
+  // Text of the farm about the group
+  groupNote: string | null;
   rates: Rate[];
   options: ActivityOption[];
   ageBands: AgeBand[];
@@ -37,6 +42,8 @@ type Props = {
   voucher: VoucherOffer | null;
 };
 
+// The picker of the groups already shows their own rule
+const NO_ADULT_RULE: AdultRule = { childrenPerAdult: null, guidedChildren: 0 };
 const EMPTY_PARTY: Party = { babies: 0, children: 0, juniors: 0, teens: 0, adults: 0 };
 
 /**
@@ -64,7 +71,7 @@ function getInitialParty(voucher: VoucherOffer | null, ageBands: AgeBand[]): Par
  * Return :
  * The form (JSX.Element)
  */
-export function BookingForm({ slug, audience, childrenPerAdult, rates, options, ageBands, excludedBands, acceptsBabies, advisedAge, adultsInfo, initialDuration, today, voucher }: Props) {
+export function BookingForm({ slug, audience, adultRule, groupNote, rates, options, ageBands, excludedBands, acceptsBabies, advisedAge, adultsInfo, initialDuration, today, voucher }: Props) {
   const [party, setParty] = useState<Party>(() => getInitialParty(voucher, ageBands));
   const [wantedDuration, setWantedDuration] = useState<number | null>(voucher?.durationMinutes ?? initialDuration);
   const [optionIds, setOptionIds] = useState<number[]>([]);
@@ -90,7 +97,7 @@ export function BookingForm({ slug, audience, childrenPerAdult, rates, options, 
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
   const split: VoucherSplit | null = voucher && quote ? splitPrice(quote.priceCents, getCreditCents(voucher, rates)) : null;
   const isReady: boolean = quote !== undefined && slot.date !== null && slot.start !== null && !needsOption && !hasTooManyOptions
-    && (!isGroup || isGroupPartyValid(party, childrenPerAdult));
+    && (isGroup ? isGroupPartyValid(party, adultRule.childrenPerAdult) : hasEnoughAdults(party, adultRule));
 
   const changeParty = (next: Party): void => {
     const nextQuotes: Quote[] = getQuotes(rates, next);
@@ -143,8 +150,9 @@ export function BookingForm({ slug, audience, childrenPerAdult, rates, options, 
       <fieldset>
         <legend className={titleStyle}>1. Votre groupe</legend>
         {isGroup
-          ? <GroupPicker audience={audience} childrenPerAdult={childrenPerAdult} party={party} onChange={changeParty} />
+          ? <GroupPicker audience={audience} childrenPerAdult={adultRule.childrenPerAdult} party={party} onChange={changeParty} />
           : <PartyPicker ageBands={ageBands} party={party} onChange={changeParty} />}
+        <AdultNotice party={party} rule={isGroup ? NO_ADULT_RULE : adultRule} note={groupNote} />
         {excludedBands.length > 0 && (
           <p className="mt-3 text-sm font-bold">
             Cette activité n&apos;est pas proposée à : {excludedBands

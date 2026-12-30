@@ -11,6 +11,7 @@ export type BookingErrorCode =
   | "hold_expired"
   | "reservation_not_found"
   | "move_not_allowed"
+  | "adults_missing"
   | "too_many_unpaid"
   | "invoice_unavailable"
   | "voucher_unusable"

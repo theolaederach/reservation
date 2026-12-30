@@ -6,7 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import {
-  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility,
+  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAdultRule, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility,
   updateActivityTexts,
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
@@ -154,7 +154,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 19);
+  assert.equal((await migrate(url, directory)).length, 20);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -2125,4 +2125,30 @@ test("the invoice is a PDF of one page with a valid reference", async () => {
     assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
     assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length, 1);
   }
+});
+
+test("a ride needs one adult per child, except the one held by the farm", async () => {
+  const ride = (children: number, adults: number): Promise<unknown> =>
+    createHold(pool, request({ slug: "balade", party: { babies: 0, children, juniors: 1, teens: 0, adults } }), NOW);
+  await ride(0, 0);
+  await assert.rejects(ride(1, 0), { code: "adults_missing" });
+  await ride(1, 1);
+  await assert.rejects(ride(3, 2), { code: "adults_missing" });
+  await ride(3, 3);
+  const party: Party = { ...PARTY, children: 4, adults: 2 };
+  await assert.rejects(createDraft(pool, {
+    slug: "balade", durationMinutes: 60, party, recipientMessage: "", holderToken: TOKEN,
+  }, NOW), { code: "adults_missing" });
+
+  // The farm changes the rule: 2 children per adult, and it holds 2 itself
+  const before = (await getEditableActivity(pool, 3))!;
+  assert.match(before.groupNote, /3 chevaux et 3 poneys/);
+  await saveAdultRule(pool, 3, { childrenPerAdult: 2, guidedChildren: 2 }, "");
+  await ride(3, 1);
+  await saveAdultRule(pool, 3, { childrenPerAdult: null, guidedChildren: 0 }, "");
+  await ride(3, 0);
+  assert.equal((await getActivity(pool, "balade"))?.groupNote, null);
+  await saveAdultRule(pool, 3, before.adultRule, before.groupNote);
+  // The other activities ask for no adult
+  await createHold(pool, request({ party: { ...PARTY, adults: 0 } }), NOW);
 });

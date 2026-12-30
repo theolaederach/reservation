@@ -108,6 +108,7 @@ export async function prepareVoucher(choice: VoucherChoice): Promise<string> {
   try {
     await createDraft(getPool(), { ...choice, recipientMessage, holderToken: await ensureHolderToken() });
   } catch (error) {
+    if (error instanceof BookingError && error.code === "adults_missing") return "Il manque des adultes pour ce groupe.";
     if (error instanceof BookingError) return "Ce bon n'est pas possible. Vérifiez le groupe et la durée.";
     logger.error("Voucher could not be prepared", { error, slug: choice.slug });
     return "Le bon n'a pas pu être préparé. Réessayez dans quelques instants.";
