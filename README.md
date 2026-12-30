@@ -71,6 +71,7 @@ The tests erase `reservation_test` and `stages_test`, never the development data
 | `lib/admin/` | Admin panel: reservations, calendar, activities, photos and settings |
 | `lib/auth/` | Login codes, sessions, admin accounts and passwords |
 | `lib/payments/` | Mollie calls and payment results |
+| `lib/invoices/` | Invoices of schools and childcare groups: numbers, PDF with the Swiss QR bill, and reminders |
 | `lib/vouchers/` | Codes, value, purchase and state of the vouchers. `pdf.ts` draws the printed voucher |
 | `assets/vouchers/` | Logo of the printed voucher |
 | `lib/wave.ts` | Curve of the farm's yellow and green wave, shared by the site and the printed voucher |
@@ -136,6 +137,19 @@ Several families share the activity `/samedi-matin`, from 9:30 to 11:30 on the S
 - **Closed days and blocks:** one that overlaps the session stops its bookings, including an event added by hand in the online calendar.
 - **Admin:** a ticked box accepts more people than the seats, or a larger group with a typed price.
 
+### Schools and childcare groups
+
+`/excursion-scolaire` and `/garderie` are for organisations. Their `audience` in the `activities` table changes the form, the payment and the section of the home page.
+
+- **Booking:** two numbers instead of age bands, 30 children at most, 7 days of notice, and a limited number of programme choices. The organisation and the address of the invoice are required.
+- **Payment:** none online. The reservation is confirmed at once, and the invoice leaves by email with a Swiss QR bill. It is due 30 days after the visit.
+- **Before publishing:** type the IBAN in `/admin/reglages`. A QR-IBAN is refused, since the references use the ISO 11649 format.
+- **Corrections:** on the page of the reservation, the farm changes the number of people, or adds a line such as a snack or a discount. An invoice never changes: a new one replaces it, with its own number. Moving the visit does the same.
+- **Following the payments:** the site cannot see bank transfers, so the farm marks each invoice as paid. An overdue one appears in "À traiter", and the farm gets an email. After 10 days, the customer gets one reminder.
+- **Moves and cancellations:** through the farm only. When it cancels, it chooses whether the invoice stays due.
+- **Limit:** 5 unpaid visits to come per customer. Vouchers are refused.
+- **Special hours:** a period for the whole farm also replaces the hours of these activities. Add a period of the same length for them alone to keep them open.
+
 ### Farm calendar
 
 Each confirmed reservation is copied to an online calendar over CalDAV, with the customer's details. A move updates the event, a cancellation removes it. The copy happens right after each change, and the recurring task repeats what failed.
@@ -177,6 +191,7 @@ CVs are files in `STAGES_CV_DIR`, and only the admin can download them. The data
 | Login codes | 10 per hour | 1 per minute, 5 per hour, counted apart for customers and admins |
 | Wrong admin passwords | 20 per hour | 10 in 15 minutes |
 | Held slots | 3 at once, 10 per hour | |
+| Unpaid visits of a school or a childcare group | | 5 to come |
 | Internship applications | 5 per hour | |
 
 A visitor is recognised by the last address of the `X-Forwarded-For` header, written by the hosting proxy. Only a keyed hash is stored, and the recurring task erases it after 24 hours. Without a public address, as in local development, the limits per visitor do not apply.
@@ -201,7 +216,7 @@ Set `ADMIN_EMAIL`, choose its password with `npm run admin:set-password`, then o
 - **Stages** (`/admin/stages`): internship applications, CVs, notes and status. Accepting one that overlaps another period asks for a second confirmation. Accepting or refusing sends no email: a button opens the mail app with the template ready. `/admin/stages/periodes` blocks periods for internships only, with a label that everyone can see, `/admin/stages/questions` edits, adds, orders and deletes the questions of the form, and `/admin/stages/modeles` edits the templates. Each application keeps the questions as the candidate read them.
 - **Newsletter** (`/admin/newsletter`): drafts with a text, a photo and a button, preview, test and sending to subscribers.
 - **Bannissements** (`/admin/bannissements`): people refused for online reservations and internship applications. The same name, email or phone is enough; case, accents, word order and the phone format do not matter. Leave a common name empty, since a namesake would be refused too. The message they read can be edited. Buying a voucher, moving a reservation and signing in stay possible, and upcoming reservations stay valid: the page lists them. In the panel, a ticked box allows a reservation anyway.
-- **Réglages** (`/admin/reglages`): text of the cancellation email, usual hours, booking and move deadlines, margin between bookings and hold time. Keep the terms in line with these delays.
+- **Réglages** (`/admin/reglages`): text of the cancellation email, usual hours, booking and move deadlines, margin between bookings, hold time and account of the invoices. Keep the terms in line with these delays.
 
 Uploaded photos are resized, stripped of their metadata and stored in the database, so its backups include them. When adding a page folder under `app/`, add its name to `RESERVED_SLUGS` in `lib/admin/activities.ts`: a test checks it.
 

@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import { BookingForm } from "@/components/booking-form";
 import { PriceTable } from "@/components/price-table";
+import { isInvoiced } from "@/lib/booking/groups";
 import { farmToday } from "@/lib/booking/time";
 import { getActivity, getAdultsInfo, listAgeBands } from "@/lib/content/activities";
 import type { Activity, AgeBand } from "@/lib/content/activities";
@@ -32,8 +33,9 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
   const ageBands: AgeBand[] = await listAgeBands(getPool());
 
   const voucher: Voucher | null = await getCurrentVoucher();
+  const isGroup: boolean = isInvoiced(activity.audience);
   const isForOther: boolean = Boolean(voucher?.activity && voucher.activity.id !== activity.id);
-  const offer: VoucherOffer | null = voucher && !isForOther ? toOffer(voucher) : null;
+  const offer: VoucherOffer | null = voucher && !isForOther && !isGroup ? toOffer(voucher) : null;
 
   return (
     <div className="mx-auto max-w-6xl px-4 pt-10">
@@ -61,12 +63,17 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
           s&apos;applique pas ici.
         </p>
       )}
+      {isGroup && voucher && !voucher.activity && (
+        <p className="mt-8 rounded-md bg-meadow-light p-4">Les bons ne sont pas valables pour les écoles et les groupes d&apos;enfants.</p>
+      )}
       <div className="mt-10 grid items-start gap-8 lg:grid-cols-[3fr_2fr]">
         <BookingForm
           // Adding or removing a voucher starts again with its group
           key={offer?.code ?? ""}
           voucher={offer}
           slug={activity.slug}
+          audience={activity.audience}
+          childrenPerAdult={activity.childrenPerAdult}
           rates={activity.rates}
           options={activity.options}
           ageBands={ageBands.filter((band) => band.code !== "babies" && !activity.excludedAges.includes(band.code))}
@@ -77,7 +84,7 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
           initialDuration={durationMinutes}
           today={farmToday(new Date())}
         />
-        <PriceTable rates={activity.rates} note={activity.priceNote} />
+        <PriceTable audience={activity.audience} rates={activity.rates} note={activity.priceNote} />
       </div>
     </div>
   );

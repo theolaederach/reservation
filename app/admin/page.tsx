@@ -80,7 +80,7 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
                 </span>
                 <span className="text-sm sm:text-right">
                   <StatusBadge {...describeState(line, today)} />
-                  <span className="mt-1 block">{formatPrice(line.priceCents)}, {describePayment(line.payment, line.hasVoucher)}</span>
+                  <span className="mt-1 block">{formatPrice(line.priceCents)}, {describePayment(line.payment, line.hasVoucher, line.audience)}</span>
                 </span>
               </Link>
             </li>

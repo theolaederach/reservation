@@ -43,7 +43,7 @@ export function buildFarmEvent(reservation: Reservation, isTest: boolean, isDue:
     reservation,
     now,
     texts: {
-      title: `${isTest ? "[TEST] " : ""}${reservation.title} - ${contact?.name ?? "Client"} (${people} pers.)`,
+      title: `${isTest ? "[TEST] " : ""}${reservation.title} - ${reservation.group?.organisation ?? contact?.name ?? "Client"} (${people} pers.)`,
       location: `${FARM.name}, ${FARM.street}, ${FARM.city}`,
       description: facts.filter(([, value]) => value).map(([label, value]) => `${label} : ${value}`).join("\n"),
     },

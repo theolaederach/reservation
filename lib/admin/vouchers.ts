@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { Pool, PoolConnection, ResultSetHeader, RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
+import { isInvoiced } from "../booking/groups.ts";
 import { getQuotes } from "../booking/pricing.ts";
 import type { Party } from "../booking/pricing.ts";
 import { getRates } from "../booking/reservations.ts";
@@ -118,6 +119,8 @@ export async function createVoucher(pool: Pool, voucher: ManualVoucher, now: Dat
   const expiresOn: string = voucher.expiresOn ?? getVoucherExpiry(now);
   checkExpiry(expiresOn, now);
   return withTransaction(pool, async (connection) => {
+    const [activities] = await connection.query<RowDataPacket[]>("SELECT audience FROM activities WHERE id = ?", [formula?.activityId ?? null]);
+    if (activities[0] && isInvoiced(activities[0].audience)) throw new AdminError("Les bons ne sont pas valables pour les écoles et les garderies.");
     // The formula must exist, otherwise the customer could not book it online
     const usualCents: number | undefined = formula
       ? getQuotes(await getRates(connection, formula.activityId), formula.party)

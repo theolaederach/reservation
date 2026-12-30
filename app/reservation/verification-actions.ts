@@ -28,7 +28,8 @@ async function findHold(): Promise<CheckoutItem | null> {
   if (!token || !hold) return null;
   return {
     email: hold.contact?.email ?? null,
-    save: (contact, wantsNewsletter) => saveContact(getPool(), hold.publicId, token, contact, wantsNewsletter),
+    save: (contact, wantsNewsletter, group) =>
+      saveContact(getPool(), hold.publicId, token, contact, wantsNewsletter, new Date(), group),
     attach: (email) => attachCustomer(getPool(), hold.publicId, token, email),
   };
 }
@@ -62,7 +63,9 @@ async function refuseBanned(contact: ContactFields): Promise<string | null> {
  * The messages and values to show again (Promise<ContactState>)
  */
 export async function submitContact(_previous: ContactState, form: FormData): Promise<ContactState> {
-  return processContact(form, findHold, EXPIRED_MESSAGE, refuseBanned);
+  const token: string | null = await readHolderToken();
+  const hold: Reservation | null = token ? await getActiveHold(getPool(), token) : null;
+  return processContact(form, findHold, EXPIRED_MESSAGE, refuseBanned, hold?.audience);
 }
 
 /**

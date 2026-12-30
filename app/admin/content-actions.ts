@@ -2,14 +2,14 @@
 
 import { redirect } from "next/navigation";
 import {
-  createActivity, deleteActivity, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility, updateActivityTexts,
+  createActivity, deleteActivity, saveAges, saveGroupRules, saveOptions, savePhoto, saveRates, setActivityVisibility, updateActivityTexts,
 } from "@/lib/admin/activities";
 import type { ActivityTexts } from "@/lib/admin/activities";
 import { AdminError, readLimitedCount, readLimitedText, readRates, readText, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import { preparePhoto } from "@/lib/admin/images";
 import { runAction } from "@/lib/admin/run-action";
-import { saveAdultsInfo, saveCancellationTemplate, saveDelays, saveWeek } from "@/lib/admin/settings";
+import { saveAdultsInfo, saveCancellationTemplate, saveDelays, saveInvoiceAccount, saveWeek } from "@/lib/admin/settings";
 import { AGE_CODES } from "@/lib/booking/pricing";
 import type { AgeCode } from "@/lib/booking/pricing";
 import { getPool } from "@/lib/db/pool";
@@ -194,6 +194,45 @@ export async function saveActivityAges(id: number, form: FormData): Promise<Acti
       : null;
     await saveAges(getPool(), Number(id), excludedAges, advisedAge);
     return "Âges enregistrés. Les réservations existantes restent valables.";
+  });
+}
+
+/**
+ * Save the notice and the number of adults asked to schools or childcare groups.
+ *
+ * Args :
+ * id (number): activity to change.
+ * form (FormData): days of notice and children per adult.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveActivityGroupRules(id: number, form: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    const noticeDays: number = readLimitedCount(form, "noticeDays", "Délai pour réserver", [0, 60]);
+    const childrenPerAdult: number | null = readText(form, "childrenPerAdult")
+      ? readLimitedCount(form, "childrenPerAdult", "Enfants par accompagnant", [1, 99])
+      : null;
+    await saveGroupRules(getPool(), Number(id), noticeDays * 24, childrenPerAdult);
+    return "Règles enregistrées.";
+  });
+}
+
+/**
+ * Save the account shown on the invoices.
+ *
+ * Args :
+ * form (FormData): IBAN and account holder.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveInvoiceSettings(form: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    await saveInvoiceAccount(getPool(), {
+      iban: readLimitedText(form, "iban", "IBAN", 40), creditor: readLimitedText(form, "creditor", "Titulaire du compte", 70),
+    });
+    return "Compte enregistré. Les factures déjà envoyées gardent l'ancien.";
   });
 }
 

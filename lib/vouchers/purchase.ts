@@ -56,7 +56,7 @@ export async function createDraft(pool: Pool, request: DraftRequest, now: Date =
   if (holderToken.length < 32 || recipientMessage.length > MAX_MESSAGE_LENGTH) throw new BookingError("invalid_request");
   return withTransaction(pool, async (connection) => {
     const [activities] = await connection.query<RowDataPacket[]>(
-      "SELECT id, excluded_ages FROM activities WHERE slug = ? AND is_active", [request.slug],
+      "SELECT id, excluded_ages FROM activities WHERE slug = ? AND is_active AND audience = 'public'", [request.slug],
     );
     if (!activities[0]) throw new BookingError("activity_not_found");
     // The price always comes from the database, never from the browser

@@ -5,6 +5,7 @@ import { createReservation } from "@/app/admin/actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
+import { GroupInputs } from "@/components/admin/group-inputs";
 import { requireAdmin } from "@/lib/admin-session";
 import { farmToday } from "@/lib/booking/time";
 import { listCountedBands } from "@/lib/content/activities";
@@ -63,6 +64,14 @@ export default async function NewReservationPage() {
             Remarque (facultatif), aussi visible par le client
             <textarea name="comment" rows={3} maxLength={1000} className={`${INPUT_STYLE} font-normal`} />
           </label>
+          <details className="rounded-md border border-bark/30 p-4">
+            <summary className="cursor-pointer font-bold">École ou garderie : établissement et facture</summary>
+            <p className="my-3 text-sm">
+              Obligatoire pour l&apos;excursion scolaire et la garderie, ignoré pour les autres activités. Indiquez tous les enfants dans la
+              première tranche d&apos;âge et les accompagnants comme adultes. Sauf si la case « Déjà payé » est cochée, une facture est créée.
+            </p>
+            <GroupInputs />
+          </details>
           <div className="max-w-xs">
             <Field label="Prix en CHF (vide : tarif habituel)" name="price" inputMode="decimal" />
           </div>

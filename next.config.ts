@@ -31,8 +31,8 @@ const nextConfig: NextConfig = {
     // Starting photos and logo stay on the farm's main site
     remotePatterns: [new URL("https://www.fermelesbiolles.ch/data/files/**")],
   },
-  // It reads its own files, which bundling would break
-  serverExternalPackages: ["pdfkit"],
+  // They read their own files or need the same PDF library, which bundling would break
+  serverExternalPackages: ["pdfkit", "swissqrbill"],
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

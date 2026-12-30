@@ -1,5 +1,4 @@
 import path from "node:path";
-import PDFDocument from "pdfkit";
 import QRCode from "qrcode";
 import sharp from "sharp";
 import { appUrl } from "../app-url.ts";
@@ -7,24 +6,16 @@ import { farmToday } from "../booking/time.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatDuration, formatPrice } from "../format.ts";
 import { describeParty } from "../mail/reservation.ts";
+import { openPdf, toPrintable } from "../pdf.ts";
+import type { FontName, PdfDocument as Document } from "../pdf.ts";
 import { WAVE, WAVE_PATHS } from "../wave.ts";
 import type { Voucher } from "./lookup.ts";
 
-type Document = InstanceType<typeof PDFDocument>;
-type FontName = "title" | "titleBold" | "text" | "bold" | "italic";
 type Box = { x: number; y: number; width: number; height: number };
 type TextStyle = { font: FontName; size: number; minSize?: number; color?: string; align?: "left" | "center" };
 type Point = [number, number];
 
 const COLORS = { meadow: "#a3d252", sun: "#f0f213", bark: "#503d42", barkDark: "#3c2e32", forest: "#526929", test: "#991b1b" } as const;
-
-const FONT_FILES: Record<FontName, string> = {
-  title: "mulish/files/mulish-latin-400-normal.woff",
-  titleBold: "mulish/files/mulish-latin-700-normal.woff",
-  text: "inter/files/inter-latin-400-normal.woff",
-  bold: "inter/files/inter-latin-700-normal.woff",
-  italic: "inter/files/inter-latin-400-italic.woff",
-};
 
 // Every size is in points. The page is a landscape A4 sheet of 842 x 595
 const PAGE = { width: 841.89, height: 595.28 } as const;
@@ -55,26 +46,6 @@ const TOWNS: { name: string; distance: string; at: Point; label: Point; align: "
   { name: "Lausanne", distance: "70 km", at: [66, 680], label: [130, 655], align: "left" },
 ];
 const FARM_POINT: Point = [380, 287];
-
-/**
- * Keep the characters that the embedded fonts can draw. Others lose their accent or disappear, such as emojis.
- *
- * Args :
- * text (string): any text.
- *
- * Return :
- * The printable text (string)
- */
-export function toPrintable(text: string): string {
-  const unsupported = /[^\n\u0020-\u007e\u00a0-\u00ff\u0152\u0153\u2010-\u2027\u202f-\u205e\u20ac]/gu;
-  return text
-    .normalize("NFC")
-    .replace(/\r\n?/g, "\n")
-    .replace(/\t/g, " ")
-    .replace(unsupported, (character) => character.normalize("NFD").replace(unsupported, ""))
-    .replace(/ {2,}/g, " ")
-    .trim();
-}
 
 /**
  * Write a text inside a box. It shrinks when it is too long, and is cut as a last resort.
@@ -280,19 +251,9 @@ export async function buildVoucherPdf(voucher: Voucher, photo: Buffer | null): P
   // The PDF only accepts JPEG and PNG, and a phone photo may need its rotation applied
   const square: Buffer | null = photo && await sharp(photo).rotate().resize(PHOTO_PIXELS, PHOTO_PIXELS, { fit: "cover" })
     .flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer();
-  const doc: Document = new PDFDocument({
-    size: "A4", layout: "landscape", margin: 0, autoFirstPage: false, lang: "fr-CH",
-    info: { Title: `Bon cadeau - ${FARM.name}`, Author: FARM.name },
+  const { doc, file } = openPdf({
+    size: "A4", layout: "landscape", info: { Title: `Bon cadeau - ${FARM.name}`, Author: FARM.name },
   });
-  const chunks: Buffer[] = [];
-  const file: Promise<Buffer> = new Promise((resolve, reject) => {
-    doc.on("data", (chunk: Buffer) => chunks.push(chunk));
-    doc.on("end", () => resolve(Buffer.concat(chunks)));
-    doc.on("error", reject);
-  });
-  for (const [name, fontPath] of Object.entries(FONT_FILES)) {
-    doc.registerFont(name, path.join(process.cwd(), "node_modules/@fontsource", fontPath));
-  }
   doc.addPage();
   await drawFront(doc, voucher, square);
   doc.addPage();

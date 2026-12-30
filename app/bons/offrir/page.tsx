@@ -4,6 +4,7 @@ import { payVoucher, resendBuyerCode, restartVoucher, submitBuyer, submitBuyerCo
 import { signOut } from "@/app/reservation/verification-actions";
 import { VerificationSteps } from "@/components/verification-steps";
 import { VoucherForm } from "@/components/voucher-form";
+import { isInvoiced } from "@/lib/booking/groups";
 import type { Customer } from "@/lib/auth/sessions";
 import { getActivity, listActivities, listCountedBands } from "@/lib/content/activities";
 import type { Activity } from "@/lib/content/activities";
@@ -33,7 +34,7 @@ export default async function BuyVoucherPage() {
 
   if (!draft?.activity || !draft.party || draft.durationMinutes === null) {
     const activities: (Activity | null)[] = await Promise.all(
-      (await listActivities(getPool())).map(({ slug }) => getActivity(getPool(), slug)),
+      (await listActivities(getPool())).filter(({ audience }) => !isInvoiced(audience)).map(({ slug }) => getActivity(getPool(), slug)),
     );
     return (
       <div className="mx-auto max-w-2xl px-4 pt-10">

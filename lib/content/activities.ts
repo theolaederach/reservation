@@ -1,5 +1,6 @@
 import type { RowDataPacket } from "mysql2/promise";
 import type { Queryable } from "../booking/calendar.ts";
+import type { Audience } from "../booking/groups.ts";
 import type { AgeCode, Rate } from "../booking/pricing.ts";
 import { getRates, toExcludedAges } from "../booking/reservations.ts";
 import type { Interval } from "../booking/slots.ts";
@@ -11,6 +12,7 @@ export type ActivitySummary = {
   title: string;
   summary: string;
   photoUrl: string | null;
+  audience: Audience;
 };
 
 export type ActivityOption = {
@@ -26,6 +28,8 @@ export type Activity = ActivitySummary & {
   excludedAges: AgeCode[];
   // Younger children are advised against, not refused. Null for no advice.
   advisedAge: number | null;
+  // Most children per adult in a school or a childcare group, null when one adult is enough
+  childrenPerAdult: number | null;
 };
 
 export type AgeBand = {
@@ -51,7 +55,7 @@ export const WEEKDAYS: string[] = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendr
  * The activity summary (ActivitySummary)
  */
 function toSummary(row: RowDataPacket): ActivitySummary {
-  return { id: row.id, slug: row.slug, title: row.title, summary: row.summary, photoUrl: row.photo_url };
+  return { id: row.id, slug: row.slug, title: row.title, summary: row.summary, photoUrl: row.photo_url, audience: row.audience };
 }
 
 /**
@@ -94,6 +98,7 @@ export async function getActivity(db: Queryable, slug: string): Promise<Activity
     options: options.map((option) => ({ id: option.id, label: option.label })),
     excludedAges: toExcludedAges(row),
     advisedAge: row.advised_age,
+    childrenPerAdult: row.children_per_adult,
   };
 }
 

@@ -1,3 +1,4 @@
+import { describeGroupParty, isInvoiced } from "@/lib/booking/groups";
 import { getDueCents } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import type { AgeBand } from "@/lib/content/activities";
@@ -22,8 +23,13 @@ export function ReservationSummary({ reservation, ageBands }: { reservation: Res
     ["Activité", reservation.title],
     ["Date", formatDate(reservation.date)],
     ["Heure", `${formatTime(reservation.startMinute)} à ${formatTime(reservation.endMinute)}`],
-    ["Groupe", group],
+    ["Groupe", isInvoiced(reservation.audience) ? describeGroupParty(reservation.party, reservation.audience) : group],
   ];
+  if (reservation.group) {
+    const { organisation, street, postalCode, city, grades } = reservation.group;
+    rows.push(["Établissement", `${organisation}, ${street}, ${postalCode} ${city}`]);
+    if (grades) rows.push(["Degrés", grades]);
+  }
   if (reservation.options.length > 0) rows.push(["Programme", reservation.options.join(", ")]);
   const { voucher } = reservation;
   if (voucher) {
