@@ -79,7 +79,7 @@ export function AdminSidebar({ isMain, isLocked }: { isMain: boolean; isLocked: 
     : [...ITEMS, ...(isMain ? [MAIN_ITEM] : [])];
   const current: NavItem = findCurrent(pathname, items);
   const linkStyle: string =
-    "flex min-h-11 w-full items-center rounded-md px-3 py-2 text-left hover:bg-meadow-light aria-[current=page]:bg-bark aria-[current=page]:text-white";
+    "pressable flex min-h-11 w-full items-center rounded-md px-3 py-2 text-left hover:bg-meadow-light aria-[current=page]:bg-bark aria-[current=page]:text-white";
 
   const renderLink = ({ href, label }: NavItem) => (
     <Link href={href} onClick={() => setIsOpen(false)} aria-current={href === current.href ? "page" : undefined} className={linkStyle}>

@@ -40,7 +40,7 @@ export function GroupFields({ audience, values, errors }: { audience: Audience; 
           <legend className="font-bold">Degrés de la classe</legend>
           <div className="mt-2 flex flex-wrap gap-2">
             {GRADES.map((grade) => (
-              <label key={grade} className="cursor-pointer rounded-md border border-bark px-3 py-2 has-checked:bg-bark has-checked:text-white">
+              <label key={grade} className="pressable cursor-pointer rounded-md border border-bark px-3 py-2 has-checked:bg-bark has-checked:text-white">
                 <input type="checkbox" name="grades" value={grade} defaultChecked={chosen.includes(grade)} className="mr-2 accent-meadow" />
                 {grade}
               </label>

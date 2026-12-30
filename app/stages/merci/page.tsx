@@ -21,7 +21,7 @@ export default function ThankYouPage() {
           Des questions ? Contactez Alexandra au <a className="underline" href={FARM.phoneLink}>{FARM.phone}</a> ou à{" "}
           <a className="underline" href={`mailto:${FARM.email}`}>{FARM.email}</a>.
         </p>
-        <Link href="/" className="inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">Découvrir les activités</Link>
+        <Link href="/" className="pressable inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">Découvrir les activités</Link>
       </div>
     </div>
   );

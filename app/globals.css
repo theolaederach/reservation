@@ -26,6 +26,49 @@ h3 {
   font-family: var(--font-heading), sans-serif;
 }
 
+/* Large text looks too loose without tighter letters */
+@layer base {
+  h1,
+  h2 {
+    letter-spacing: -0.03em;
+  }
+}
+
+/* Button or link that answers as soon as it is pressed */
+@utility pressable {
+  touch-action: manipulation;
+  transition:
+    scale 100ms ease-out,
+    background-color 150ms ease-out,
+    color 150ms ease-out,
+    opacity 150ms ease-out;
+
+  &:active:not(:disabled) {
+    scale: 0.97;
+
+    @media (prefers-reduced-motion: reduce) {
+      scale: none;
+      opacity: 0.8;
+    }
+  }
+}
+
+/* Content that arrives after an action. Older browsers show it at once */
+@utility appear {
+  transition:
+    opacity 200ms ease-out,
+    translate 200ms ease-out;
+
+  @starting-style {
+    opacity: 0;
+    translate: 0 6px;
+
+    @media (prefers-reduced-motion: reduce) {
+      translate: none;
+    }
+  }
+}
+
 :focus-visible {
   outline: 3px solid var(--color-bark-dark);
   outline-offset: 2px;

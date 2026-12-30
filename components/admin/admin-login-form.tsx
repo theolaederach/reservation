@@ -61,7 +61,7 @@ export function AdminLoginForm() {
           {state.message}
         </p>
       )}
-      <button type="submit" disabled={isPending} className="rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark disabled:opacity-60">
+      <button type="submit" disabled={isPending} className="pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark disabled:opacity-60">
         {isPending ? "Un instant…" : isCodeStep ? "Se connecter" : "Recevoir un code"}
       </button>
       {isCodeStep && (

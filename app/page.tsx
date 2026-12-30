@@ -40,7 +40,7 @@ function ActivityGrid({ activities, columns }: { activities: ActivitySummary[]; 
           )}
           <h3 className="mt-5 text-2xl font-semibold text-bark-dark">{activity.title}</h3>
           <p className="mb-5 mt-2 max-w-xs">{activity.summary}</p>
-          <Link href={`/${activity.slug}`} className="mt-auto rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark">
+          <Link href={`/${activity.slug}`} className="mt-auto pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark">
             Réserver<span className="sr-only"> : {activity.title}</span>
           </Link>
         </li>
@@ -75,7 +75,7 @@ export default async function HomePage() {
           Choisissez une activité, un jour et une heure, puis payez en ligne. Votre créneau reste bloqué pendant que vous
           terminez la réservation.
         </p>
-        <a href="#activites" className="mt-10 inline-block rounded-md bg-bark px-8 py-4 text-lg hover:bg-bark-dark">
+        <a href="#activites" className="mt-10 inline-block pressable rounded-md bg-bark px-8 py-4 text-lg hover:bg-bark-dark">
           Voir les activités
         </a>
       </section>
@@ -128,7 +128,7 @@ export default async function HomePage() {
               Vous êtes 21 personnes ou plus, ou vous préparez un événement particulier ? Contactez-nous, nous
               l&apos;organiserons avec vous.
             </p>
-            <a href="#contact" className="mt-6 inline-block rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
+            <a href="#contact" className="mt-6 inline-block pressable rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
               Nous contacter
             </a>
           </div>

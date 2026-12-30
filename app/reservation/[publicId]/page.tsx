@@ -81,7 +81,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
         <p className="mt-4">
           Vous êtes peut-être connecté avec une autre adresse que celle de la réservation.
         </p>
-        <Link href="/mes-reservations" className="mt-8 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+        <Link href="/mes-reservations" className="mt-8 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
           Mes réservations
         </Link>
       </div>
@@ -145,7 +145,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
               <>
                 <div className="mx-auto mt-3 max-w-60"><QrCode text={getTicketUrl(publicId)} label="QR code de votre billet" /></div>
                 <p className="mt-2">Présentez ce QR code à votre arrivée. Un seul billet suffit pour tout le groupe.</p>
-                <a href={`/reservation/${publicId}/billet`} target="_blank" className="mt-4 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+                <a href={`/reservation/${publicId}/billet`} target="_blank" className="mt-4 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
                   Ouvrir le billet (PDF)
                 </a>
               </>
@@ -161,14 +161,14 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
                 ? "Votre paiement est arrivé, merci."
                 : `${formatPrice(invoice.amountCents)}, payable jusqu'au ${formatDate(invoice.dueOn)}. Elle est aussi jointe au courriel de confirmation.`}
             </p>
-            <a href={`/reservation/${publicId}/facture`} target="_blank" className="mt-3 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+            <a href={`/reservation/${publicId}/facture`} target="_blank" className="mt-3 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
               Ouvrir la facture (PDF)
             </a>
           </div>
         )}
         <div className="flex flex-wrap gap-3">
           {refusal === null && (
-            <Link href={`/reservation/${publicId}/deplacer`} className="rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+            <Link href={`/reservation/${publicId}/deplacer`} className="pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
               {isConfirmed ? "Déplacer ma réservation" : "Choisir une nouvelle date"}
             </Link>
           )}
@@ -178,11 +178,11 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
                 href={buildGoogleCalendarUrl(reservation)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white"
+                className="pressable rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white"
               >
                 Ajouter à Google Agenda
               </a>
-              <a href={`/reservation/${publicId}/agenda.ics`} className="rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white">
+              <a href={`/reservation/${publicId}/agenda.ics`} className="pressable rounded-md border border-bark px-6 py-3 text-bark hover:bg-bark hover:text-white">
                 Autre agenda (Apple, Outlook…)
               </a>
             </>
@@ -193,7 +193,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
           <p className="text-sm">{MOVE_REFUSALS[refusal]} {refusal === "by_farm" ? `${FARM.phone} ou ${FARM.email}` : `Pour toute question : ${FARM.phone}`}.</p>
         )}
         {reservation.status === "released" && (
-          <Link href={`/${reservation.slug}`} className="inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+          <Link href={`/${reservation.slug}`} className="inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
             Choisir un créneau
           </Link>
         )}

@@ -32,8 +32,8 @@ export function MailDraft({ label, to, subject, body }: { label: string; to: str
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap gap-3">
-        <a href={link} className="inline-flex min-h-11 items-center rounded-md bg-bark px-5 py-2 text-white hover:bg-bark-dark">{label}</a>
-        <button type="button" onClick={copy} className="min-h-11 rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white">Copier le message</button>
+        <a href={link} className="pressable inline-flex min-h-11 items-center rounded-md bg-bark px-5 py-2 text-white hover:bg-bark-dark">{label}</a>
+        <button type="button" onClick={copy} className="pressable min-h-11 rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white">Copier le message</button>
       </div>
       {link.length > MAILTO_SAFE_LENGTH && (
         <p className="text-sm">Ce mail est long : certaines apps peuvent le couper. Vérifiez le texte, ou utilisez le bouton de copie.</p>

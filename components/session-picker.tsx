@@ -67,7 +67,7 @@ export function SessionPicker({ people, refreshKey, movedReservationId, date, on
         const isFull: boolean = session.seatsLeft < Math.max(1, people);
         return (
           <li key={session.date}>
-            <label className={`flex items-center gap-3 rounded-md border px-4 py-3 ${isFull ? "border-bark/30 text-neutral-600" : "cursor-pointer border-bark has-checked:bg-bark has-checked:text-white"}`}>
+            <label className={`flex items-center gap-3 rounded-md border px-4 py-3 ${isFull ? "border-bark/30 text-neutral-600" : "pressable cursor-pointer border-bark has-checked:bg-bark has-checked:text-white"}`}>
               <input type="radio" name="session" className="accent-meadow" disabled={isFull} checked={session.date === date} onChange={() => onSelect(session.date)} />
               <span className="min-w-0 flex-1">
                 <strong className="block first-letter:uppercase">{formatDate(session.date)}</strong>

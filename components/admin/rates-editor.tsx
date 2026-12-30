@@ -73,13 +73,13 @@ export function RatesEditor({ rates, isPackage, maxDuration }: { rates: Rate[]; 
               <input type="checkbox" name="isDefault" value={key} defaultChecked={rate?.isDefault} className="mt-0.5 size-4 accent-bark" />
               <span>Durée proposée d&apos;office à ce groupe</span>
             </label>
-            <button type="button" aria-label={`Retirer le tarif ${index + 1}`} onClick={() => setLines(lines.filter((line) => line.key !== key))} className="rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white">
+            <button type="button" aria-label={`Retirer le tarif ${index + 1}`} onClick={() => setLines(lines.filter((line) => line.key !== key))} className="pressable rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white">
               Retirer
             </button>
           </div>
         </fieldset>
       ))}
-      <button type="button" onClick={addLine} className="rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white">
+      <button type="button" onClick={addLine} className="pressable rounded-md border border-bark px-4 py-2 text-sm text-bark hover:bg-bark hover:text-white">
         Ajouter un tarif
       </button>
       <p className="text-sm">Les ajouts et les retraits comptent seulement après « Enregistrer les tarifs ».</p>

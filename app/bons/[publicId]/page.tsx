@@ -58,7 +58,7 @@ export default async function VoucherPage({ params }: PageProps<"/bons/[publicId
       <div className="mx-auto max-w-2xl px-4 py-24 text-center">
         <h1 className="text-4xl font-semibold text-bark-dark">Bon introuvable</h1>
         <p className="mt-4">Vous êtes peut-être connecté avec une autre adresse que celle de l&apos;achat.</p>
-        <Link href="/mes-reservations" className="mt-8 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+        <Link href="/mes-reservations" className="pressable mt-8 inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
           Mes réservations et bons
         </Link>
       </div>
@@ -85,7 +85,7 @@ export default async function VoucherPage({ params }: PageProps<"/bons/[publicId
             <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-4 text-red-900">
               Le paiement a été annulé, refusé ou a expiré. Aucun bon n&apos;a été créé.
             </p>
-            <Link href="/bons/offrir" className="inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">Recommencer</Link>
+            <Link href="/bons/offrir" className="pressable inline-block rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">Recommencer</Link>
           </>
         )}
         {voucher.status === "active" && (

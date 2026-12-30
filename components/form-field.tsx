@@ -19,7 +19,7 @@ export function FormField({ id, label, error, children }: { id: string; label: s
     <div>
       <label htmlFor={id} className="font-bold">{label}</label>
       {children}
-      {error && <p id={`${id}-error`} className="mt-1 text-sm text-red-900">{error}</p>}
+      {error && <p id={`${id}-error`} className="appear mt-1 text-sm text-red-900">{error}</p>}
     </div>
   );
 }

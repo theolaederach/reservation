@@ -239,18 +239,18 @@ export function TicketScanner() {
         )}
       </div>
       {!isPending && outcome?.status === "other_day" && (
-        <button type="button" onClick={() => check(scannedText, true)} className="rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
+        <button type="button" onClick={() => check(scannedText, true)} className="pressable rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
           Accepter quand même
         </button>
       )}
       {!isPending && outcome && "ticket" in outcome && <TicketDetails result={outcome} onChange={setOutcome} />}
       {failure && <p role="alert" className="rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{failure}</p>}
       {isOpen ? (
-        <button type="button" onClick={() => setIsOpen(false)} className="rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
+        <button type="button" onClick={() => setIsOpen(false)} className="pressable rounded-md border border-bark px-6 py-2.5 text-bark hover:bg-bark hover:text-white">
           Fermer la caméra
         </button>
       ) : (
-        <button type="button" onClick={open} disabled={isPending} className="rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark disabled:opacity-60">
+        <button type="button" onClick={open} disabled={isPending} className="pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark disabled:opacity-60">
           {outcome ? "Scanner un autre billet" : "Scanner un billet"}
         </button>
       )}

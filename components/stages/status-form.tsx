@@ -37,7 +37,7 @@ export function StatusForm({ id, current }: { id: number; current: Status }) {
             type="button"
             disabled={isPending}
             onClick={() => window.confirm(question) && change(status, false)}
-            className={`min-h-11 rounded-md px-5 py-2 disabled:opacity-60 ${status === "accepted" ? "bg-bark text-white hover:bg-bark-dark" : "border border-bark text-bark hover:bg-bark hover:text-white"}`}
+            className={`pressable min-h-11 rounded-md px-5 py-2 disabled:opacity-60 ${status === "accepted" ? "bg-bark text-white hover:bg-bark-dark" : "border border-bark text-bark hover:bg-bark hover:text-white"}`}
           >
             {label}
           </button>
@@ -51,7 +51,7 @@ export function StatusForm({ id, current }: { id: number; current: Status }) {
               <ul className="my-2 list-disc pl-5">
                 {result.conflicts.map((conflict) => <li key={conflict}>{conflict}</li>)}
               </ul>
-              <button type="button" disabled={isPending} onClick={() => change("accepted", true)} className="min-h-11 rounded-md bg-red-800 px-5 py-2 text-white hover:bg-red-900 disabled:opacity-60">
+              <button type="button" disabled={isPending} onClick={() => change("accepted", true)} className="pressable min-h-11 rounded-md bg-red-800 px-5 py-2 text-white hover:bg-red-900 disabled:opacity-60">
                 Accepter malgré tout
               </button>
             </>
