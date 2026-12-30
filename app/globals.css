@@ -69,6 +69,50 @@ h3 {
   }
 }
 
+/* Line of a step: arrives softly, then folds up while it fades away */
+@utility step-line {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition:
+    grid-template-rows 450ms cubic-bezier(0.4, 0, 0.2, 1),
+    opacity 350ms ease-out,
+    translate 450ms cubic-bezier(0.4, 0, 0.2, 1);
+
+  @starting-style {
+    opacity: 0;
+  }
+
+  &[data-phase="leaving"] {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    translate: 0 -16px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: opacity 200ms ease-out;
+
+    &[data-phase="leaving"] {
+      grid-template-rows: 1fr;
+      translate: none;
+    }
+  }
+}
+
+/* The two strokes of a cross turn and slide to draw a tick */
+@utility step-stroke {
+  transform: translate(8px, 8px) rotate(var(--cross-angle));
+  transition: transform 450ms cubic-bezier(0.34, 1.4, 0.64, 1);
+
+  [data-phase="done"] &,
+  [data-phase="leaving"] & {
+    transform: var(--tick);
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transition: none;
+  }
+}
+
 :focus-visible {
   outline: 3px solid var(--color-bark-dark);
   outline-offset: 2px;

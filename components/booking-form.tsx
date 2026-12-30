@@ -6,6 +6,8 @@ import { forgetVoucher } from "@/app/bons/actions";
 import { AdultNotice } from "@/components/adult-notice";
 import { GroupPicker } from "@/components/group-picker";
 import { PartyPicker } from "@/components/party-picker";
+import { isBlocked, RemainingSteps } from "@/components/remaining-steps";
+import type { Step } from "@/components/remaining-steps";
 import { SessionPicker } from "@/components/session-picker";
 import { SlotCalendar } from "@/components/slot-calendar";
 import { hasEnoughAdults } from "@/lib/booking/adults";
@@ -132,9 +134,31 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
   const hasTooManyOptions: boolean = optionIds.length > maxOptions;
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
   const split: VoucherSplit | null = voucher && quote ? splitPrice(quote.priceCents, getCreditCents(voucher, rates)) : null;
-  const isReady: boolean = quote !== undefined && slot.date !== null && slot.start !== null && !needsOption && !hasTooManyOptions
-    && isProgrammeReady && !needsGift
-    && (isGroup ? isGroupPartyValid(party, adultRule.childrenPerAdult) : hasEnoughAdults(party, adultRule));
+  const hasValidAdults: boolean = isGroup ? isGroupPartyValid(party, adultRule.childrenPerAdult) : hasEnoughAdults(party, adultRule);
+  const missingOptions: number = (formula?.requiredOptions ?? 0) - optionIds.length;
+  let programmeTodo: string | null = null;
+  if (needsOption) programmeTodo = programmes ? "Choisissez les activités de votre programme." : "Choisissez au moins une activité dans votre programme.";
+  else if (hasTooManyOptions) programmeTodo = `Décochez des activités : cette durée en permet ${maxOptions} au maximum.`;
+  else if (!isProgrammeReady) {
+    programmeTodo = missingOptions > 0
+      ? `Complétez votre programme : il manque ${formatCount(missingOptions, "activité")}.`
+      : "Modifiez votre programme : ces activités ne vont pas ensemble.";
+  }
+  const day: string = familyRate ? "samedi" : "jour";
+  // In the order of the page. The button works once nothing is left to do
+  const steps: Step[] = [
+    {
+      id: "adults", done: isGroup ? "Accompagnants en nombre suffisant" : "Adultes en nombre suffisant",
+      todo: hasValidAdults ? null : `Ajoutez des ${isGroup ? "accompagnants" : "adultes"} : il en manque pour ce groupe.`,
+    },
+    ...(options.length > 0 ? [{ id: "programme", done: "Programme complet", todo: programmeTodo }] : []),
+    ...(formula?.offersGift ? [{ id: "gift", done: "Cadeau choisi", todo: needsGift ? "Choisissez le cadeau des enfants." : null }] : []),
+    { id: "day", done: `${familyRate ? "Samedi" : "Jour"} choisi`, todo: slot.date === null ? `Choisissez un ${day}.` : null },
+    // The time only shows once a day is chosen
+    ...(slot.date !== null && !familyRate
+      ? [{ id: "time", done: "Heure choisie", todo: slot.start === null ? "Choisissez une heure de début." : null }]
+      : []),
+  ];
 
   // A programme only suits the duration it was chosen for
   const clearProgramme = (): void => {
@@ -385,18 +409,17 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
                 )}
               </>
             )}
-            {needsOption && slot.start !== null && <p className="mt-2 text-sm">Choisissez au moins une activité dans votre programme.</p>}
-            {!needsOption && !isProgrammeReady && slot.start !== null && <p className="mt-2 text-sm">Complétez votre programme : il manque une activité.</p>}
-            {needsGift && slot.start !== null && <p className="mt-2 text-sm">Choisissez le cadeau des enfants.</p>}
             {message && <p role="alert" className="mt-3 appear rounded-md border border-red-800 bg-red-50 p-3 text-red-900">{message}</p>}
             <button
               type="button"
-              disabled={!isReady || isPending}
+              disabled={isBlocked(steps) || isPending}
+              aria-describedby="booking-steps"
               onClick={submit}
               className="mt-4 w-full pressable rounded-md bg-bark px-6 py-3.5 text-lg text-white hover:bg-bark-dark disabled:opacity-40"
             >
               {isPending ? "Réservation en cours…" : familyRate ? "Réserver ce samedi" : "Réserver ce créneau"}
             </button>
+            <RemainingSteps id="booking-steps" steps={steps} />
           </div>
         </>
       )}
