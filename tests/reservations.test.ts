@@ -1103,6 +1103,34 @@ test("the farm's calendar follows confirmations, moves and cancellations", async
   assert.equal((await syncCalendar(pool, client, NOW)).written, 1);
 });
 
+test("a comment is erased 12 months after the activity, also from the farm's calendar", async () => {
+  process.env.APP_URL = "https://reservation.example.com";
+  const { client, events } = fakeCalendar();
+  const { publicId: old } = await confirmed();
+  const { publicId: waiting } = await confirmed({ startMinute: 810, holderToken: "b".repeat(64) });
+  await pool.query("UPDATE reservations SET comment = 'Allergie aux noix'");
+  await syncCalendar(pool, client, NOW);
+  assert.match(events.get(`${old}.ics`) ?? "", /Allergie/);
+  await pool.query("UPDATE reservations SET status = 'to_reschedule', reschedule_until = '2028-01-20' WHERE public_id = ?", [waiting]);
+  const comment = async (publicId: string): Promise<string | undefined> => (await getReservation(pool, publicId))?.contact?.comment;
+
+  // The activity takes place on 15 January 2027
+  assert.equal((await deleteExpiredData(pool, new Date("2028-01-15T11:00:00Z"))).comments, 0);
+  const later = new Date("2028-01-16T11:00:00Z");
+  assert.equal((await deleteExpiredData(pool, later)).comments, 1);
+  assert.equal(await comment(old), "");
+  assert.equal(await comment(waiting), "Allergie aux noix");
+  assert.equal((await getReservation(pool, old))?.contact?.name, "Test");
+
+  assert.equal((await syncCalendar(pool, client, later)).written, 1);
+  assert.match(events.get(`${old}.ics`) ?? "", /0791234567/);
+  assert.doesNotMatch(events.get(`${old}.ics`) ?? "", /Allergie/);
+  assert.equal((await syncCalendar(pool, client, later)).written, 0);
+  // The time to choose another date is over
+  assert.equal((await deleteExpiredData(pool, new Date("2028-01-21T11:00:00Z"))).comments, 1);
+  assert.equal(await comment(waiting), "");
+});
+
 test("a calendar failure is repeated later, and past reservations are left alone", async () => {
   process.env.APP_URL = "https://reservation.example.com";
   const { client, events } = fakeCalendar();

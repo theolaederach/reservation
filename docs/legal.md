@@ -15,7 +15,3 @@ The published texts say nothing more on these points, so the farm decides case b
 - Schools: amount due after a late cancellation or an absence
 - Banned people: acceptable reasons and longest duration
 - Internships: consent of the parents for minors, and the box that says "not passed on to third parties" while Infomaniak hosts the data
-
-## To build
-
-- The policy says that comments are kept 12 months after the activity. Nothing erases them yet

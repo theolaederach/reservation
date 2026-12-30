@@ -1,12 +1,15 @@
 import type { Pool, ResultSetHeader, RowDataPacket } from "mysql2/promise";
+import { farmToday } from "../booking/time.ts";
 import { withTransaction } from "./pool.ts";
 
 // The limits on login codes count the codes of the last hour, so they are kept that long
 const CODE_KEPT_HOURS = 1;
 const ATTEMPT_KEPT_HOURS = 24;
 const UNPAID_KEPT_DAYS = 30;
+// After the activity. The privacy policy shows this value
+export const COMMENT_KEPT_MONTHS = 12;
 
-export type CleanupResult = { sessions: number; codes: number; reservations: number; vouchers: number };
+export type CleanupResult = { sessions: number; codes: number; reservations: number; vouchers: number; comments: number };
 
 /**
  * Delete the reservations that were never paid, with their failed payments.
@@ -73,14 +76,37 @@ async function deleteUnpaidVouchers(pool: Pool, now: Date): Promise<number> {
 }
 
 /**
- * Delete expired sessions, old login codes and attempts, unpaid reservations and unpaid vouchers. Safe to repeat.
+ * Erase the comments of old activities. The reservations stay, for the accounts of the farm.
  *
  * Args :
  * pool (Pool): database pool.
  * now (Date): current instant.
  *
  * Return :
- * The number of deleted rows of each kind (Promise<CleanupResult>)
+ * The number of erased comments (Promise<number>)
+ */
+async function eraseOldComments(pool: Pool, now: Date): Promise<number> {
+  const today: string = farmToday(now);
+  // The online calendar holds a copy: an empty hash makes the next copy write the event again, without the comment.
+  // A customer who can still choose another date keeps their comment
+  const [erased] = await pool.query<ResultSetHeader>(
+    `UPDATE reservations SET comment = NULL, calendar_event_hash = IF(calendar_event_hash IS NULL, NULL, '')
+     WHERE comment IS NOT NULL AND date < ? - INTERVAL ${COMMENT_KEPT_MONTHS} MONTH
+       AND NOT (status = 'to_reschedule' AND COALESCE(reschedule_until >= ?, FALSE))`,
+    [today, today],
+  );
+  return erased.affectedRows;
+}
+
+/**
+ * Delete expired sessions, old login codes and attempts, unpaid reservations, unpaid vouchers and old comments. Safe to repeat.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * now (Date): current instant.
+ *
+ * Return :
+ * The number of deleted items of each kind (Promise<CleanupResult>)
  */
 export async function deleteExpiredData(pool: Pool, now: Date = new Date()): Promise<CleanupResult> {
   const [sessions] = await pool.query<ResultSetHeader>("DELETE FROM sessions WHERE expires_at <= ?", [now]);
@@ -92,5 +118,6 @@ export async function deleteExpiredData(pool: Pool, now: Date = new Date()): Pro
   ]);
   const reservations: number = await deleteUnpaidReservations(pool, now);
   const vouchers: number = await deleteUnpaidVouchers(pool, now);
-  return { sessions: sessions.affectedRows, codes: codes.affectedRows, reservations, vouchers };
+  const comments: number = await eraseOldComments(pool, now);
+  return { sessions: sessions.affectedRows, codes: codes.affectedRows, reservations, vouchers, comments };
 }

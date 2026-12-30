@@ -48,13 +48,13 @@ export async function syncCalendar(pool: Pool, client: CalendarClient, now: Date
 async function syncEvents(
   connection: PoolConnection, client: CalendarClient, now: Date, result: CalendarResult,
 ): Promise<void> {
-  // Past events stay in the calendar as they are
+  // Past events stay in the calendar as they are, except those with an empty hash, whose comment was erased
   const [rows] = await connection.query<RowDataPacket[]>(
     `SELECT r.id, r.public_id, r.calendar_event_hash,
        EXISTS (SELECT 1 FROM payments p WHERE p.reservation_id = r.id AND p.mollie_id IS NULL AND p.status = 'open') AS is_due,
        EXISTS (SELECT 1 FROM payments p WHERE (p.reservation_id = r.id OR p.voucher_id = r.voucher_id) AND p.status = 'paid' AND p.is_test) AS is_test
      FROM reservations r
-     WHERE (r.status = 'confirmed' AND r.date >= ?) OR (r.status <> 'confirmed' AND r.calendar_event_hash IS NOT NULL)
+     WHERE (r.status = 'confirmed' AND (r.date >= ? OR r.calendar_event_hash = '')) OR (r.status <> 'confirmed' AND r.calendar_event_hash IS NOT NULL)
      ORDER BY r.date, r.start_minute`,
     [farmToday(now)],
   );
