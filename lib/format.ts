@@ -1,3 +1,5 @@
+import { toFarmTime } from "./booking/time.ts";
+
 /**
  * Write an amount in Swiss francs.
  *
@@ -109,4 +111,18 @@ export function formatDate(date: string): string {
  */
 export function formatShortDate(date: string): string {
   return date.split("-").reverse().join(".");
+}
+
+/**
+ * Write an instant in the farm's local time.
+ *
+ * Args :
+ * instant (Date): instant to write.
+ *
+ * Return :
+ * The text, such as "vendredi 15 janvier 2027 à 10h05" (string)
+ */
+export function formatInstant(instant: Date): string {
+  const { date, minute } = toFarmTime(instant);
+  return `${formatDate(date)} à ${formatTime(minute)}`;
 }

@@ -89,6 +89,7 @@ Ferme les Biolles, à l'adresse indiquée ci-dessus.
 | --- | --- |
 | Nom, courriel, téléphone | Gérer la réservation et contacter le client |
 | Activité, date, nombre de personnes et tranches d'âge | Préparer l'activité et calculer le prix |
+| Date et heure d'arrivée à la ferme, enregistrées au contrôle du billet | Vérifier qu'un billet n'est utilisé qu'une fois |
 | Commentaire facultatif | Adapter l'activité |
 | École ou garderie : établissement, adresse de facturation, référence et degrés | Préparer la visite et établir la facture |
 | Bon : acheteur, code, contenu, message au bénéficiaire et remarque facultatifs | Créer, envoyer et utiliser le bon |

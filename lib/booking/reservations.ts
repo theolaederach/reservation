@@ -83,6 +83,8 @@ export type Reservation = {
   customerMoves: number;
   calendarSequence: number;
   rescheduleUntil: string | null;
+  // Set once the ticket was used at the farm
+  arrivedAt: Date | null;
   voucher: ReservationVoucher | null;
 };
 
@@ -369,6 +371,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     customerMoves: row.customer_moves,
     calendarSequence: row.calendar_sequence,
     rescheduleUntil: row.reschedule_until,
+    arrivedAt: row.arrived_at === null ? null : new Date(`${row.arrived_at.replace(" ", "T")}Z`),
     voucher: row.voucher_id === null
       ? null
       : {
@@ -690,10 +693,10 @@ export function getReminderAfterMove(date: string, startMinute: number, now: Dat
 
 export type MovableReservation = Pick<
   Reservation,
-  "status" | "date" | "startMinute" | "customerMoves" | "rescheduleUntil" | "audience"
+  "status" | "date" | "startMinute" | "customerMoves" | "rescheduleUntil" | "audience" | "arrivedAt"
 >;
 
-export type MoveRefusal = "by_farm" | "status" | "already_moved" | "too_late";
+export type MoveRefusal = "by_farm" | "status" | "arrived" | "already_moved" | "too_late";
 
 /**
  * Tell why a customer cannot move a reservation.
@@ -714,6 +717,8 @@ export function getMoveRefusal(reservation: MovableReservation, settings: Settin
     return isOver ? "too_late" : null;
   }
   if (reservation.status !== "confirmed") return "status";
+  // Otherwise a ticket used before its date could be used again after a move
+  if (reservation.arrivedAt !== null) return "arrived";
   const deadline: number =
     toInstant(reservation.date, reservation.startMinute).getTime() - settings.moveNoticeHours * 3_600_000;
   if (now.getTime() > deadline) return "too_late";
@@ -787,7 +792,7 @@ export async function moveByCustomer(
     const current: MovableReservation = {
       status: reservation.status, date: reservation.date, startMinute: reservation.start_minute,
       customerMoves: reservation.customer_moves, rescheduleUntil: reservation.reschedule_until,
-      audience: reservation.audience,
+      audience: reservation.audience, arrivedAt: reservation.arrived_at,
     };
     const isTooLate: boolean = current.rescheduleUntil !== null && date > current.rescheduleUntil;
     // Choosing the current slot again would waste the customer's only move

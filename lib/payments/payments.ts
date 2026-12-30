@@ -12,6 +12,7 @@ import { logger } from "../logger.ts";
 import type { Mail } from "../mail/mailer.ts";
 import { buildConfirmationMail, buildFarmMail, buildOrphanPaymentMail } from "../mail/reservation.ts";
 import { sendOnce } from "../mail/send-once.ts";
+import { attachTicket } from "../tickets/mail.ts";
 import { buildVoucherFarmMail, prepareVoucherMail } from "../mail/voucher.ts";
 import { getVoucher } from "../vouchers/lookup.ts";
 import type { Voucher } from "../vouchers/lookup.ts";
@@ -247,7 +248,7 @@ async function sendConfirmationMails(pool: Pool, publicId: string, isTest: boole
     sendOnce(pool, reservation.id, "confirmation_sent_at", async () =>
       send(reservation.group
         ? await prepareGroupConfirmation(pool, reservation)
-        : buildConfirmationMail(reservation, isTest, moveNoticeHours))),
+        : await attachTicket(pool, buildConfirmationMail(reservation, isTest, moveNoticeHours), reservation))),
     farmAddress
       ? sendOnce(pool, reservation.id, "farm_notified_at", () => send(buildFarmMail(reservation, farmAddress, isTest)))
       : undefined,

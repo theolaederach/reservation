@@ -122,7 +122,7 @@ export async function cancelPeriod(
     await connection.query(`UPDATE reservations SET status = 'released' WHERE status = 'hold' AND ${overlap}`, limits);
     if (publicIds.length === 0) return 0;
     const [result] = await connection.query<ResultSetHeader>(
-      `UPDATE reservations SET status = 'to_reschedule', reschedule_until = ?
+      `UPDATE reservations SET status = 'to_reschedule', reschedule_until = ?, arrived_at = NULL
        WHERE status = 'confirmed' AND ${overlap} AND public_id IN (?)`,
       [getRescheduleLimit(now), ...limits, publicIds],
     );

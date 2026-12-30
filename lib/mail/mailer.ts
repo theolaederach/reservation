@@ -10,7 +10,8 @@ export type Mail = {
   html: string;
   replyTo?: string;
   headers?: Record<string, string>;
-  attachments?: { filename: string; content: string | Buffer; contentType: string }[];
+  // A cid lets the HTML of the email show the file as an image
+  attachments?: { filename: string; content: string | Buffer; contentType: string; cid?: string }[];
 };
 
 export type MailConfig = {
