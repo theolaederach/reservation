@@ -1,6 +1,6 @@
 # Ferme Les Biolles: booking site
 
-Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservation.fermelesbiolles.ch`. The interface is in French. The site also receives the internship applications, at `/stages`.
+Online booking and payment for the activities of [Ferme Les Biolles](https://www.fermelesbiolles.ch), served from `reservations.fermelesbiolles.ch`. The interface is in French. The site also receives the internship applications, at `/stages`.
 
 > **Status: in development.** Visitors can choose an activity, a group and a slot, hold it for 15 minutes and verify their email with a code. They pay with Mollie and receive a confirmation with a calendar file. The admin panel manages reservations, refunds, the calendar, activity pages, prices, hours and delays. Customers can see and move their bookings. A reminder leaves 48 hours before the activity. Everything marked _(planned)_ describes the agreed target and does not work today. Remove each mark when the feature lands.
 
@@ -90,7 +90,7 @@ Use `.env.local` for development and `.env.production` on the server. Git ignore
 
 | Variable | Example | Purpose |
 | --- | --- | --- |
-| `APP_URL` | `https://reservation.fermelesbiolles.ch` | Public URL, used in emails and Mollie callbacks |
+| `APP_URL` | `https://reservations.fermelesbiolles.ch` | Public URL, used in emails and Mollie callbacks |
 | `DATABASE_URL` | `mysql://user:password@host:3306/reservation` | MariaDB connection. URL-encode special characters in the password |
 | `MOLLIE_API_KEY` | `test_...` or `live_...` | The prefix selects test or live mode |
 | `MOLLIE_API_URL` | Leave unset | Local fake server only, refused with a live key |
@@ -247,7 +247,7 @@ Two ways to test payments locally:
 
 1. In the Infomaniak Manager, open the web hosting, then **Ajouter** > **Node.js**.
 2. Choose an LTS version of Node.js, 22.18 or later.
-3. Assign the subdomain `reservation.fermelesbiolles.ch`.
+3. Assign the subdomain `reservations.fermelesbiolles.ch`.
 4. Choose the custom method and import the code from Git, SSH, SFTP or a ZIP archive.
 5. Enable the SSL certificate.
 
@@ -274,13 +274,17 @@ In the site's advanced settings, **Node.js** tab:
 | Setting | Value |
 | --- | --- |
 | Execution folder | Folder that contains `package.json` |
-| Build command | `npm ci --include=dev && npm run build` |
+| Build command | `rm -rf .next && npm ci --include=dev && npm run build` |
 | Start command | `npm start` |
 | Port | The one assigned by the Manager, passed to the app as `PORT` |
 
 `--include=dev` is needed because the build uses Tailwind CSS and TypeScript, which are development dependencies.
 
-Run the build, then start the application from the dashboard.
+`rm -rf .next` avoids mixing two builds. `npm run build` ends with a check of the files that each page needs, and fails when one is missing.
+
+Stop the application, run the build, then start it from the dashboard.
+
+If a page is empty and the logs say `The client reference manifest for route … does not exist`, files are missing from the build. Run `npm run build:check` over SSH to list them, check the free disk space, then build again.
 
 ### 5. Initialise the data _(planned)_
 
@@ -298,7 +302,7 @@ The second command needs `ADMIN_EMAIL`. Until it has run, nobody can open the ad
 In the Manager, open **Outils avancés** > **Planificateur de tâches** and call this URL every 15 minutes, the minimum on shared hosting:
 
 ```text
-https://reservation.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
+https://reservations.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
 It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. It also deletes expired sessions, login codes after 1 hour, and unpaid reservations and vouchers after 30 days. Slot availability does not depend on it: expired holds are ignored on each request.
@@ -315,10 +319,10 @@ It checks payments whose webhook was lost and sends missing confirmations. It al
 ## Updating
 
 1. Back up both databases and the CV folder.
-2. Set the build command to `git pull && npm ci --include=dev && npm run build` if the site was imported from Git, or upload the new files.
-3. Run the build from the Manager.
+2. Set the build command to `git pull && rm -rf .next && npm ci --include=dev && npm run build` if the site was imported from Git, or upload the new files.
+3. Stop the application, then run the build from the Manager.
 4. Run `npm run db:migrate`.
-5. Restart the application and check the logs.
+5. Start the application and check the logs.
 
 To roll back, check out the previous commit, rebuild and restart. Restore the backup only if a migration must be undone: it also erases bookings made since the backup.
 
