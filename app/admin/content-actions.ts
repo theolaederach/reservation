@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import {
-  createActivity, deleteActivity, saveAdultRule, saveAges, saveGroupRules, saveOptions, savePhoto, saveRates, setActivityVisibility, updateActivityTexts,
+  createActivity, deleteActivity, saveAdultRule, saveAges, saveGroupRules, saveOptions, savePhoto, saveProgrammes, saveRates, setActivityVisibility, updateActivityTexts,
 } from "@/lib/admin/activities";
 import type { ActivityTexts } from "@/lib/admin/activities";
 import { AdminError, readLimitedCount, readLimitedText, readRates, readText, readWeek } from "@/lib/admin/forms";
@@ -10,8 +10,11 @@ import type { ActionResult } from "@/lib/admin/forms";
 import { preparePhoto } from "@/lib/admin/images";
 import { runAction } from "@/lib/admin/run-action";
 import { saveAdultsInfo, saveCancellationTemplate, saveDelays, saveInvoiceAccount, saveWeek } from "@/lib/admin/settings";
+import { MAX_REQUIRED_OPTIONS } from "@/lib/booking/programmes";
+import type { Formula } from "@/lib/booking/programmes";
 import { AGE_CODES } from "@/lib/booking/pricing";
 import type { AgeCode } from "@/lib/booking/pricing";
+import { formatDuration } from "@/lib/format";
 import { getPool } from "@/lib/db/pool";
 
 /**
@@ -173,6 +176,39 @@ export async function saveActivityOptions(id: number, form: FormData): Promise<A
     const labels: string[] = readText(form, "options").split(/\r\n?|\n/).map((label) => label.trim()).filter(Boolean);
     await saveOptions(getPool(), Number(id), labels);
     return "Programme enregistré.";
+  });
+}
+
+/**
+ * Save the programmes allowed in each duration of an activity.
+ *
+ * Args :
+ * id (number): activity to change.
+ * durations (number[]): durations shown in the form.
+ * form (FormData): grid, text and gift of each duration, and the choices of the evening.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveActivityProgrammes(id: number, durations: number[], form: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    const formulas: Formula[] = durations.map((duration) => ({
+      durationMinutes: duration,
+      requiredOptions: readText(form, `required-${duration}`)
+        ? readLimitedCount(form, `required-${duration}`, `Activités par programme, ${formatDuration(duration)}`, [1, MAX_REQUIRED_OPTIONS])
+        : null,
+      info: readLimitedText(form, `info-${duration}`, `Ce que la formule comprend, ${formatDuration(duration)}`, 300, false) || null,
+      offersGift: form.has(`gift-${duration}`),
+      pairs: form.getAll(`pair-${duration}`).map((value): [number, number] => {
+        const [first, second] = String(value).split("-").map(Number);
+        return [first, second];
+      }),
+    }));
+    const closingIds: number[] = [...form.keys()]
+      .filter((name) => name.startsWith("closing-"))
+      .map((name) => Number(name.slice("closing-".length)));
+    await saveProgrammes(getPool(), Number(id), formulas, closingIds);
+    return "Combinaisons enregistrées. Les réservations existantes gardent leur programme.";
   });
 }
 

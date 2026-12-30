@@ -77,6 +77,7 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
           groupNote={activity.groupNote}
           rates={activity.rates}
           options={activity.options}
+          formulas={activity.formulas}
           ageBands={ageBands.filter((band) => band.code !== "babies" && !activity.excludedAges.includes(band.code))}
           acceptsBabies={!activity.excludedAges.includes("babies")}
           excludedBands={ageBands.filter((band) => activity.excludedAges.includes(band.code))}
@@ -85,7 +86,7 @@ export async function ActivityPage({ slug, durationMinutes }: { slug: string; du
           initialDuration={durationMinutes}
           today={farmToday(new Date())}
         />
-        <PriceTable audience={activity.audience} rates={activity.rates} note={activity.priceNote} />
+        <PriceTable audience={activity.audience} rates={activity.rates} note={activity.priceNote} formulas={activity.formulas} />
       </div>
     </div>
   );

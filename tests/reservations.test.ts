@@ -6,7 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import {
-  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAdultRule, saveAges, saveOptions, savePhoto, saveRates, setActivityVisibility,
+  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAdultRule, saveAges, saveOptions, savePhoto, saveProgrammes, saveRates, setActivityVisibility,
   updateActivityTexts,
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
@@ -41,6 +41,8 @@ import {
 } from "../lib/bans.ts";
 import type { Ban, Identity } from "../lib/bans.ts";
 import { getAvailability, getAvailableStarts, getSettings } from "../lib/booking/calendar.ts";
+import { listProgrammes } from "../lib/booking/programmes.ts";
+import type { Formula } from "../lib/booking/programmes.ts";
 import { sendReminders } from "../lib/booking/reminders.ts";
 import { getQuotes } from "../lib/booking/pricing.ts";
 import type { Party, Rate } from "../lib/booking/pricing.ts";
@@ -157,7 +159,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 21);
+  assert.equal((await migrate(url, directory)).length, 22);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -353,15 +355,92 @@ test("a month lists open days only and matches the single-day result", async () 
   assert.deepEqual(days[FRIDAY], await getAvailableStarts(pool, 1, FRIDAY, 60, NOW));
 });
 
+/**
+ * List the birthday choices, in the order of the page.
+ *
+ * Return :
+ * Ponies, animals, alpacas, wool, tools, balloons, milking (Promise<number[]>)
+ */
+async function birthdayIds(): Promise<number[]> {
+  return (await getActivity(pool, "anniversaire"))!.options.map((option) => option.id);
+}
+
+test("the birthday formulas offer the agreed programmes", async () => {
+  const activity = (await getActivity(pool, "anniversaire"))!;
+  const ids: number[] = await birthdayIds();
+  // Positions are easier to read than identifiers
+  const listed = (minutes: number): string[] =>
+    listProgrammes(activity.formulas.find((formula) => formula.durationMinutes === minutes)!)
+      .map((programme) => programme.map((id) => ids.indexOf(id) + 1).sort().join("")).sort();
+  assert.deepEqual(listed(120), ["12", "16", "26", "3", "4", "5"]);
+  assert.deepEqual(listed(180), ["12", "16", "23", "26", "36", "45", "46", "56"]);
+  assert.equal(listed(240).length, 35);
+  assert.deepEqual(activity.formulas.map((formula) => formula.offersGift), [false, false, true]);
+  assert.match(activity.formulas[0].info ?? "", /^Sans goûter/);
+});
+
+test("the milking ends when the farm closes, and only 4 hours give a gift", async () => {
+  const [ponies, animals, alpacas, , , , milking] = await birthdayIds();
+  const party4h = (changes: Partial<HoldRequest>): HoldRequest => request({
+    slug: "anniversaire", startMinute: 870, durationMinutes: 240, optionIds: [animals, alpacas, milking], gift: "honey", ...changes,
+  });
+  await assert.rejects(createHold(pool, party4h({ gift: null }), NOW), { code: "invalid_request" });
+  await assert.rejects(createHold(pool, party4h({ startMinute: 810 }), NOW), { code: "slot_unavailable" });
+  await assert.rejects(
+    createHold(pool, party4h({ durationMinutes: 120, startMinute: 990, optionIds: [ponies, animals] }), NOW), { code: "invalid_request" },
+  );
+  // Without the milking, the earlier slot stays possible
+  await createHold(pool, party4h({ startMinute: 810, optionIds: [ponies, animals, alpacas] }), NOW);
+
+  const { publicId, userId } = await confirmed(party4h({}));
+  const reservation = await getReservation(pool, publicId);
+  assert.equal(reservation?.gift, "honey");
+  assert.equal(reservation?.endsAtClosing, true);
+  await assert.rejects(moveByCustomer(pool, publicId, userId, SATURDAY, 810, NOW), { code: "slot_unavailable" });
+  await moveByCustomer(pool, publicId, userId, SATURDAY, 870, NOW);
+
+  // The closing time of a special period counts, but not when it is too early for an evening
+  const starts = (date: string): Promise<number[]> => getAvailableStarts(pool, 8, date, 240, NOW, 0, 1, true);
+  const period = { dateFrom: "2027-01-20", dateTo: "2027-01-20", label: "", activityIds: null };
+  await saveSpecialPeriod(pool, null, { ...period, week: weekOf({ 3: [600, 1140] }) }, NOW);
+  assert.deepEqual(await starts("2027-01-20"), [900]);
+  await pool.query("DELETE FROM special_periods");
+  await saveSpecialPeriod(pool, null, { ...period, week: weekOf({ 3: [600, 960] }) }, NOW);
+  assert.deepEqual(await starts("2027-01-20"), []);
+});
+
+test("the farm changes the programmes of a duration", async () => {
+  const saved = (await getEditableActivity(pool, 8))!;
+  const [ponies, animals, alpacas, , , , milking] = await birthdayIds();
+  const change = (changes: Partial<Formula>): Formula[] => [{ ...saved.formulas[0], ...changes }, ...saved.formulas.slice(1)];
+  // A choice without partner, no complete programme, a grid without number, then an unknown choice
+  await assert.rejects(saveProgrammes(pool, 8, change({ requiredOptions: 3, pairs: [[ponies, animals], [alpacas, alpacas]] }), []), AdminError);
+  await assert.rejects(saveProgrammes(pool, 8, change({ pairs: [] }), []), AdminError);
+  await assert.rejects(saveProgrammes(pool, 8, change({ requiredOptions: null }), []), AdminError);
+  await assert.rejects(saveProgrammes(pool, 8, change({ pairs: [[1, 1]] }), []), AdminError);
+
+  await saveProgrammes(pool, 8, change({ pairs: [[alpacas, ponies]], info: "Test" }), [milking]);
+  const changed = (await getActivity(pool, "anniversaire"))!;
+  assert.deepEqual(changed.formulas[0].pairs, [[ponies, alpacas]]);
+  assert.equal(changed.formulas[0].info, "Test");
+  await saveProgrammes(pool, 8, saved.formulas, [milking]);
+  assert.deepEqual((await getEditableActivity(pool, 8))?.formulas, saved.formulas);
+});
+
 test("a birthday needs a programme that belongs to it", async () => {
   const birthday = (optionIds: number[]): HoldRequest =>
     request({ slug: "anniversaire", startMinute: 810, durationMinutes: 180, optionIds });
+  const [ponies, animals, alpacas] = await birthdayIds();
   await assert.rejects(createHold(pool, birthday([]), NOW), { code: "invalid_request" });
   await assert.rejects(createHold(pool, birthday([999]), NOW), { code: "invalid_request" });
   await assert.rejects(createHold(pool, request({ optionIds: [1] }), NOW), { code: "invalid_request" });
-  await createHold(pool, birthday([3, 1, 3]), NOW);
+  await assert.rejects(createHold(pool, birthday([animals]), NOW), { code: "invalid_request" });
+  await assert.rejects(createHold(pool, birthday([ponies, alpacas]), NOW), { code: "invalid_request" });
+  // The previous choices are hidden
+  await assert.rejects(createHold(pool, birthday([1, 3]), NOW), { code: "invalid_request" });
+  await createHold(pool, birthday([alpacas, animals, alpacas]), NOW);
   const hold = await getActiveHold(pool, TOKEN, NOW);
-  assert.deepEqual(hold?.options, ["Programme standard : poneys et animaux", "Balade avec les alpagas"]);
+  assert.deepEqual(hold?.options, ["Visite des animaux", "Balade avec les alpagas"]);
   assert.equal(hold?.expiresAt?.getTime(), minutesLater(15).getTime());
 });
 

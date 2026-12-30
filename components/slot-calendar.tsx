@@ -9,6 +9,8 @@ import { formatCount, formatDate, formatTime } from "@/lib/format";
 type Props = {
   slug: string;
   durationMinutes: number;
+  // True to show only the slots that finish when the farm closes
+  endsAtClosing?: boolean;
   today: string;
   refreshKey: number;
   movedReservationId?: string;
@@ -38,17 +40,18 @@ type LoadedMonth = {
  * Return :
  * The calendar (JSX.Element)
  */
-export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedReservationId, date, startMinute, onSelect }: Props) {
+export function SlotCalendar({ slug, durationMinutes, endsAtClosing = false, today, refreshKey, movedReservationId, date, startMinute, onSelect }: Props) {
   const thisMonth: string = today.slice(0, 7);
   const [month, setMonth] = useState<string>(thisMonth);
   const [loaded, setLoaded] = useState<LoadedMonth | null>(null);
   // True until a month with free days is found, or the customer chooses a month
   const isSearching = useRef<boolean>(true);
-  const key: string = `${slug}|${durationMinutes}|${month}|${refreshKey}`;
+  const key: string = `${slug}|${durationMinutes}|${endsAtClosing}|${month}|${refreshKey}`;
 
   useEffect(() => {
     const controller = new AbortController();
     const query = new URLSearchParams({ slug, duration: String(durationMinutes), month });
+    if (endsAtClosing) query.set("closing", "1");
     // The slot being moved must not count as occupied
     if (movedReservationId) query.set("reservation", movedReservationId);
     fetch(`/api/availability?${query}`, { signal: controller.signal })
@@ -71,7 +74,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
         if (!controller.signal.aborted) setLoaded({ key, days: null, sessions: [] });
       });
     return () => controller.abort();
-  }, [slug, durationMinutes, month, thisMonth, movedReservationId, key]);
+  }, [slug, durationMinutes, endsAtClosing, month, thisMonth, movedReservationId, key]);
 
   // Ignore the answer of a previous choice while the new one loads
   const current: LoadedMonth | null = loaded?.key === key ? loaded : null;

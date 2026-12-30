@@ -1,4 +1,5 @@
 import { describeGroupParty, isInvoiced } from "@/lib/booking/groups";
+import { GIFTS } from "@/lib/booking/programmes";
 import { getDueCents } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import type { AgeBand } from "@/lib/content/activities";
@@ -31,6 +32,7 @@ export function ReservationSummary({ reservation, ageBands }: { reservation: Res
     if (grades) rows.push(["Degrés", grades]);
   }
   if (reservation.options.length > 0) rows.push(["Programme", reservation.options.join(", ")]);
+  if (reservation.gift) rows.push(["Cadeau", `${GIFTS[reservation.gift]} (modifiable sur place)`]);
   const { voucher } = reservation;
   if (voucher) {
     rows.push(

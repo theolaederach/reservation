@@ -4,7 +4,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import {
-  changeVisibility, removeActivity, removePhoto, saveActivityAdults, saveActivityAges, saveActivityGroupRules, saveActivityHours, saveActivityOptions, saveActivityRates, saveActivityTexts,
+  changeVisibility, removeActivity, removePhoto, saveActivityAdults, saveActivityAges, saveActivityGroupRules, saveActivityHours, saveActivityOptions, saveActivityProgrammes, saveActivityRates, saveActivityTexts,
   uploadPhoto,
 } from "@/app/admin/content-actions";
 import { saveFamilyPrices } from "@/app/admin/samedis/actions";
@@ -14,6 +14,7 @@ import { AdminPage, Card } from "@/components/admin/admin-page";
 import { FamilyRateFields } from "@/components/admin/family-rate-fields";
 import { Checkbox, Field, TextArea } from "@/components/admin/fields";
 import { PhotoInput } from "@/components/admin/photo-input";
+import { ProgrammeGrid } from "@/components/admin/programme-grid";
 import { RatesEditor } from "@/components/admin/rates-editor";
 import { WeekFields } from "@/components/admin/week-fields";
 import { getEditableActivity, MAX_DURATION_MINUTES } from "@/lib/admin/activities";
@@ -55,6 +56,9 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
   // A duration longer than every opening period can never be booked online
   const longest: number = Math.max(0, ...week.flat().map((period) => period.end - period.start));
   const tooLong: number[] = [...new Set(activity.rates.map((rate) => rate.durationMinutes))].filter((minutes) => minutes > longest);
+
+  // Schools and childcare groups only have a highest number of choices
+  const hasProgrammes: boolean = activity.options.length > 0 && !activity.isSession && !isInvoiced(activity.audience);
 
   return (
     <AdminPage title={activity.title}>
@@ -181,10 +185,27 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
 
       <Card title="Programme au choix">
         <AdminForm action={saveActivityOptions.bind(null, id)} submitLabel="Enregistrer le programme" keepsValues>
-          <TextArea label="Un choix par ligne (facultatif)" name="options" rows={5} defaultValue={activity.optionLabels.join("\n")} />
+          <TextArea label="Un choix par ligne (facultatif)" name="options" rows={5} defaultValue={activity.options.map((option) => option.label).join("\n")} />
           <p className="text-sm">Le client doit en cocher au moins un, sans supplément. Laissez vide si l&apos;activité n&apos;a pas de programme à choisir.</p>
+          {hasProgrammes && (
+            <p className="text-sm font-bold">Un choix ajouté ou renommé est un nouveau choix : cochez ensuite ses combinaisons ci-dessous, sinon il n&apos;est pas proposé.</p>
+          )}
         </AdminForm>
       </Card>
+
+      {hasProgrammes && (
+        <Card title="Combinaisons par durée">
+          <AdminForm
+            // New choices or durations start again with fresh boxes
+            key={[...activity.options.map((option) => option.id), ...activity.formulas.map((formula) => `d${formula.durationMinutes}`)].join()}
+            action={saveActivityProgrammes.bind(null, id, activity.formulas.map((formula) => formula.durationMinutes))}
+            submitLabel="Enregistrer les combinaisons"
+            keepsValues
+          >
+            <ProgrammeGrid formulas={activity.formulas} options={activity.options} />
+          </AdminForm>
+        </Card>
+      )}
     </AdminPage>
   );
 }

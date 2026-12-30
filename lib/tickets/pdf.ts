@@ -1,5 +1,6 @@
 import { describeParty } from "../mail/reservation.ts";
 import { getDueCents } from "../booking/reservations.ts";
+import { GIFTS } from "../booking/programmes.ts";
 import type { Reservation } from "../booking/reservations.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatPrice, formatTime } from "../format.ts";
@@ -69,7 +70,8 @@ async function drawVisit(doc: Document, reservation: Reservation, details: Ticke
   writeText(doc, `Au nom de ${reservation.contact?.name ?? ""}`, { x: left, y: 402, width, height: 18 }, { ...line, font: "bold" });
   writeText(doc, describeAmount(reservation, details.isDue), { x: left, y: 422, width, height: 18 }, line);
   if (reservation.options.length > 0) {
-    writeText(doc, `Programme : ${reservation.options.join(", ")}`, { x: left, y: 442, width, height: 34 }, line);
+    const gift: string = reservation.gift ? ` · Cadeau : ${GIFTS[reservation.gift]}` : "";
+    writeText(doc, `Programme : ${reservation.options.join(", ")}${gift}`, { x: left, y: 442, width, height: 34 }, line);
   }
 
   const small: TextStyle = { font: "text", size: 10, minSize: 8 };

@@ -467,11 +467,11 @@ export async function changeActivity(
     // The customer pays nothing more: a value left by a smaller group is covered by the voucher
     const addedCents: number =
       getTargetCents(reservation.priceCents, reservation.voucher.valueCents) - reservation.priceCents;
-    // The programme belongs to the previous activity
+    // The programme and the gift belong to the previous activity
     await connection.query("DELETE FROM reservation_options WHERE reservation_id = ?", [reservation.id]);
     // The ticket works again on another date, which is assigned after the test
     await connection.query(
-      `UPDATE reservations SET arrived_at = IF(date = ?, arrived_at, NULL), activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+      `UPDATE reservations SET arrived_at = IF(date = ?, arrived_at, NULL), gift = NULL, activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
          price_cents = price_cents + ?, voucher_cents = voucher_cents + ?, calendar_sequence = calendar_sequence + 1,
          reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
       [

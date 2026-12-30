@@ -13,6 +13,8 @@ import { hasEnoughAdults } from "./adults.ts";
 import type { AdultRule } from "./adults.ts";
 import { BookingError } from "./errors.ts";
 import { getMaxOptions, isGroupPartyValid, isInvoiced } from "./groups.ts";
+import { isGift, isProgrammeComplete } from "./programmes.ts";
+import type { Formula, Gift } from "./programmes.ts";
 import type { Audience, GroupDetails } from "./groups.ts";
 import { countPeople, getQuotes, isPartyAllowed } from "./pricing.ts";
 import type { AgeCode, Party, Quote, Rate } from "./pricing.ts";
@@ -28,6 +30,8 @@ export type HoldRequest = {
   durationMinutes: number;
   party: Party;
   optionIds: number[];
+  // Only for a formula that offers one
+  gift?: Gift | null;
   holderToken: string;
   // Null when the address of the visitor is unknown
   visitorHash: string | null;
@@ -79,6 +83,9 @@ export type Reservation = {
   endMinute: number;
   party: Party;
   options: string[];
+  // True when the programme only exists at the end of the day
+  endsAtClosing: boolean;
+  gift: Gift | null;
   contact: ContactFields | null;
   customerMoves: number;
   calendarSequence: number;
@@ -130,6 +137,38 @@ export async function getRates(db: Queryable, activityId: number): Promise<Rate[
     isDefault: Boolean(row.is_default),
     ...(row.max_options !== null && { maxOptions: row.max_options }),
     notice: row.notice,
+  }));
+}
+
+/**
+ * Read what each duration of an activity offers. Hidden choices are left out.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * activityId (number): activity to read.
+ *
+ * Return :
+ * The formulas, shortest first (Promise<Formula[]>)
+ */
+export async function getFormulas(db: Queryable, activityId: number): Promise<Formula[]> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    "SELECT * FROM activity_formulas WHERE activity_id = ? ORDER BY duration_minutes", [activityId],
+  );
+  const [pairs] = await db.query<RowDataPacket[]>(
+    `SELECT p.duration_minutes, p.first_option_id, p.second_option_id FROM option_pairs p
+     JOIN activity_options x ON x.id = p.first_option_id AND x.is_active
+     JOIN activity_options y ON y.id = p.second_option_id AND y.is_active
+     WHERE p.activity_id = ? ORDER BY p.first_option_id, p.second_option_id`,
+    [activityId],
+  );
+  return rows.map((row) => ({
+    durationMinutes: row.duration_minutes,
+    requiredOptions: row.required_options,
+    info: row.info,
+    offersGift: Boolean(row.offers_gift),
+    pairs: pairs
+      .filter((pair) => pair.duration_minutes === row.duration_minutes)
+      .map((pair): [number, number] => [pair.first_option_id, pair.second_option_id]),
   }));
 }
 
@@ -250,7 +289,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     if (!quote) throw new BookingError("invalid_request");
 
     const [options] = await connection.query<RowDataPacket[]>(
-      "SELECT id FROM activity_options WHERE activity_id = ? AND is_active",
+      "SELECT id, ends_at_closing FROM activity_options WHERE activity_id = ? AND is_active",
       [activityId],
     );
     const offeredIds: number[] = options.map((option) => option.id);
@@ -260,6 +299,14 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     if (!hasProgramme || !optionIds.every((id) => offeredIds.includes(id))) throw new BookingError("invalid_request");
     const maxOptions: number | null = getMaxOptions(rates, request.durationMinutes);
     if (maxOptions !== null && optionIds.length > maxOptions) throw new BookingError("invalid_request");
+    const formula: Formula | undefined = (await getFormulas(connection, activityId))
+      .find((item) => item.durationMinutes === request.durationMinutes);
+    if (formula && formula.requiredOptions !== null && !isProgrammeComplete(formula, optionIds)) {
+      throw new BookingError("invalid_request");
+    }
+    const gift: Gift | null = request.gift ?? null;
+    if (formula?.offersGift ? !isGift(gift) : gift !== null) throw new BookingError("invalid_request");
+    const endsAtClosing: boolean = options.some((option) => option.ends_at_closing && optionIds.includes(option.id));
 
     // Holds are created one at a time, so parallel requests for several dates cannot bypass the limits
     if (request.visitorHash) await connection.query("SELECT id FROM settings WHERE id = 1 FOR UPDATE");
@@ -277,6 +324,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
       now,
       0,
       countPeople(request.party),
+      endsAtClosing,
     );
     if (!starts.includes(request.startMinute)) {
       throw new BookingError(activities[0].session_capacity === null ? "slot_unavailable" : "session_full");
@@ -293,12 +341,12 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     const [inserted] = await connection.query<ResultSetHeader>(
       `INSERT INTO reservations
          (public_id, activity_id, status, date, start_minute, end_minute, holder_hash, visitor_hash, hold_expires_at,
-          babies, children, juniors, teens, adults, price_cents, voucher_id, voucher_cents, created_at)
-       VALUES (?, ?, 'hold', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          babies, children, juniors, teens, adults, price_cents, voucher_id, voucher_cents, gift, created_at)
+       VALUES (?, ?, 'hold', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         publicId, activityId, request.date, request.startMinute, request.startMinute + request.durationMinutes,
         holderHash, request.visitorHash, expiresAt, babies, children, juniors, teens, adults, quote.priceCents,
-        applied?.voucherId ?? null, applied?.coveredCents ?? 0, now,
+        applied?.voucherId ?? null, applied?.coveredCents ?? 0, gift, now,
       ],
     );
     if (optionIds.length > 0) {
@@ -334,7 +382,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
   const row: RowDataPacket | undefined = rows[0];
   if (!row) return null;
   const [options] = await db.query<RowDataPacket[]>(
-    `SELECT o.label FROM reservation_options ro JOIN activity_options o ON o.id = ro.option_id
+    `SELECT o.label, o.ends_at_closing FROM reservation_options ro JOIN activity_options o ON o.id = ro.option_id
      WHERE ro.reservation_id = ? ORDER BY o.position, o.id`,
     [row.id],
   );
@@ -364,6 +412,8 @@ async function findReservation(db: Queryable, condition: string, values: unknown
       babies: row.babies, children: row.children, juniors: row.juniors, teens: row.teens, adults: row.adults,
     },
     options: options.map((option) => option.label),
+    endsAtClosing: options.some((option) => Boolean(option.ends_at_closing)),
+    gift: row.gift,
     contact:
       row.contact_name === null
         ? null
@@ -780,7 +830,10 @@ export async function moveByCustomer(
     await lockDate(connection, date);
     // Lock the reservation too, so two moves cannot both use the last allowed one
     const [rows] = await connection.query<RowDataPacket[]>(
-      `SELECT r.*, (SELECT audience FROM activities WHERE id = r.activity_id) AS audience FROM reservations r
+      `SELECT r.*, (SELECT audience FROM activities WHERE id = r.activity_id) AS audience,
+         EXISTS (SELECT 1 FROM reservation_options ro JOIN activity_options o ON o.id = ro.option_id
+           WHERE ro.reservation_id = r.id AND o.ends_at_closing) AS ends_at_closing
+       FROM reservations r
        WHERE public_id = ? AND user_id = ? FOR UPDATE`,
       [publicId, userId],
     );
@@ -810,7 +863,7 @@ export async function moveByCustomer(
     const duration: number = reservation.end_minute - reservation.start_minute;
     const people: number = reservation.children + reservation.juniors + reservation.teens + reservation.adults;
     const starts: number[] = await getAvailableStarts(
-      connection, reservation.activity_id, date, duration, now, reservation.id, people,
+      connection, reservation.activity_id, date, duration, now, reservation.id, people, Boolean(reservation.ends_at_closing),
     );
     if (!starts.includes(startMinute)) throw new BookingError("slot_unavailable");
 

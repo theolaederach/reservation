@@ -14,7 +14,7 @@ const PUBLIC_ID = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const RESERVATION: Reservation = {
   id: 1, activityId: 1, publicId: PUBLIC_ID, status: "confirmed", userId: 1, priceCents: 12000, expiresAt: null, slug: "visite",
   title: "Visite", isSession: false, audience: "public", group: null, date: "2027-07-16", startMinute: 600, endMinute: 660,
-  party: { babies: 0, children: 2, juniors: 0, teens: 0, adults: 2 }, options: [], customerMoves: 0, calendarSequence: 0,
+  party: { babies: 0, children: 2, juniors: 0, teens: 0, adults: 2 }, options: [], endsAtClosing: false, gift: null, customerMoves: 0, calendarSequence: 0,
   rescheduleUntil: null, arrivedAt: null, voucher: null,
   contact: { name: "Marie", email: "marie@example.com", phone: "0791234567", comment: "" },
 };
