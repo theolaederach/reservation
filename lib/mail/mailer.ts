@@ -74,6 +74,21 @@ function getConnection(): { transporter: Transporter; from: string } {
 }
 
 /**
+ * Tell whether an email failed because its address does not exist or accepts no emails.
+ *
+ * Args :
+ * error (unknown): error thrown by sendMail.
+ *
+ * Return :
+ * False for any other problem, such as a server that is down (boolean)
+ */
+export function isAddressRefused(error: unknown): boolean {
+  const { code, response } = (error ?? {}) as { code?: unknown; response?: unknown };
+  // The codes 5.1.x are about the address. Others, such as 5.7.x, are about the sender or its limits
+  return code === "EENVELOPE" && typeof response === "string" && /^5\d\d[ -]5\.1\.\d/.test(response);
+}
+
+/**
  * Send an email.
  *
  * Args :

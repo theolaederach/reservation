@@ -7,13 +7,13 @@
 - [x] Payments, webhook, refunds and test mode in the code, tried with the local fake server
 - [ ] Create the farm's Mollie account and request cards and TWINT
 - [ ] In Mollie, do not enable bank transfer: such a payment stays open for days and would block the slot
-- [ ] In Mollie, add `reservation.fermelesbiolles.ch` as an additional domain, otherwise payments may be blocked
+- [ ] In Mollie, add `reservations.fermelesbiolles.ch` as an additional domain, otherwise payments may be blocked
 - [ ] Try a payment with Mollie's real test mode, then the webhook on a public address
 - [ ] Switch Mollie from test to live mode, make one real booking, then refund it
 
 ### Hosting
 
-- [ ] Create the `reservation.fermelesbiolles.ch` subdomain with its Node.js site and SSL certificate
+- [ ] Create the `reservations.fermelesbiolles.ch` subdomain with its Node.js site and SSL certificate
 - [ ] Create the production database, then `.env.production` with new secrets and `APP_URL` in https
 - [ ] Deploy, run `npm run db:migrate` and `npm run admin:set-password`
 - [ ] Schedule the recurring task every 15 minutes: without it, no reminder leaves
@@ -47,7 +47,7 @@
 ### Content to enter in the panel
 
 - [ ] Upload the starting photos in the admin panel: until then, deleting or renaming one on the main site removes it from this site too
-- [ ] Enter the closures (Christmas) and holiday hours: without them, those days can be booked
+- [ ] Enter the closures (Christmas, 1 January) and holiday hours: without them, those days can be booked
 - [ ] Samedi matin à la ferme: add a photo and the Saturdays of the season, then publish the page. Do not add these Saturdays by hand in the online calendar: an event there stops their bookings
 - [ ] Buy a voucher online for Samedi matin à la ferme in test mode, then use it
 - [ ] Schools: type the IBAN of the farm and the exact name of the account holder in the settings, then add the photos and publish `/excursion-scolaire` and `/garderie`
