@@ -25,6 +25,8 @@ import {
   createVoucher, getVoucherPayment, listVouchers, refundVoucher, setVoucherDisabled, updateVoucher,
 } from "../lib/admin/vouchers.ts";
 import type { ManualVoucher, VoucherView } from "../lib/admin/vouchers.ts";
+import { cancelArrival, recordArrival, scanTicket } from "../lib/admin/tickets.ts";
+import type { ScanResult } from "../lib/admin/tickets.ts";
 import {
   changeAdminPassword, createAdminAccount, deleteAdminAccount, listAdminAccounts, resetAdminPassword, setMainAdminPassword,
 } from "../lib/auth/admin-accounts.ts";
@@ -79,6 +81,7 @@ import {
 } from "../lib/payments/payments.ts";
 import { findUsableVoucher, getVoucher } from "../lib/vouchers/lookup.ts";
 import type { Voucher } from "../lib/vouchers/lookup.ts";
+import { getTicketUrl } from "../lib/tickets/code.ts";
 import {
   attachBuyer, createDraft, getActiveDraft, listCustomerVouchers, saveBuyer,
 } from "../lib/vouchers/purchase.ts";
@@ -154,7 +157,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 20);
+  assert.equal((await migrate(url, directory)).length, 21);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -2151,4 +2154,83 @@ test("a ride needs one adult per child, except the one held by the farm", async 
   await saveAdultRule(pool, 3, before.adultRule, before.groupNote);
   // The other activities ask for no adult
   await createHold(pool, request({ party: { ...PARTY, adults: 0 } }), NOW);
+});
+
+const VISIT_DAY = new Date("2027-01-15T08:30:00Z");
+const getArrival = async (publicId: string): Promise<Date | null> => (await getReservation(pool, publicId))?.arrivedAt ?? null;
+
+test("a ticket is accepted once, even when two phones scan it together", async () => {
+  const { publicId } = await confirmed();
+  const scans: ScanResult[] = await Promise.all([1, 2, 3].map(() => scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY)));
+  assert.deepEqual(scans.map((scan) => scan.status).sort(), ["accepted", "already_used", "already_used"]);
+  assert.deepEqual(await getArrival(publicId), VISIT_DAY);
+  const later: ScanResult = await scanTicket(pool, getTicketUrl(publicId), true, new Date("2027-01-15T12:00:00Z"));
+  assert.ok(later.status === "already_used");
+  assert.match(later.message, /15 janvier 2027 à 9h30/);
+  assert.equal(later.ticket.people, 4);
+
+  assert.equal(await cancelArrival(pool, publicId), true);
+  assert.equal(await cancelArrival(pool, publicId), false);
+  assert.equal((await scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY)).status, "accepted");
+});
+
+test("a ticket for another day waits for the farm's decision", async () => {
+  const { publicId } = await confirmed();
+  assert.equal((await scanTicket(pool, getTicketUrl(publicId), false, NOW)).status, "other_day");
+  assert.equal(await getArrival(publicId), null);
+  assert.equal((await scanTicket(pool, getTicketUrl(publicId), true, NOW)).status, "accepted");
+});
+
+test("cancelled, unpaid, school and unknown tickets never record an arrival", async () => {
+  const { publicId } = await confirmed();
+  await cancelReservation(pool, publicId);
+  assert.equal((await recordArrival(pool, publicId, true, VISIT_DAY)).status, "refused");
+  const unpaid = await verified({ holderToken: "b".repeat(64) });
+  assert.equal((await recordArrival(pool, unpaid.publicId, true, VISIT_DAY)).status, "refused");
+  const school = await confirmed({ holderToken: "c".repeat(64), startMinute: 900 });
+  await pool.query("UPDATE reservations SET activity_id = (SELECT id FROM activities WHERE audience = 'school' LIMIT 1) WHERE public_id = ?", [school.publicId]);
+  assert.equal((await recordArrival(pool, school.publicId, true, VISIT_DAY)).status, "refused");
+  for (const id of [publicId, unpaid.publicId, school.publicId]) assert.equal(await getArrival(id), null);
+  assert.deepEqual(await scanTicket(pool, getTicketUrl("0f8fad5b-d9cb-469f-a165-70867728950e"), true, VISIT_DAY), { status: "unknown" });
+});
+
+test("the scan shows what is still to pay at the farm", async () => {
+  const publicId: string = await createByAdmin(pool, {
+    activityId: 1, date: FRIDAY, startMinute: 600, durationMinutes: 60, party: PARTY, group: null, priceCents: 8250, isPaid: false,
+    contact: { name: "Marie", email: "", phone: "0791234567", comment: "" }, allowClose: false, allowOverflow: false,
+  }, NOW);
+  const scan: ScanResult = await scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY);
+  assert.ok(scan.status === "accepted" && scan.ticket.unpaid);
+  assert.equal(scan.ticket.unpaid.amount, "82.50 CHF");
+  await markPaidOnSite(pool, scan.ticket.unpaid.paymentId);
+  const again: ScanResult = await scanTicket(pool, getTicketUrl(publicId), false, VISIT_DAY);
+  assert.ok(again.status === "already_used" && again.ticket.unpaid === null);
+});
+
+test("a used ticket cannot be moved by the customer, and works again on a date chosen by the farm", async () => {
+  const { publicId, userId } = await confirmed();
+  await recordArrival(pool, publicId, true, NOW);
+  await assert.rejects(moveByCustomer(pool, publicId, userId, SATURDAY, 600, NOW), { code: "move_not_allowed" });
+  await moveByAdmin(pool, publicId, FRIDAY, 840, false, NOW);
+  assert.deepEqual(await getArrival(publicId), NOW);
+  await moveByAdmin(pool, publicId, SATURDAY, 600, false, NOW);
+  assert.equal(await getArrival(publicId), null);
+  await recordArrival(pool, publicId, true, NOW);
+  await postponeByFarm(pool, publicId, NOW);
+  assert.equal(await getArrival(publicId), null);
+});
+
+test("the ticket travels with the confirmation and the reminder, not after the arrival", async () => {
+  const { publicId } = await confirmed({ date: "2027-01-20" });
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => { mails.push(mail); };
+  const beforeVisit = new Date("2027-01-19T09:00:00Z");
+  await recordArrival(pool, publicId, true, NOW);
+  assert.equal((await sendReminders(pool, send, beforeVisit)).sent, 0);
+  await cancelArrival(pool, publicId);
+  assert.equal((await sendReminders(pool, send, beforeVisit)).sent, 1);
+  const files = mails[0].attachments ?? [];
+  assert.ok(files.some((file) => file.filename === "billet-ferme-les-biolles.pdf"));
+  const image = files.find((file) => file.cid);
+  assert.ok(image && mails[0].html.includes(`src="cid:${image.cid}"`));
 });

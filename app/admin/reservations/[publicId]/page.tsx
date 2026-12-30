@@ -6,6 +6,7 @@ import {
   cancelByAdmin, changeReservationActivity, confirmOnSitePayment, correctReservationGroup, dropInvoice, moveReservation, postponeReservation,
   refundReservation, resendInvoice,
 } from "@/app/admin/actions";
+import { markArrived, undoArrival } from "@/app/admin/ticket-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
@@ -21,9 +22,10 @@ import type { Reservation } from "@/lib/booking/reservations";
 import { addDays, farmToday } from "@/lib/booking/time";
 import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
-import { formatDate, formatDuration, formatPrice, formatTimeInput } from "@/lib/format";
+import { formatDate, formatDuration, formatInstant, formatPrice, formatTimeInput } from "@/lib/format";
 import { getExtraLines, getInvoice } from "@/lib/invoices/invoices";
 import type { Invoice, InvoiceLine } from "@/lib/invoices/invoices";
+import { hasTicket } from "@/lib/tickets/code";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Réservation", robots: { index: false } };
@@ -91,6 +93,19 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
           )}
         </Card>
         <div className="space-y-6">
+          {hasTicket(reservation) && (
+            <Card title="Billet et arrivée">
+              <div className="space-y-4">
+                <p>
+                  {reservation.arrivedAt ? `Arrivée enregistrée le ${formatInstant(reservation.arrivedAt)}.` : "Le billet n'a pas encore été utilisé."}{" "}
+                  <a href={`/admin/reservations/${publicId}/billet`} target="_blank" className="underline">Ouvrir le billet (PDF)</a>
+                </p>
+                {reservation.arrivedAt
+                  ? <AdminForm key="undo" action={undoArrival.bind(null, publicId)} submitLabel="Annuler l'arrivée" isDiscreet />
+                  : <AdminForm key="mark" action={markArrived.bind(null, publicId)} submitLabel="Marquer comme arrivé" isDiscreet />}
+              </div>
+            </Card>
+          )}
           {invoice && (
             <Card title={`Facture ${invoice.number}`} tone={invoice.status === "issued" ? undefined : "muted"}>
               <p>

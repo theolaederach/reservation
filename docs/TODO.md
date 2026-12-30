@@ -53,6 +53,7 @@
 - [ ] Schools: scan the QR code of a first invoice with a banking app, without paying it
 - [ ] Block existing Calendly appointments by hand in the admin panel
 - [ ] Disable the vouchers created in the admin panel for tests
+- [ ] Tickets: scan one with the farm's own phone, from a screen and from paper, and allow the camera for the site
 
 ### Main site, on launch day
 

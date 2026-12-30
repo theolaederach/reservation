@@ -3,6 +3,7 @@ import { logger } from "../logger.ts";
 import type { Mail } from "../mail/mailer.ts";
 import { buildReminderMail } from "../mail/reservation.ts";
 import { sendOnce } from "../mail/send-once.ts";
+import { attachTicket } from "../tickets/mail.ts";
 import { getSettings } from "./calendar.ts";
 import type { Settings } from "./calendar.ts";
 import { getMoveRefusal, getReservation, REMINDER_HOURS } from "./reservations.ts";
@@ -32,7 +33,7 @@ export async function sendReminders(
        EXISTS (SELECT 1 FROM payments p WHERE (p.reservation_id = r.id OR p.voucher_id = r.voucher_id) AND p.status = 'paid' AND p.is_test) AS is_test
      FROM reservations r
      WHERE r.status = 'confirmed' AND r.reminder_sent_at IS NULL AND r.contact_email IS NOT NULL
-       AND r.date BETWEEN ? AND ?`,
+       AND r.arrived_at IS NULL AND r.date BETWEEN ? AND ?`,
     [farmToday(now), farmToday(new Date(now.getTime() + windowMs))],
   );
   let sent: number = 0;
@@ -54,7 +55,7 @@ export async function sendReminders(
       const moveNoticeHours: number | null =
         getMoveRefusal(reservation, settings, now) === null ? settings.moveNoticeHours : null;
       await sendOnce(pool, reservation.id, "reminder_sent_at", async () => {
-        await send(buildReminderMail(reservation, Boolean(row.is_test), Boolean(row.is_due), moveNoticeHours));
+        await send(await attachTicket(pool, buildReminderMail(reservation, Boolean(row.is_test), Boolean(row.is_due), moveNoticeHours), reservation));
         sent += 1;
       });
     } catch (error) {

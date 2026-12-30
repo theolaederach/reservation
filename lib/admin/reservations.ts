@@ -51,6 +51,7 @@ export type ReservationLine = {
   audience: Audience;
   // Last day to pay the current invoice, null when there is none
   invoiceDueOn: string | null;
+  arrivedAt: Date | null;
 };
 
 export type EquivalentFormula = { activityId: number; title: string; durationMinutes: number };
@@ -154,6 +155,7 @@ export async function listReservations(
     endMinute: row.end_minute, name: [row.organisation, row.contact_name].filter(Boolean).join(", "), phone: row.contact_phone ?? "",
     people: row.babies + row.children + row.juniors + row.teens + row.adults, priceCents: row.price_cents,
     payment: toPayment(row), hasVoucher: row.voucher_id !== null, audience: row.audience, invoiceDueOn: row.invoice_due_on,
+    arrivedAt: row.arrived_at === null ? null : new Date(`${row.arrived_at.replace(" ", "T")}Z`),
   }));
   return { lines, total, page, pageCount };
 }
@@ -249,10 +251,11 @@ export async function moveByAdmin(
       endMinute: startMinute + reservation.end_minute - reservation.start_minute,
       people: reservation.children + reservation.juniors + reservation.teens + reservation.adults, allowClose, allowOverflow,
     }, now, reservation.id);
+    // The ticket works again on another date. MariaDB assigns from left to right, so the date changes after the test
     await connection.query(
-      `UPDATE reservations SET date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+      `UPDATE reservations SET arrived_at = IF(date = ?, arrived_at, NULL), date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
          calendar_sequence = calendar_sequence + 1, reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
-      [date, start, end, getReminderAfterMove(date, start, now), reservation.id],
+      [date, date, start, end, getReminderAfterMove(date, start, now), reservation.id],
     );
     // The last day to pay follows the visit
     await refreshInvoice(connection, reservation.id, publicId, now);
@@ -288,7 +291,7 @@ export function getRescheduleLimit(now: Date): string {
 export async function postponeByFarm(pool: Pool, publicId: string, now: Date = new Date()): Promise<string> {
   const until: string = getRescheduleLimit(now);
   const [result] = await pool.query<ResultSetHeader>(
-    "UPDATE reservations SET status = 'to_reschedule', reschedule_until = ? WHERE public_id = ? AND status = 'confirmed'",
+    "UPDATE reservations SET status = 'to_reschedule', reschedule_until = ?, arrived_at = NULL WHERE public_id = ? AND status = 'confirmed'",
     [until, publicId],
   );
   if (result.affectedRows === 0) throw new BookingError("move_not_allowed");
@@ -466,12 +469,13 @@ export async function changeActivity(
       getTargetCents(reservation.priceCents, reservation.voucher.valueCents) - reservation.priceCents;
     // The programme belongs to the previous activity
     await connection.query("DELETE FROM reservation_options WHERE reservation_id = ?", [reservation.id]);
+    // The ticket works again on another date, which is assigned after the test
     await connection.query(
-      `UPDATE reservations SET activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
+      `UPDATE reservations SET arrived_at = IF(date = ?, arrived_at, NULL), activity_id = ?, date = ?, start_minute = ?, end_minute = ?, status = 'confirmed',
          price_cents = price_cents + ?, voucher_cents = voucher_cents + ?, calendar_sequence = calendar_sequence + 1,
          reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
       [
-        activityId, date, start, end, addedCents, addedCents, getReminderAfterMove(date, start, now),
+        date, activityId, date, start, end, addedCents, addedCents, getReminderAfterMove(date, start, now),
         reservation.id,
       ],
     );

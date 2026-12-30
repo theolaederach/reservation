@@ -106,6 +106,9 @@ export function customerLink(reservation: Reservation, label: string): MailLink 
   return { label, url: appUrl(`/reservation/${reservation.publicId}`) };
 }
 
+// Place kept in every email for the QR code of the ticket. A comment stays invisible when nothing replaces it
+export const TICKET_SPOT = "<!--ticket-->";
+
 /**
  * Put paragraphs and facts together as text and HTML.
  *
@@ -140,7 +143,7 @@ export function composeMail(
     text: [...intro, facts.map(([label, value]) => `${label} : ${value}`).join("\n"), ...(link ? [`${link.label} : ${link.url}`] : []), ...outro].join("\n\n"),
     html:
       `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${MAIL_BAND}${intro.map(paragraph).join("")}` +
-      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${button}${outro.map(paragraph).join("")}</div>`,
+      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${TICKET_SPOT}${button}${outro.map(paragraph).join("")}</div>`,
   };
 }
 

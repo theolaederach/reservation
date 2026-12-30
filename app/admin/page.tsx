@@ -4,6 +4,7 @@ import { connection } from "next/server";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { INPUT_STYLE } from "@/components/admin/fields";
 import { Pagination } from "@/components/admin/pagination";
+import { TicketScanner } from "@/components/admin/ticket-scanner";
 import { LINE_STYLES, StatusBadge } from "@/components/status-badge";
 import { describePayment, describeState } from "@/lib/admin/labels";
 import { readPageNumber } from "@/lib/admin/pages";
@@ -12,7 +13,7 @@ import type { ListView } from "@/lib/admin/reservations";
 import { requireAdmin } from "@/lib/admin-session";
 import { farmToday } from "@/lib/booking/time";
 import { getPool } from "@/lib/db/pool";
-import { formatCount, formatDate, formatPrice, formatTime } from "@/lib/format";
+import { formatCount, formatDate, formatInstant, formatPrice, formatTime } from "@/lib/format";
 
 export const instant = false;
 export const metadata: Metadata = { title: "Réservations", robots: { index: false } };
@@ -41,6 +42,9 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
 
   return (
     <AdminPage title="Réservations">
+      <Card title="Contrôler un billet">
+        <TicketScanner />
+      </Card>
       <Card>
         <div className="flex flex-wrap items-end justify-between gap-4">
           <nav aria-label="Filtrer" className="flex flex-wrap gap-2 text-sm">
@@ -81,6 +85,7 @@ export default async function AdminReservationsPage({ searchParams }: PageProps<
                 <span className="text-sm sm:text-right">
                   <StatusBadge {...describeState(line, today)} />
                   <span className="mt-1 block">{formatPrice(line.priceCents)}, {describePayment(line.payment, line.hasVoucher, line.audience)}</span>
+                  {line.arrivedAt && <span className="mt-1 block font-bold">Arrivé le {formatInstant(line.arrivedAt)}</span>}
                 </span>
               </Link>
             </li>

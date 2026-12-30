@@ -73,7 +73,9 @@ The tests erase `reservation_test` and `stages_test`, never the development data
 | `lib/payments/` | Mollie calls and payment results |
 | `lib/invoices/` | Invoices of schools and childcare groups: numbers, PDF with the Swiss QR bill, and reminders |
 | `lib/vouchers/` | Codes, value, purchase and state of the vouchers. `pdf.ts` draws the printed voucher |
-| `assets/vouchers/` | Logo of the printed voucher |
+| `lib/tickets/` | Tickets of the reservations: QR code, PDF and email attachments. The scans are in `lib/admin/tickets.ts` |
+| `lib/ticket-sheet.ts` | Page layout shared by the printed ticket and the printed voucher |
+| `assets/vouchers/` | Logo of the printed voucher and ticket |
 | `lib/wave.ts` | Curve of the farm's yellow and green wave, shared by the site and the printed voucher |
 | `lib/mail/` | Email content and sending |
 | `lib/newsletter/` | Subscriptions, drafts and sending of the newsletters |
@@ -114,6 +116,14 @@ Connect the phone to the same network and open the `Network` address shown by `n
 ### Customer area
 
 At `/mes-reservations`, customers sign in with their email and a code. They can move a booking once, up to 4 hours before, or choose a new date after a cancellation by the farm. The answer is the same for an unknown address, so nobody can check who booked.
+
+### Tickets
+
+Each confirmed reservation has one ticket for the whole group, except schools and childcare groups, which have an invoice. Its QR code holds the address of the reservation. Customers find it on that page and in the emails (confirmation, new date or activity, reminder), with a PDF.
+
+The farm scans it at the top of `/admin`. A ticket of the day records the arrival at once, and a second scan says when it was used. A ticket for another day needs a confirmation. The page of a reservation can also record or erase an arrival. A new date chosen by the farm makes the ticket valid again. An ordinary QR code app only opens the customer's page and never records anything.
+
+Browsers only open the camera on HTTPS or `localhost`: the `http://192.168…` address of the development server cannot scan. `tailscale serve 3000` gives a private HTTPS address.
 
 ### Vouchers
 

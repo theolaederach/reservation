@@ -1,32 +1,9 @@
-import { getPhoto } from "../admin/activities.ts";
+import { loadPhoto } from "../activity-photo.ts";
 import type { Queryable } from "../booking/calendar.ts";
 import { FARM } from "../farm.ts";
 import { logger } from "../logger.ts";
 import type { Voucher } from "./lookup.ts";
 import { buildVoucherPdf } from "./pdf.ts";
-
-const PHOTO_PREFIX = "/photos/";
-const PHOTO_TIMEOUT_MS = 5000;
-
-/**
- * Load the photo of the activity, or a general one of the farm for a discount.
- *
- * Args :
- * db (Queryable): pool or transaction connection.
- * voucher (Voucher): voucher to illustrate.
- *
- * Return :
- * The image, or null when it is missing (Promise<Buffer | null>)
- */
-async function loadPhoto(db: Queryable, voucher: Voucher): Promise<Buffer | null> {
-  const address: string | null = voucher.activity ? voucher.activity.photoUrl : FARM.coverUrl;
-  if (address?.startsWith(PHOTO_PREFIX)) return getPhoto(db, address.slice(PHOTO_PREFIX.length));
-  // Starting photos are on the farm's main site, no other site is contacted
-  if (!address?.startsWith(`${FARM.website}/`)) return null;
-  const response: Response = await fetch(address, { signal: AbortSignal.timeout(PHOTO_TIMEOUT_MS) });
-  if (!response.ok) throw new Error(`Photo answered with status ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
-}
 
 /**
  * Create the PDF of a voucher with its photo. A photo problem gives a voucher without photo.
@@ -40,7 +17,8 @@ async function loadPhoto(db: Queryable, voucher: Voucher): Promise<Buffer | null
  */
 export async function createVoucherPdf(db: Queryable, voucher: Voucher): Promise<Buffer> {
   try {
-    const photo: Buffer | null = await loadPhoto(db, voucher);
+    // A discount has no activity, so it shows a general photo of the farm
+    const photo: Buffer | null = await loadPhoto(db, voucher.activity ? voucher.activity.photoUrl : FARM.coverUrl);
     if (photo) return await buildVoucherPdf(voucher, photo);
   } catch (error) {
     logger.warn("Voucher photo could not be used", { error, publicId: voucher.publicId });

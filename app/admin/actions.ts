@@ -49,6 +49,7 @@ import type { Mail } from "@/lib/mail/mailer";
 import { buildChangeMail, buildConfirmationMail } from "@/lib/mail/reservation";
 import type { ChangeNotice } from "@/lib/mail/reservation";
 import { mollie } from "@/lib/payments/mollie";
+import { attachTicket } from "@/lib/tickets/mail";
 
 export type AdminLoginState = { step: "credentials" | "code"; message: string; isError: boolean };
 
@@ -129,7 +130,10 @@ async function notifyChange(publicId: string, notice: ChangeNotice): Promise<str
   const changesInvoice: boolean = reservation.group !== null && ["moved", "group_changed"].includes(notice.kind);
   const invoice: Invoice | null = changesInvoice ? await getInvoice(getPool(), reservation.id) : null;
   const isPaid: boolean = invoice !== null && (await getPayment(getPool(), reservation.id))?.status === "paid";
-  return notify(buildChangeMail(reservation, notice), isPaid ? null : invoice);
+  const mail: Mail = buildChangeMail(reservation, notice);
+  // The former ticket shows the former date or activity
+  const changesTicket: boolean = ["moved", "activity_changed"].includes(notice.kind);
+  return notify(changesTicket ? await attachTicket(getPool(), mail, reservation) : mail, isPaid ? null : invoice);
 }
 
 /**
@@ -547,7 +551,7 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
       const { moveNoticeHours } = await getSettings(getPool());
       await notify(reservation.group
         ? await prepareGroupConfirmation(getPool(), reservation)
-        : buildConfirmationMail(reservation, false, moveNoticeHours, !isPaid));
+        : await attachTicket(getPool(), buildConfirmationMail(reservation, false, moveNoticeHours, !isPaid), reservation));
     }
   } catch (error) {
     return explain(error);
