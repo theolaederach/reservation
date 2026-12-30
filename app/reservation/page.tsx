@@ -89,7 +89,7 @@ export default async function ReservationPage() {
               ? "Par exemple : horaires du bus, collation souhaitée, visite en allemand ou en anglais, besoins particuliers."
               : "Par exemple : visite en allemand ou en anglais, animaux préférés, besoins particuliers.",
             rules: hasInvoice ? [
-              "La facture arrive par courriel. Elle est payable 30 jours après la visite.",
+              "La facture arrive par courriel. Elle est payable au plus tard 30 jours après l'activité.",
               "Si le nombre d'enfants change, prévenez la ferme : elle enverra une facture corrigée.",
               "Pour déplacer ou annuler, contactez la ferme. L'annulation est gratuite jusqu'à 7 jours avant. Ensuite, la facture peut rester due.",
             ] : [

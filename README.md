@@ -7,7 +7,7 @@ Online booking and payment for the activities of [Ferme Les Biolles](https://www
 Related documents:
 
 - [`docs/TODO.md`](docs/TODO.md): launch checklist and features postponed after V1
-- [`docs/legal.md`](docs/legal.md): draft terms and privacy policy, to be validated by the farm
+- [`docs/legal.md`](docs/legal.md): status of the terms and privacy policy, whose texts are in `lib/legal.ts`
 
 ## Stack
 
@@ -152,7 +152,7 @@ Several families share the activity `/samedi-matin`, from 9:30 to 11:30 on the S
 `/excursion-scolaire` and `/garderie` are for organisations. Their `audience` in the `activities` table changes the form, the payment and the section of the home page.
 
 - **Booking:** two numbers instead of age bands, 30 children at most, 7 days of notice, and a limited number of programme choices. The organisation and the address of the invoice are required.
-- **Payment:** none online. The reservation is confirmed at once, and the invoice leaves by email with a Swiss QR bill. It is due 30 days after the visit.
+- **Payment:** none online. The reservation is confirmed at once, and the invoice leaves by email with a Swiss QR bill. It is due 30 days after the visit at the latest, or 10 days after a correction made later.
 - **Before publishing:** type the IBAN in `/admin/reglages`. A QR-IBAN is refused, since the references use the ISO 11649 format.
 - **Corrections:** on the page of the reservation, the farm changes the number of people, or adds a line such as a snack or a discount. An invoice never changes: a new one replaces it, with its own number. Moving the visit does the same.
 - **Following the payments:** the site cannot see bank transfers, so the farm marks each invoice as paid. An overdue one appears in "À traiter", and the farm gets an email. After 10 days, the customer gets one reminder.
@@ -193,6 +193,8 @@ Candidates apply at `/stages`, in 5 steps. The rules in `lib/stages/validation.t
 Applications live in their own database, which the former site `stages.fermelesbiolles.ch` also used. If it is down, `/stages` shows the farm's contact details and the reservations keep working. `npm run db:migrate` updates both databases, and leaves out the internships when no `STAGES_DB_` variable is set.
 
 CVs are files in `STAGES_CV_DIR`, and only the admin can download them. The database holds their names only.
+
+The recurring task erases applications for good, with their CVs: 6 months after a refusal, 6 months after the end of the requested period without an answer, and 12 months after the end of an accepted internship. The delays are in `lib/stages/retention.ts`, and `/conditions` shows them. Refusals made before this rule count from the day of the migration.
 
 ### Limits against abuse
 
@@ -251,7 +253,7 @@ Two ways to test payments locally:
 
 ### 2. Create the database and mailbox _(planned)_
 
-1. Create a MariaDB database and a user limited to that database.
+1. Create a MariaDB database and a user limited to that database, with the read, write and admin rights: `npm run db:migrate` creates and alters tables.
 2. Create the `noreply@fermelesbiolles.ch` mailbox.
 3. Check that SPF and DKIM are active for the domain, otherwise emails may land in spam.
 

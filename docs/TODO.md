@@ -34,11 +34,12 @@
 
 ### Decisions and texts of the farm
 
-- [ ] Validate [`legal.md`](legal.md) with the farm: every point marked "À VALIDER"
-- [ ] Replace the placeholder on `/conditions` with the validated texts, and validate the voucher rules already published there
+- [x] Publish the accepted terms and privacy policy on `/conditions`
+- [ ] Settle the points left open in [`legal.md`](legal.md)
+- [ ] Erase the comments 12 months after the activity, as the privacy policy says (before the end of 2027)
 - [ ] Confirm the supplement for extra adults on the riding tour (CHF 20 by default) and its limit of 8 people
 - [ ] Confirm that the farm holds the rights to the logo and photos
-- [ ] Schools: confirm the free cancellation until 7 days before, the 30 days to pay, and what a late cancellation costs
+- [ ] Schools: confirm the free cancellation until 7 days before, and what a late cancellation costs
 - [ ] Schools: choose the minimum age for the alpacas. The main site says 6, 7 or 8 years depending on the page
 - [ ] Schools: confirm the conditions of the PER offer. The page of the main site mentions 7 classes
 - [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
@@ -74,7 +75,8 @@
 - [ ] Run `npm run db:migrate`, then compare the number of applications with the old site
 - [ ] Download an old CV from the admin panel, and check that it is refused without a login
 - [ ] Update the internship links on the main site and in the published offers
-- [ ] Decide with the farm how long applications and CVs are kept, then delete the older ones
+- [x] Erase applications and CVs automatically: 6 months after a refusal, 6 months after the requested period without an answer, 12 months after an accepted internship
+- [ ] Back up the internship database and the CVs before the first run of the recurring task: it erases the expired ones for good. Delete this backup and the old site's files once the move is checked
 
 ## After V1
 

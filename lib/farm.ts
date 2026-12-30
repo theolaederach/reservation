@@ -3,6 +3,8 @@ export const FARM = {
   owner: "Alexandra Läderach",
   street: "Les Biolles 7",
   city: "1580 Oleyres",
+  // The farm lies in two localities. Shown to readers, while the QR bill and the calendars need the plain city
+  cityLabel: "1580 Oleyres (1564 Domdidier)",
   email: "alex.l@fermelesbiolles.ch",
   phone: "+41 76 822 97 09",
   phoneLink: "tel:+41768229709",

@@ -74,7 +74,7 @@ async function drawVisit(doc: Document, reservation: Reservation, details: Ticke
 
   const small: TextStyle = { font: "text", size: 10, minSize: 8 };
   writeText(doc, "Prendre de bonnes chaussures et une tenue adaptée à la météo.", { x: left, y: 490, width, height: 16 }, small);
-  writeText(doc, `${FARM.name}, ${FARM.street}, ${FARM.city} · ${FARM.phone}`, { x: left, y: 506, width, height: 16 }, { ...small, font: "bold" });
+  writeText(doc, `${FARM.name}, ${FARM.street}, ${FARM.cityLabel} · ${FARM.phone}`, { x: left, y: 506, width, height: 16 }, { ...small, font: "bold" });
 
   const stub: Box = { x: stubX + 14, y: 0, width: STUB_WIDTH - 28, height: 30 };
   writeText(doc, "VOTRE BILLET", { ...stub, y: 190 }, { font: "bold", size: 14, color: COLORS.bark, align: "center" });

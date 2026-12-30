@@ -14,7 +14,7 @@ export function SiteFooter() {
         <address className="not-italic leading-7">
           <strong>{FARM.name}</strong> - {FARM.owner}
           <br />
-          {FARM.street}, {FARM.city}
+          {FARM.street}, {FARM.cityLabel}
         </address>
         <p className="leading-7">
           <a className="underline" href={`mailto:${FARM.email}`}>{FARM.email}</a>
