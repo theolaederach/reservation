@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { PublicSession } from "@/lib/booking/sessions";
 import { addMonths, datesOfMonth, isoWeekday } from "@/lib/booking/time";
 import { formatCount, formatDate, formatTime } from "@/lib/format";
@@ -19,6 +19,8 @@ type Props = {
 
 // Longest month layout: 6 weeks of 7 days
 const GRID_CELLS = 42;
+// Months opened in turn to find the first free day
+const SEARCHED_MONTHS = 3;
 
 type LoadedMonth = {
   key: string;
@@ -40,6 +42,8 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
   const thisMonth: string = today.slice(0, 7);
   const [month, setMonth] = useState<string>(thisMonth);
   const [loaded, setLoaded] = useState<LoadedMonth | null>(null);
+  // True until a month with free days is found, or the customer chooses a month
+  const isSearching = useRef<boolean>(true);
   const key: string = `${slug}|${durationMinutes}|${month}|${refreshKey}`;
 
   useEffect(() => {
@@ -51,6 +55,15 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
       .then(async (response) => {
         if (!response.ok) throw new Error(`Status ${response.status}`);
         const body: { days: Record<string, number[]>; sessions: PublicSession[] } = await response.json();
+        if (isSearching.current && Object.keys(body.days).length === 0) {
+          const next: string = addMonths(month, 1);
+          const isOver: boolean = next >= addMonths(thisMonth, SEARCHED_MONTHS);
+          isSearching.current = !isOver;
+          // Nothing found: go back to the current month
+          setMonth(isOver ? thisMonth : next);
+          return;
+        }
+        isSearching.current = false;
         setLoaded({ key, days: body.days, sessions: body.sessions });
       })
       .catch(() => {
@@ -58,7 +71,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
         if (!controller.signal.aborted) setLoaded({ key, days: null, sessions: [] });
       });
     return () => controller.abort();
-  }, [slug, durationMinutes, month, movedReservationId, key]);
+  }, [slug, durationMinutes, month, thisMonth, movedReservationId, key]);
 
   // Ignore the answer of a previous choice while the new one loads
   const current: LoadedMonth | null = loaded?.key === key ? loaded : null;
@@ -78,6 +91,7 @@ export function SlotCalendar({ slug, durationMinutes, today, refreshKey, movedRe
   else if (Object.keys(days).length === 0) status = "Aucune disponibilité ce mois-ci. Essayez le mois suivant.";
 
   const changeMonth = (offset: number): void => {
+    isSearching.current = false;
     setMonth(addMonths(month, offset));
     onSelect(null, null);
   };

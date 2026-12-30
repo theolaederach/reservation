@@ -12,7 +12,7 @@ import { getPool } from "./db/pool";
 import { FARM } from "./farm";
 import { logger } from "./logger";
 import { buildLoginCodeMail } from "./mail/login-code";
-import { sendMail } from "./mail/mailer";
+import { isAddressRefused, sendMail } from "./mail/mailer";
 import { getCurrentCustomer, startSession } from "./session-cookie";
 
 export type ContactState = {
@@ -40,6 +40,8 @@ type FindItem = () => Promise<CheckoutItem | null>;
 
 /** Decides whether to turn a customer away, with the message to show, or null to go on. */
 type Refuse = (contact: ContactFields) => Promise<string | null>;
+
+const REFUSED_ADDRESS = "Cette adresse n'accepte pas nos courriels. Vérifiez-la, puis réessayez.";
 
 const CODE_MESSAGES: Record<CodeRequestResult, string> = {
   sent: "Un nouveau code a été envoyé.",
@@ -144,6 +146,7 @@ export async function processContact(
     }
   } catch (error) {
     if (error instanceof BookingError) return { errors: {}, message: expiredMessage, values };
+    if (isAddressRefused(error)) return { errors: { email: REFUSED_ADDRESS }, message: "", values };
     logger.error("Contact details could not be processed", { error });
     return { errors: {}, message: "Le code n'a pas pu être envoyé. Réessayez dans quelques instants.", values };
   }
@@ -198,6 +201,7 @@ export async function processResend(findItem: FindItem, expiredMessage: string):
     const result: CodeRequestResult = await sendCode(item.email);
     return { message: CODE_MESSAGES[result], isError: result !== "sent" };
   } catch (error) {
+    if (isAddressRefused(error)) return { message: REFUSED_ADDRESS, isError: true };
     logger.error("Code could not be sent again", { error });
     return { message: "Le code n'a pas pu être envoyé. Réessayez dans quelques instants.", isError: true };
   }
