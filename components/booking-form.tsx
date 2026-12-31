@@ -14,8 +14,8 @@ import { hasEnoughAdults } from "@/lib/booking/adults";
 import type { AdultRule } from "@/lib/booking/adults";
 import { getMaxOptions, isGroupPartyValid, isInvoiced } from "@/lib/booking/groups";
 import type { Audience } from "@/lib/booking/groups";
-import { canAddOption, GIFTS, isProgrammeComplete, listOffered, listProgrammes } from "@/lib/booking/programmes";
-import type { Formula, Gift } from "@/lib/booking/programmes";
+import { canAddOption, countPlaces, isProgrammeComplete, listOffered, listProgrammes } from "@/lib/booking/programmes";
+import type { Formula } from "@/lib/booking/programmes";
 import { countPeople, getQuotes } from "@/lib/booking/pricing";
 import type { Party, Quote, Rate } from "@/lib/booking/pricing";
 import { SESSION_START } from "@/lib/booking/sessions";
@@ -85,7 +85,11 @@ function describeChoice(formula: Formula, programmes: number[][], offered: Activ
     .map((option) => option.label);
   const size: number = formula.requiredOptions ?? 1;
   if (size === 1) return "Choisissez 1 activité, sans supplément.";
-  const start: string = `Choisissez ${formatCount(size, "activité")}, sans supplément.`;
+  const doubles: string = offered
+    .filter((option) => formula.doubleIds.includes(option.id))
+    .map((option) => ` « ${option.label} » compte pour 2 activités.`)
+    .join("");
+  const start: string = `Choisissez ${formatCount(size, "activité")}, sans supplément.${doubles}`;
   if (alone.length === 0) return start;
   return `${start} ${alone.length > 1 ? "Ces activités remplissent chacune" : "Cette activité remplit"} toute la durée à elle seule : ${alone.join(", ")}.`;
 }
@@ -103,7 +107,6 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
   const [party, setParty] = useState<Party>(() => getInitialParty(voucher, ageBands));
   const [wantedDuration, setWantedDuration] = useState<number | null>(voucher?.durationMinutes ?? initialDuration);
   const [optionIds, setOptionIds] = useState<number[]>([]);
-  const [gift, setGift] = useState<Gift | null>(null);
   const [slot, setSlot] = useState<{ date: string | null; start: number | null }>({ date: null, start: null });
   const [message, setMessage] = useState<string>("");
   const [refreshKey, setRefreshKey] = useState<number>(0);
@@ -129,13 +132,12 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
   const offered: ActivityOption[] = formula && programmes ? options.filter((option) => listOffered(formula).includes(option.id)) : options;
   const isProgrammeReady: boolean = !formula || !programmes || isProgrammeComplete(formula, optionIds);
   const endsAtClosing: boolean = options.some((option) => option.endsAtClosing && optionIds.includes(option.id));
-  const needsGift: boolean = Boolean(formula?.offersGift) && gift === null;
   const maxOptions: number = (quote && getMaxOptions(rates, quote.durationMinutes)) ?? options.length;
   const hasTooManyOptions: boolean = optionIds.length > maxOptions;
   const needsOption: boolean = options.length > 0 && optionIds.length === 0;
   const split: VoucherSplit | null = voucher && quote ? splitPrice(quote.priceCents, getCreditCents(voucher, rates)) : null;
   const hasValidAdults: boolean = isGroup ? isGroupPartyValid(party, adultRule.childrenPerAdult) : hasEnoughAdults(party, adultRule);
-  const missingOptions: number = (formula?.requiredOptions ?? 0) - optionIds.length;
+  const missingOptions: number = formula ? (formula.requiredOptions ?? 0) - countPlaces(formula, optionIds) : 0;
   let programmeTodo: string | null = null;
   if (needsOption) programmeTodo = programmes ? "Choisissez les activités de votre programme." : "Choisissez au moins une activité dans votre programme.";
   else if (hasTooManyOptions) programmeTodo = `Décochez des activités : cette durée en permet ${maxOptions} au maximum.`;
@@ -152,7 +154,6 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
       todo: hasValidAdults ? null : `Ajoutez des ${isGroup ? "accompagnants" : "adultes"} : il en manque pour ce groupe.`,
     },
     ...(options.length > 0 ? [{ id: "programme", done: "Programme complet", todo: programmeTodo }] : []),
-    ...(formula?.offersGift ? [{ id: "gift", done: "Cadeau choisi", todo: needsGift ? "Choisissez le cadeau des enfants." : null }] : []),
     { id: "day", done: `${familyRate ? "Samedi" : "Jour"} choisi`, todo: slot.date === null ? `Choisissez un ${day}.` : null },
     // The time only shows once a day is chosen
     ...(slot.date !== null && !familyRate
@@ -164,7 +165,6 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
   const clearProgramme = (): void => {
     if (formulas.length === 0) return;
     setOptionIds([]);
-    setGift(null);
   };
 
   const toggleOption = (option: ActivityOption, isChecked: boolean): void => {
@@ -196,7 +196,7 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
   const submit = (): void => {
     if (!quote || slot.date === null || slot.start === null) return;
     const choice = {
-      slug, date: slot.date, startMinute: slot.start, durationMinutes: quote.durationMinutes, party, optionIds, gift,
+      slug, date: slot.date, startMinute: slot.start, durationMinutes: quote.durationMinutes, party, optionIds,
       usesVoucher: voucher !== null,
     };
     startTransition(async () => {
@@ -350,21 +350,6 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
                   {option.label} : uniquement le soir. Seuls les créneaux qui se terminent à la fermeture de la ferme sont alors proposés.
                 </p>
               ))}
-            </fieldset>
-          )}
-
-          {formula?.offersGift && (
-            <fieldset className="appear">
-              <legend className={titleStyle}>Le cadeau des enfants</legend>
-              <p className="mt-1 text-sm">Chaque enfant repart avec ce cadeau. Vous pourrez encore changer d&apos;avis sur place.</p>
-              <div className="mt-3 space-y-2">
-                {(Object.keys(GIFTS) as Gift[]).map((code) => (
-                  <label key={code} className="flex cursor-pointer items-center gap-3 py-1">
-                    <input type="radio" name="gift" className="size-5 accent-bark" checked={gift === code} onChange={() => setGift(code)} />
-                    {GIFTS[code]}
-                  </label>
-                ))}
-              </div>
             </fieldset>
           )}
 

@@ -32,7 +32,7 @@ export function ReservationSummary({ reservation, ageBands }: { reservation: Res
     if (grades) rows.push(["Degrés", grades]);
   }
   if (reservation.options.length > 0) rows.push(["Programme", reservation.options.join(", ")]);
-  if (reservation.gift) rows.push(["Cadeau", `${GIFTS[reservation.gift]} (modifiable sur place)`]);
+  if (reservation.gift) rows.push(["Cadeau", GIFTS[reservation.gift]]);
   const { voucher } = reservation;
   if (voucher) {
     rows.push(
