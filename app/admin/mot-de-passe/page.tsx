@@ -25,7 +25,7 @@ export default async function AdminPasswordPage() {
   return (
     <AdminPage title="Mot de passe">
       <Card title={admin.mustChangePassword ? "Choisissez votre mot de passe" : "Changer de mot de passe"}>
-        <AdminForm action={changePassword} submitLabel="Enregistrer">
+        <AdminForm action={changePassword} submitLabel="Enregistrer" nextPath={admin.mustChangePassword ? "/admin" : undefined}>
           <p className="text-sm">
             {admin.mustChangePassword
               ? "Votre mot de passe actuel est provisoire. Remplacez-le pour ouvrir le panneau."
