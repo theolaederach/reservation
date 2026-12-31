@@ -110,6 +110,21 @@ export function customerLink(reservation: Reservation, label: string): MailLink 
 
 // Place kept in every email for the QR code of the ticket. A comment stays invisible when nothing replaces it
 export const TICKET_SPOT = "<!--ticket-->";
+// Same for the button of the invitations
+export const INVITATION_SPOT = "<!--invitation-->";
+
+/**
+ * Write a link that looks like a button.
+ *
+ * Args :
+ * link (MailLink): text and address.
+ *
+ * Return :
+ * The HTML (string)
+ */
+export function buildButton({ label, url }: MailLink): string {
+  return `<p><a href="${escapeHtml(url)}" style="display:inline-block;background:#503d42;color:#fff;padding:12px 20px;border-radius:6px">${escapeHtml(label)}</a></p>`;
+}
 
 /**
  * Put paragraphs and facts together as text and HTML.
@@ -136,16 +151,14 @@ export function composeMail(
         `<td style="padding:6px 0;white-space:pre-line">${escapeHtml(value)}</td></tr>`,
     )
     .join("");
-  const button: string = link
-    ? `<p><a href="${escapeHtml(link.url)}" style="display:inline-block;background:#503d42;color:#fff;padding:12px 20px;border-radius:6px">${escapeHtml(link.label)}</a></p>`
-    : "";
+  const button: string = link ? buildButton(link) : "";
   return {
     to,
     subject,
     text: [...intro, facts.map(([label, value]) => `${label} : ${value}`).join("\n"), ...(link ? [`${link.label} : ${link.url}`] : []), ...outro].join("\n\n"),
     html:
       `<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#000">${MAIL_BAND}${intro.map(paragraph).join("")}` +
-      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${TICKET_SPOT}${button}${outro.map(paragraph).join("")}</div>`,
+      `<table style="background:#e8f4d4;padding:12px 16px;width:100%">${rows}</table>${TICKET_SPOT}${button}${INVITATION_SPOT}${outro.map(paragraph).join("")}</div>`,
   };
 }
 

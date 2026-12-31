@@ -74,6 +74,8 @@ export type Reservation = {
   // True when the activity is shared with other families
   isSession: boolean;
   audience: Audience;
+  // True when the customer can print invitations
+  offersInvitations: boolean;
   // School or childcare group, null for the other customers
   group: GroupDetails | null;
   date: string;
@@ -372,7 +374,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
  */
 async function findReservation(db: Queryable, condition: string, values: unknown[]): Promise<Reservation | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.slug, a.title, a.session_capacity, a.audience, g.organisation, g.street, g.postal_code, g.city, g.reference, g.grades,
+    `SELECT r.*, a.slug, a.title, a.session_capacity, a.audience, a.offers_invitations, g.organisation, g.street, g.postal_code, g.city, g.reference, g.grades,
        v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
        v.value_cents AS voucher_value
      FROM reservations r JOIN activities a ON a.id = r.activity_id LEFT JOIN vouchers v ON v.id = r.voucher_id
@@ -400,6 +402,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     title: row.title,
     isSession: row.session_capacity !== null,
     audience: row.audience,
+    offersInvitations: Boolean(row.offers_invitations),
     group: row.organisation === null
       ? null
       : {

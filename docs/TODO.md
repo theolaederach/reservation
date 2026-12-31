@@ -15,7 +15,7 @@
 
 - [ ] Create the `reservations.fermelesbiolles.ch` subdomain with its Node.js site and SSL certificate
 - [ ] Create the production database, then `.env.production` with new secrets and `APP_URL` in https
-- [ ] Deploy, run `npm run db:migrate` and `npm run admin:set-password`
+- [ ] Deploy, run `npm run db:migrate`, `npm run invitations:import` and `npm run admin:set-password`
 - [ ] Schedule the recurring task every 15 minutes: without it, no reminder leaves
 - [ ] Set up backups of both databases and the CV folder, and try to restore one
 - [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
@@ -43,6 +43,7 @@
 - [ ] Schools: choose the minimum age for the alpacas. The main site says 6, 7 or 8 years depending on the page
 - [ ] Schools: confirm the conditions of the PER offer. The page of the main site mentions 7 classes
 - [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
+- [ ] Print the invitations on both sides, cut a sheet, and check the texts and the gallery in `/admin/invitations` with the farm
 
 ### Content to enter in the panel
 

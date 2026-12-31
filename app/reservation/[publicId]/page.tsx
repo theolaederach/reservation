@@ -17,6 +17,9 @@ import { getPool } from "@/lib/db/pool";
 import { FARM } from "@/lib/farm";
 import { formatDate, formatInstant, formatPrice } from "@/lib/format";
 import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
+import { hasInvitations } from "@/lib/invitations/content";
+import { getInvitationTexts } from "@/lib/invitations/gallery";
+import type { InvitationTexts } from "@/lib/invitations/texts";
 import { getInvoice } from "@/lib/invoices/invoices";
 import type { Invoice } from "@/lib/invoices/invoices";
 import { logger } from "@/lib/logger";
@@ -92,6 +95,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
   const refusal: MoveRefusal | null = getMoveRefusal(reservation, settings, new Date());
   const invoice: Invoice | null = reservation.group ? await getInvoice(getPool(), reservation.id) : null;
   const isInvoicePaid: boolean = invoice !== null && (await getPayment(getPool(), reservation.id))?.status === "paid";
+  const invitationTexts: InvitationTexts | null = hasInvitations(reservation, new Date()) ? await getInvitationTexts(getPool()) : null;
   const isMoved: boolean = (await searchParams).deplacee === "1";
   const isConfirmed: boolean = reservation.status === "confirmed";
   const isPending: boolean = reservation.status === "awaiting_payment";
@@ -150,6 +154,14 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
                 </a>
               </>
             )}
+          </div>
+        )}
+        {invitationTexts && (
+          <div className="rounded-md bg-meadow-light p-4 text-center">
+            <p>{invitationTexts.reservation_text}</p>
+            <Link href={`/reservation/${publicId}/invitations`} className="mt-3 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
+              {invitationTexts.reservation_button}
+            </Link>
           </div>
         )}
         <ReservationSummary reservation={reservation} ageBands={await listAgeBands(getPool())} />

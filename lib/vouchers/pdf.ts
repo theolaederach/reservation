@@ -1,6 +1,8 @@
 import { appUrl } from "../app-url.ts";
 import { farmToday } from "../booking/time.ts";
 import { FARM } from "../farm.ts";
+import { drawFarmSide } from "../farm-sheet.ts";
+import type { FarmSideTexts } from "../farm-sheet.ts";
 import { formatDate, formatDuration, formatPrice } from "../format.ts";
 import { describeParty } from "../mail/reservation.ts";
 import { openPdf, toPrintable } from "../pdf.ts";
@@ -9,28 +11,11 @@ import { CARD, COLORS, drawPhoto, drawQrCode, drawTicket, PHOTO_SIZE, STUB_WIDTH
 import type { Box, TextStyle } from "../ticket-sheet.ts";
 import type { Voucher } from "./lookup.ts";
 
-type Point = [number, number];
-
 const MAX_MESSAGE_LINES = 6;
-
-// Roads around the farm, drawn from the farm's own map. Not to scale
-const ROADS: Point[][] = [
-  [[45, 412], [95, 400], [160, 375], [205, 338], [270, 333], [300, 310], [335, 278], [370, 262], [440, 240], [470, 205], [500, 170], [570, 168], [630, 184], [695, 184]],
-  [[66, 680], [115, 645], [145, 590], [170, 540], [205, 500], [235, 452], [270, 410], [290, 370], [340, 300], [380, 287]],
-  [[370, 262], [380, 287], [415, 310], [435, 335], [475, 360]],
-];
-const TOWNS: { name: string; distance: string; at: Point; label: Point; align: "left" | "right" }[] = [
-  { name: "Berne", distance: "42 km", at: [695, 184], label: [685, 125], align: "right" },
-  { name: "Morat", distance: "12 km", at: [470, 205], label: [452, 150], align: "right" },
-  { name: "Avenches", distance: "3 km", at: [370, 262], label: [350, 205], align: "right" },
-  { name: "Fribourg", distance: "15 km", at: [475, 360], label: [495, 342], align: "left" },
-  { name: "Payerne", distance: "10 km", at: [270, 333], label: [262, 270], align: "right" },
-  { name: "Estavayer-le-Lac", distance: "20 km", at: [205, 338], label: [190, 280], align: "right" },
-  { name: "Yverdon-les-Bains", distance: "40 km", at: [45, 412], label: [45, 432], align: "left" },
-  { name: "Moudon", distance: "30 km", at: [170, 540], label: [195, 535], align: "left" },
-  { name: "Lausanne", distance: "70 km", at: [66, 680], label: [130, 655], align: "left" },
-];
-const FARM_POINT: Point = [380, 287];
+const FARM_SIDE: FarmSideTexts = {
+  contact: "CONTACT", farm: "À LA FERME", activities: ["Visites de la ferme", "Promenades à poney", "Anniversaires"],
+  map: "Venir à la ferme", website: `Réservation en ligne : ${new URL(FARM.website).hostname}`,
+};
 
 /**
  * Draw the side with the present and its code.
@@ -88,69 +73,6 @@ async function drawFront(doc: Document, voucher: Voucher, photo: Buffer | null):
 }
 
 /**
- * Draw the roads that lead to the farm.
- *
- * Args :
- * doc (Document): PDF being written.
- * box (Box): available space.
- *
- * Return :
- * Nothing (void)
- */
-function drawMap(doc: Document, box: Box): void {
-  const place = ([x, y]: Point): Point => [box.x + ((x - 40) * box.width) / 670, box.y + ((y - 120) * box.height) / 580];
-  for (const road of ROADS) {
-    road.map(place).forEach(([x, y], index) => (index === 0 ? doc.moveTo(x, y) : doc.lineTo(x, y)));
-    doc.lineWidth(3.5).lineJoin("round").lineCap("round").stroke(COLORS.meadow);
-  }
-  for (const { name, distance, at, label, align } of TOWNS) {
-    doc.circle(...place(at), 3.5).fill(COLORS.bark);
-    const [x, y] = place(label);
-    const options = { width: 130, align, lineBreak: false } as const;
-    const labelX: number = align === "right" ? x - 130 : x;
-    doc.font("bold").fontSize(9).fillColor(COLORS.barkDark).text(name, labelX, y, options);
-    doc.font("text").fontSize(8.5).fillColor("#000000").text(distance, labelX, y + 11, options);
-  }
-  const [farmX, farmY] = place(FARM_POINT);
-  doc.circle(farmX, farmY, 7).fill(COLORS.test);
-  doc.circle(farmX, farmY, 2.5).fill("#ffffff");
-  doc.font("bold").fontSize(11).fillColor(COLORS.test).text(FARM.name, farmX + 14, farmY - 10, { width: 140, lineBreak: false });
-}
-
-/**
- * Draw the side with the farm: contact details, activities and way there.
- *
- * Args :
- * doc (Document): PDF being written.
- *
- * Return :
- * Nothing (void)
- */
-function drawBack(doc: Document): void {
-  // The stub is mirrored, so both sides match on a sheet flipped on its short edge
-  const stubX: number = CARD.x + STUB_WIDTH;
-  drawTicket(doc, stubX);
-
-  const stub: Box = { x: CARD.x + 26, y: 0, width: STUB_WIDTH - 46, height: 40 };
-  const label: TextStyle = { font: "bold", size: 9, color: COLORS.bark };
-  const text: TextStyle = { font: "text", size: 11.5, minSize: 8 };
-  writeText(doc, "CONTACT", { ...stub, y: 172 }, label);
-  writeText(doc, FARM.owner, { ...stub, y: 190 }, { ...text, font: "bold", size: 13 });
-  writeText(doc, `${FARM.street}\n${FARM.cityLabel}`, { ...stub, y: 212 }, text);
-  writeText(doc, FARM.phone, { ...stub, y: 256 }, { ...text, font: "bold" });
-  writeText(doc, FARM.email, { ...stub, y: 275 }, text);
-  writeText(doc, "À LA FERME", { ...stub, y: 336 }, label);
-  ["Visites de la ferme", "Promenades à poney", "Anniversaires"].forEach((name, index) =>
-    writeText(doc, name, { ...stub, y: 354 + index * 24 }, { font: "titleBold", size: 15, minSize: 10, color: COLORS.forest }));
-
-  const left: number = stubX + 32;
-  const width: number = CARD.x + CARD.width - left - 28;
-  writeText(doc, "Venir à la ferme", { x: left, y: 134, width, height: 54 }, { font: "title", size: 36, color: COLORS.barkDark });
-  drawMap(doc, { x: left, y: 190, width, height: 310 });
-  writeText(doc, `Réservation en ligne : ${new URL(FARM.website).hostname}`, { x: left, y: 524, width, height: 18 }, { font: "bold", size: 11 });
-}
-
-/**
  * Create the voucher to print: a landscape A4 sheet with two sides.
  *
  * Args :
@@ -168,7 +90,7 @@ export async function buildVoucherPdf(voucher: Voucher, photo: Buffer | null): P
   doc.addPage();
   await drawFront(doc, voucher, square);
   doc.addPage();
-  drawBack(doc);
+  drawFarmSide(doc, FARM_SIDE);
   doc.end();
   return file;
 }

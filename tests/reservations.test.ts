@@ -11,6 +11,12 @@ import {
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
 import { AdminError } from "../lib/admin/forms.ts";
+import {
+  addGalleryPhoto, listGallery, listLinkableOptions, removeGalleryPhoto, saveInvitationTexts, updateGalleryPhoto,
+} from "../lib/admin/invitations.ts";
+import { getInvitationTexts, listInvitationPhotos } from "../lib/invitations/gallery.ts";
+import { attachInvitation } from "../lib/invitations/mail.ts";
+import type { InvitationTexts } from "../lib/invitations/texts.ts";
 import { cancelPeriod, listAffected } from "../lib/admin/cancellation.ts";
 import type { CancelledPeriod } from "../lib/admin/cancellation.ts";
 import { getCancellationTemplate, getWeek, saveDelays, saveInvoiceAccount, saveWeek } from "../lib/admin/settings.ts";
@@ -71,6 +77,7 @@ import { deleteExpiredData } from "../lib/db/cleanup.ts";
 import { migrate } from "../lib/db/migrate.ts";
 import { createPool } from "../lib/db/pool.ts";
 import type { Mail } from "../lib/mail/mailer.ts";
+import { buildChangeMail } from "../lib/mail/reservation.ts";
 import { PaymentRefusedError } from "../lib/payments/mollie.ts";
 import type { PaymentProvider } from "../lib/payments/mollie.ts";
 import {
@@ -159,7 +166,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 23);
+  assert.equal((await migrate(url, directory)).length, 24);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -445,6 +452,63 @@ test("the farm changes the programmes of a duration", async () => {
   assert.deepEqual((await getEditableActivity(pool, 8))?.formulas, saved.formulas);
 });
 
+test("the farm changes the texts and the gallery of the invitations", async () => {
+  const texts: InvitationTexts = await getInvitationTexts(pool);
+  assert.equal(texts.card_title, "Invitation à mon anniversaire");
+  assert.equal(texts.back_activities.split("\n").length, 3);
+  await assert.rejects(saveInvitationTexts(pool, { ...texts, card_birthday: "Bon anniversaire {prénom}" }), { name: "AdminError", message: /\{âge\}/ });
+  await assert.rejects(saveInvitationTexts(pool, { ...texts, back_activities: "a\nb\nc\nd" }), AdminError);
+  await saveInvitationTexts(pool, { ...texts, card_title: "Fête à la ferme", back_activities: "a\n\n b " });
+  const changed: InvitationTexts = await getInvitationTexts(pool);
+  assert.deepEqual([changed.card_title, changed.back_activities], ["Fête à la ferme", "a\nb"]);
+  await saveInvitationTexts(pool, texts);
+
+  const [ponies, animals, , alpacas] = await birthdayIds();
+  assert.deepEqual((await listLinkableOptions(pool)).map((option) => option.id), await birthdayIds());
+  const add = (alt: string, position: number, optionIds: number[]): Promise<number> =>
+    addGalleryPhoto(pool, Buffer.from(alt), { alt, position, optionIds });
+  const hall: number = await add("Salle", 1, []);
+  const alpaca: number = await add("Alpaga", 2, [alpacas]);
+  const pony: number = await add("Poney", 3, [ponies]);
+  // A choice of another activity cannot be linked, and leaves nothing behind
+  await assert.rejects(add("Autre", 4, [999]), AdminError);
+  assert.equal((await listGallery(pool)).length, 3);
+
+  // The photos of the programme come first
+  const { publicId } = await confirmed({ slug: "anniversaire", startMinute: 810, durationMinutes: 180, optionIds: [ponies, animals] });
+  const { id } = (await getReservation(pool, publicId))!;
+  const listed = async (): Promise<number[]> => (await listInvitationPhotos(pool, id)).map((photo) => photo.id);
+  assert.deepEqual(await listed(), [pony, hall, alpaca]);
+  await updateGalleryPhoto(pool, alpaca, { alt: "Alpaga blanc", position: 0, optionIds: [animals] });
+  assert.deepEqual(await listed(), [alpaca, pony, hall]);
+
+  // The image goes with its entry, and two photos always stay
+  await removeGalleryPhoto(pool, hall);
+  const [photos] = await pool.query<RowDataPacket[]>("SELECT id FROM photos WHERE data = 'Salle'");
+  assert.equal(photos.length, 0);
+  await assert.rejects(removeGalleryPhoto(pool, pony), AdminError);
+  await assert.rejects(removeGalleryPhoto(pool, hall), AdminError);
+});
+
+test("the emails of a birthday open its invitations", async () => {
+  process.env.APP_URL ??= "http://localhost:3000";
+  const [ponies, animals] = await birthdayIds();
+  const birthday = await confirmed({ slug: "anniversaire", startMinute: 810, durationMinutes: 180, optionIds: [ponies, animals] });
+  const visit = await confirmed({ date: SATURDAY, startMinute: 810 });
+  const write = async (publicId: string, isChange: boolean, now: Date = NOW): Promise<Mail> => {
+    const reservation = (await getReservation(pool, publicId))!;
+    return attachInvitation(pool, buildChangeMail(reservation, { kind: "moved", isByCustomer: true }), reservation, isChange, now);
+  };
+  const address: string = `/reservation/${birthday.publicId}/invitations`;
+  const first: Mail = await write(birthday.publicId, false);
+  assert.ok(first.html.includes(address) && first.text.includes(address));
+  assert.doesNotMatch(first.text, /ancienne date/);
+  assert.match((await write(birthday.publicId, true)).text, /ancienne date/);
+  assert.doesNotMatch((await write(visit.publicId, true)).text, /invitations/);
+  // Once the party has started, nobody needs invitations
+  assert.doesNotMatch((await write(birthday.publicId, true, new Date("2027-01-15T13:00:00Z"))).text, /invitations/);
+});
+
 test("a birthday needs a programme that belongs to it", async () => {
   const birthday = (optionIds: number[]): HoldRequest =>
     request({ slug: "anniversaire", startMinute: 810, durationMinutes: 180, optionIds });
@@ -634,6 +698,24 @@ test("a paid payment confirms once and sends each email once, even in parallel",
   assert.equal((await getReservation(pool, publicId))?.status, "confirmed");
   assert.deepEqual(mails.map((mail) => mail.to).sort(), [`${publicId}@example.com`, "farm@example.com"].sort());
   assert.match(String(mails.find((mail) => mail.attachments)?.attachments?.[0].content), /DTSTART:20270115T090000Z/);
+});
+
+test("the confirmation of a birthday offers its invitations, not the one of a visit", async () => {
+  process.env.APP_URL ??= "http://localhost:3000";
+  const [ponies, animals] = await birthdayIds();
+  const confirm = async (changes: Partial<HoldRequest>): Promise<string> => {
+    const { publicId } = await verified(changes);
+    await startPayment(pool, providerWith("open"), publicId, changes.holderToken ?? TOKEN, NOW);
+    // The emails use the real clock, so the party moves far enough
+    await pool.query("UPDATE reservations SET date = '2099-01-16' WHERE public_id = ?", [publicId]);
+    const mails: Mail[] = [];
+    await syncPayment(pool, providerWith("paid"), PAYMENT_ID, async (mail) => { mails.push(mail); });
+    await pool.query("DELETE FROM payments");
+    return mails.find((mail) => mail.to === `${publicId}@example.com`)!.text;
+  };
+  const birthday = { slug: "anniversaire", startMinute: 810, durationMinutes: 180, optionIds: [ponies, animals] };
+  assert.match(await confirm(birthday), /\/invitations/);
+  assert.doesNotMatch(await confirm({ date: SATURDAY, startMinute: 810 }), /\/invitations/);
 });
 
 test("open and pending payments keep the slot, final failures free it", async () => {
