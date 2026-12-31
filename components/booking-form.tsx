@@ -86,7 +86,8 @@ function describeChoice(formula: Formula, programmes: number[][], offered: Activ
   const size: number = formula.requiredOptions ?? 1;
   if (size === 1) return "Choisissez 1 activité, sans supplément.";
   const doubles: string = offered
-    .filter((option) => formula.doubleIds.includes(option.id))
+    // A choice that fills the duration alone is explained below
+    .filter((option) => formula.doubleIds.includes(option.id) && !alone.includes(option.label))
     .map((option) => ` « ${option.label} » compte pour 2 activités.`)
     .join("");
   const start: string = `Choisissez ${formatCount(size, "activité")}, sans supplément.${doubles}`;

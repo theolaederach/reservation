@@ -64,7 +64,7 @@
 - [ ] Replace the pages `/course-d-ecole` and `/ecole-a-la-ferme` with a link to `/excursion-scolaire`, and link `/garderie-parascolaires-passport-vacances` to `/garderie`
 - [ ] Replace the old voucher page `/bon` with a link to `/bons/offrir`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité"
-- [ ] Update `/anniversaire`: it announces the same activities for 2 and 3 hours, and leaves out the visits: a small one of 1 hour, and a complete one of 2 hours in the 4-hour formula only. This formula gives a 250 ml jar of honey to each child. The allowed programmes are those of the panel
+- [ ] Update `/anniversaire`: it announces the same activities for 2 and 3 hours, and leaves out the visits: a small one of 1 hour, and a complete one of 2 hours, alone in the 2-hour formula or with one activity in the 4-hour one. The 4-hour formula gives a 250 ml jar of honey to each child. The allowed programmes are those of the panel
 - [ ] Remove Calendly
 
 ### Moving the internships from `stages.fermelesbiolles.ch`

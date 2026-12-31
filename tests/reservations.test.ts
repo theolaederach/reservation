@@ -166,7 +166,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 24);
+  assert.equal((await migrate(url, directory)).length, 25);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -379,7 +379,7 @@ test("the birthday formulas offer the agreed programmes", async () => {
   const listed = (minutes: number): string[] =>
     listProgrammes(activity.formulas.find((formula) => formula.durationMinutes === minutes)!)
       .map((programme) => programme.map((id) => ids.indexOf(id) + 1).sort().join("")).sort();
-  assert.deepEqual(listed(120), ["12", "17", "27", "4", "5", "6"]);
+  assert.deepEqual(listed(120), ["12", "17", "27", "3", "4", "5", "6"]);
   assert.deepEqual(listed(180), ["12", "17", "24", "27", "47", "56", "57", "67"]);
   // The complete visit goes with one choice, the others go by three
   const longest: string[] = listed(240);
@@ -399,6 +399,10 @@ test("the complete visit goes with one choice, and only 4 hours give the honey",
     await assert.rejects(createHold(pool, birthday(240, refused), NOW), { code: "invalid_request" });
   }
   await assert.rejects(createHold(pool, birthday(180, [complete, ponies]), NOW), { code: "invalid_request" });
+
+  // In 2 hours, it leaves no time for anything else
+  await assert.rejects(createHold(pool, birthday(120, [complete, ponies]), NOW), { code: "invalid_request" });
+  await createHold(pool, birthday(120, [complete]), NOW);
 
   const long = await confirmed(birthday(240, [complete, ponies]));
   assert.equal((await getReservation(pool, long.publicId))?.gift, "honey");
