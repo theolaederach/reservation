@@ -57,10 +57,10 @@ export function InvitationForm({
     <form action={action} method="post" target="_blank" className="space-y-6">
       <fieldset>
         <legend className="font-bold">Style des cartons</legend>
-        <div className="mt-3 grid grid-cols-2 gap-3">
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">
           {(Object.keys(INVITATION_STYLES) as InvitationStyle[]).map((style) => (
             <label key={style} className="cursor-pointer rounded-md border-2 border-bark/20 p-2 has-checked:border-bark has-checked:bg-meadow-light has-focus-visible:outline-2">
-              <Image src={PREVIEWS[style]} alt="" sizes="(min-width: 640px) 300px, 50vw" className="h-auto w-full border border-bark/20" />
+              <Image src={PREVIEWS[style]} alt="" sizes="(min-width: 640px) 300px, 100vw" className="h-auto w-full border border-bark/20" />
               <span className="mt-2 flex items-center gap-2">
                 <input type="radio" name="style" value={style} defaultChecked={style === DEFAULT_STYLE} className="size-4 accent-bark" />
                 {INVITATION_STYLES[style]}
