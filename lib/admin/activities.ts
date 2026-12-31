@@ -99,7 +99,7 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
     options: options.map((option) => ({ id: option.id, label: option.label, endsAtClosing: Boolean(option.ends_at_closing) })),
     formulas: durations.map((durationMinutes) =>
       formulas.find((formula) => formula.durationMinutes === durationMinutes)
-        ?? { durationMinutes, requiredOptions: null, info: null, offersGift: false, pairs: [] }),
+        ?? { durationMinutes, requiredOptions: null, info: null, offersGift: false, pairs: [], doubleIds: [] }),
     excludedAges: toExcludedAges(row),
     advisedAge: row.advised_age,
   };
@@ -469,7 +469,7 @@ function validateFormula(formula: Formula, labels: Map<number, string>): void {
   const duration: string = formatDuration(formula.durationMinutes);
   const { requiredOptions: size } = formula;
   if (formula.info !== null && formula.info.length > 300) throw new AdminError(`${duration} : le texte dépasse 300 caractères.`);
-  if (!formula.pairs.flat().every((id) => labels.has(id))) {
+  if (![...formula.pairs.flat(), ...formula.doubleIds].every((id) => labels.has(id))) {
     throw new AdminError("Le programme a changé entre-temps. Rechargez la page.");
   }
   if (size === null) {
@@ -523,7 +523,9 @@ export async function saveProgrammes(pool: Pool, id: number, formulas: Formula[]
       );
     }
     for (const option of options) {
-      await connection.query("UPDATE activity_options SET ends_at_closing = ? WHERE id = ?", [closingIds.includes(option.id), option.id]);
+      await connection.query("UPDATE activity_options SET ends_at_closing = ?, counts_double = ? WHERE id = ?", [
+        closingIds.includes(option.id), formulas.some((formula) => formula.doubleIds.includes(option.id)), option.id,
+      ]);
     }
   });
 }

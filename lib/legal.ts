@@ -142,6 +142,7 @@ export const PRIVACY: LegalSection[] = [
         ["Commentaire facultatif", "Adapter l'activité"],
         ["École ou garderie : établissement, adresse de facturation, référence et degrés", "Préparer la visite et établir la facture"],
         ["Bon : acheteur, code, contenu, message au bénéficiaire et remarque facultatifs", "Créer, envoyer et utiliser le bon"],
+        ["Cartons d'invitation : prénom de l'enfant fêté, et facultativement âge, message, date limite et téléphone de réponse", "Créer le PDF à imprimer. Ces données ne sont pas conservées"],
         ["État et référence du paiement", "Confirmer, comptabiliser ou rembourser"],
         ["Données de connexion et journaux techniques", "Sécuriser le site"],
         ["Administrateurs du site : courriel et mot de passe chiffré de manière irréversible", "Protéger l'accès à l'administration"],

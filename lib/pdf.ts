@@ -2,6 +2,8 @@ import path from "node:path";
 import PDFDocument from "pdfkit";
 
 export type PdfDocument = InstanceType<typeof PDFDocument>;
+/** Image already added to a PDF, which several pages can show. */
+export type PdfImage = { width: number; height: number };
 export type FontName = "title" | "titleBold" | "text" | "bold" | "italic";
 
 const FONT_FILES: Record<FontName, string> = {
@@ -30,6 +32,21 @@ export function toPrintable(text: string): string {
     .replace(unsupported, (character) => character.normalize("NFD").replace(unsupported, ""))
     .replace(/ {2,}/g, " ")
     .trim();
+}
+
+/**
+ * Add an image to a PDF without drawing it yet.
+ *
+ * Args :
+ * doc (PdfDocument): PDF being written.
+ * image (Buffer): JPEG or PNG image.
+ *
+ * Return :
+ * The image, to draw as often as needed (PdfImage)
+ */
+export function openImage(doc: PdfDocument, image: Buffer): PdfImage {
+  // The types of the library leave this method out
+  return (doc as unknown as { openImage: (source: Buffer) => PdfImage }).openImage(image);
 }
 
 /**

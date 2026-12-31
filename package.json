@@ -15,6 +15,7 @@
     "fake:mollie": "node scripts/fake-mollie.ts",
     "admin:set-password": "node --env-file-if-exists=.env.production --env-file-if-exists=.env.local scripts/set-admin-password.ts",
     "calendar:check": "node --env-file-if-exists=.env.production --env-file-if-exists=.env.local scripts/check-calendar.ts",
+    "invitations:import": "node --env-file-if-exists=.env.production --env-file-if-exists=.env.local scripts/import-invitation-photos.ts",
     "db:migrate": "node --env-file-if-exists=.env.production --env-file-if-exists=.env.local scripts/migrate.ts"
   },
   "dependencies": {

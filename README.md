@@ -40,6 +40,7 @@ The site runs on <http://localhost:3000>. It needs the local database described 
 | `npm test` | Run the tests, with the local database started |
 | `npm run fake:mollie` | Start the local fake payment server |
 | `npm run db:migrate` | Apply database migrations |
+| `npm run invitations:import` | Copy the starting photos of the invitations from the main site. Does nothing once the gallery has photos |
 | `npm run calendar:check` | Add, read, then remove test events in the farm's calendar |
 | `npm run admin:set-password` | Create the main admin account (`ADMIN_EMAIL`) or replace its password, which also closes its sessions |
 
@@ -74,8 +75,11 @@ The tests erase `reservation_test` and `stages_test`, never the development data
 | `lib/invoices/` | Invoices of schools and childcare groups: numbers, PDF with the Swiss QR bill, and reminders |
 | `lib/vouchers/` | Codes, value, purchase and state of the vouchers. `pdf.ts` draws the printed voucher |
 | `lib/tickets/` | Tickets of the reservations: QR code, PDF and email attachments. The scans are in `lib/admin/tickets.ts` |
-| `lib/ticket-sheet.ts` | Page layout shared by the printed ticket and the printed voucher |
+| `lib/invitations/` | Birthday invitations: texts, gallery, form rules, PDF and email button |
+| `lib/ticket-sheet.ts` | Page layout shared by the printed ticket, voucher and invitation |
+| `lib/farm-sheet.ts` | Back side with the map of the farm, shared by the voucher and the invitation |
 | `assets/vouchers/` | Logo of the printed voucher and ticket |
+| `assets/invitations/` | Previews of the invitation styles, shown in the form |
 | `lib/wave.ts` | Curve of the farm's yellow and green wave, shared by the site and the printed voucher |
 | `lib/mail/` | Email content and sending |
 | `lib/newsletter/` | Subscriptions, drafts and sending of the newsletters |
@@ -124,6 +128,12 @@ Each confirmed reservation has one ticket for the whole group, except schools an
 The farm scans it at the top of `/admin`. A ticket of the day records the arrival at once, and a second scan says when it was used. A ticket for another day needs a confirmation. The page of a reservation can also record or erase an arrival. A new date chosen by the farm makes the ticket valid again. An ordinary QR code app only opens the customer's page and never records anything.
 
 Browsers only open the camera on HTTPS or `localhost`: the `http://192.168…` address of the development server cannot scan. `tailscale serve 3000` gives a private HTTPS address.
+
+### Birthday invitations
+
+After booking a birthday, customers fill in their invitations at `/reservation/<id>/invitations`, from their reservation or from the email. They choose one of four styles and get a PDF with two A5 cards on each A4 sheet, printed on both sides. The date, time and programme come from the reservation. What customers type only serves to create the PDF: it is neither stored nor logged.
+
+The farm changes the texts and the gallery in `/admin/invitations`. Only activities with `offers_invitations` have invitations.
 
 ### Vouchers
 
@@ -221,7 +231,8 @@ Set `ADMIN_EMAIL`, choose its password with `npm run admin:set-password`, then o
 
 
 - **Réservations** (`/admin`): latest visit first, 20 per page. "À venir" starts with the next visit. Green is coming, yellow is not paid yet, blue needs an action, red is cancelled and grey is past. A past visit still unpaid stays yellow. The other lists use the same colours, defined in `components/status-badge.tsx`.
-- **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, required adults, programme and own hours of each activity. With a programme, a grid sets the choices that fit together in each duration, the text and the gift of the formula, and the choices of the evening. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
+- **Invitations** (`/admin/invitations`): every text of the birthday invitations, and the photos offered to customers. A photo linked to a choice of the programme comes first when it is booked.
+- **Activités** (`/admin/activites`): texts, address, photo, prices, durations, accepted ages, required adults, programme and own hours of each activity. With a programme, a grid sets the choices that fit together in each duration, the text and the gift of the formula, the long choices that count for two, and the choices of the evening. A new page such as `/traite` stays hidden until it has a rate and is published. An activity that has reservations can be hidden, not deleted.
 - **Agenda** (`/admin/agenda`): events of the online calendar, blocked slots, closed days and special hours. Special hours replace a whole week between two dates, for every activity or only some. When two periods overlap, the shortest wins.
 - **Samedis matin** (`/admin/samedis`): dates of the shared activity, a note for customers such as "Avec les poussins", and the seats taken. Prices and limits are on the page of the activity.
 - **Annulation** (`/admin/annulation`): blocks a period, for example when the farmer is ill, and lets the ticked customers choose another date within 12 months. The site sends no email: a button opens the mail app of the device with the text ready and the customers in Bcc.

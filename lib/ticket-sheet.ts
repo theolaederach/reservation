@@ -3,7 +3,7 @@ import QRCode from "qrcode";
 import sharp from "sharp";
 import { FARM } from "./farm.ts";
 import { toPrintable } from "./pdf.ts";
-import type { FontName, PdfDocument as Document } from "./pdf.ts";
+import type { FontName, PdfDocument as Document, PdfImage } from "./pdf.ts";
 import { WAVE, WAVE_PATHS } from "./wave.ts";
 
 export type Box = { x: number; y: number; width: number; height: number };
@@ -94,16 +94,16 @@ export function drawTicket(doc: Document, stubX: number): void {
  *
  * Args :
  * doc (Document): PDF being written.
- * photo (Buffer): JPEG photo, already square.
+ * photo (Buffer | PdfImage): JPEG photo, already square.
  * x (number): left side of the circle.
  * y (number): top of the circle.
  *
  * Return :
  * Nothing (void)
  */
-export function drawPhoto(doc: Document, photo: Buffer, x: number, y: number): void {
+export function drawPhoto(doc: Document, photo: Buffer | PdfImage, x: number, y: number): void {
   const radius: number = PHOTO_SIZE / 2;
-  doc.save().circle(x + radius, y + radius, radius).clip().image(photo, x, y, { width: PHOTO_SIZE }).restore();
+  doc.save().circle(x + radius, y + radius, radius).clip().image(photo as Buffer, x, y, { width: PHOTO_SIZE }).restore();
 }
 
 /**

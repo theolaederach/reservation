@@ -86,10 +86,19 @@ export function ProgrammeGrid({ formulas, options }: { formulas: Formula[]; opti
           <PairTable formula={formula} options={options} />
           <TextArea label="Ce que la formule comprend (facultatif)" name={`info-${formula.durationMinutes}`} rows={2} maxLength={300} defaultValue={formula.info ?? ""} />
           <Checkbox name={`gift-${formula.durationMinutes}`} isChecked={formula.offersGift}>
-            Le client choisit un cadeau : porte-clés en crochet ou pot de miel
+            Chaque enfant repart avec un pot de miel de 250 ml
           </Checkbox>
         </fieldset>
       ))}
+      <fieldset className="space-y-2 border-t border-bark/30 pt-4">
+        <legend className="pr-3 font-bold">Compte pour 2 activités</legend>
+        <p className="text-sm">Une longue activité prend deux places dans le programme, quelle que soit la durée.</p>
+        {options.map((option) => (
+          <Checkbox key={option.id} name={`double-${option.id}`} isChecked={formulas.some((formula) => formula.doubleIds.includes(option.id))}>
+            {option.label}
+          </Checkbox>
+        ))}
+      </fieldset>
       <fieldset className="space-y-2 border-t border-bark/30 pt-4">
         <legend className="pr-3 font-bold">Uniquement le soir</legend>
         <p className="text-sm">Avec ces activités, la réservation doit se terminer à la fermeture de la ferme, à 17h ou plus tard.</p>

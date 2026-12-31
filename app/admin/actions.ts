@@ -46,6 +46,7 @@ import { attachInvoice } from "@/lib/mail/invoice";
 import { buildLoginCodeMail } from "@/lib/mail/login-code";
 import { sendMail } from "@/lib/mail/mailer";
 import type { Mail } from "@/lib/mail/mailer";
+import { attachInvitation } from "@/lib/invitations/mail";
 import { buildChangeMail, buildConfirmationMail } from "@/lib/mail/reservation";
 import type { ChangeNotice } from "@/lib/mail/reservation";
 import { mollie } from "@/lib/payments/mollie";
@@ -133,7 +134,8 @@ async function notifyChange(publicId: string, notice: ChangeNotice): Promise<str
   const mail: Mail = buildChangeMail(reservation, notice);
   // The former ticket shows the former date or activity
   const changesTicket: boolean = ["moved", "activity_changed"].includes(notice.kind);
-  return notify(changesTicket ? await attachTicket(getPool(), mail, reservation) : mail, isPaid ? null : invoice);
+  if (!changesTicket) return notify(mail, isPaid ? null : invoice);
+  return notify(await attachInvitation(getPool(), await attachTicket(getPool(), mail, reservation), reservation, true), isPaid ? null : invoice);
 }
 
 /**
@@ -551,7 +553,7 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
       const { moveNoticeHours } = await getSettings(getPool());
       await notify(reservation.group
         ? await prepareGroupConfirmation(getPool(), reservation)
-        : await attachTicket(getPool(), buildConfirmationMail(reservation, false, moveNoticeHours, !isPaid), reservation));
+        : await attachInvitation(getPool(), await attachTicket(getPool(), buildConfirmationMail(reservation, false, moveNoticeHours, !isPaid), reservation), reservation));
     }
   } catch (error) {
     return explain(error);

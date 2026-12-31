@@ -7,6 +7,7 @@ import { getReservation, moveByCustomer } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
 import { getPool } from "@/lib/db/pool";
 import { refreshCalendarLater } from "@/lib/farm-calendar/refresh";
+import { attachInvitation } from "@/lib/invitations/mail";
 import { logger } from "@/lib/logger";
 import { sendMail } from "@/lib/mail/mailer";
 import { buildChangeMail, buildFarmMoveMail } from "@/lib/mail/reservation";
@@ -30,7 +31,8 @@ async function sendMoveMails(before: Reservation): Promise<void> {
     const farmAddress: string | undefined = process.env.MAIL_FROM;
     if (!farmAddress) logger.warn("MAIL_FROM is not set, the farm is not notified");
     const results = await Promise.allSettled([
-      attachTicket(getPool(), buildChangeMail(moved, { kind: "moved", isByCustomer: true }), moved).then(sendMail),
+      attachTicket(getPool(), buildChangeMail(moved, { kind: "moved", isByCustomer: true }), moved)
+        .then((mail) => attachInvitation(getPool(), mail, moved, true)).then(sendMail),
       farmAddress ? sendMail(buildFarmMoveMail(moved, farmAddress, before)) : undefined,
     ]);
     for (const result of results) {

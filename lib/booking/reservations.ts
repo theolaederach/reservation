@@ -13,7 +13,7 @@ import { hasEnoughAdults } from "./adults.ts";
 import type { AdultRule } from "./adults.ts";
 import { BookingError } from "./errors.ts";
 import { getMaxOptions, isGroupPartyValid, isInvoiced } from "./groups.ts";
-import { isGift, isProgrammeComplete } from "./programmes.ts";
+import { isProgrammeComplete } from "./programmes.ts";
 import type { Formula, Gift } from "./programmes.ts";
 import type { Audience, GroupDetails } from "./groups.ts";
 import { countPeople, getQuotes, isPartyAllowed } from "./pricing.ts";
@@ -30,8 +30,6 @@ export type HoldRequest = {
   durationMinutes: number;
   party: Party;
   optionIds: number[];
-  // Only for a formula that offers one
-  gift?: Gift | null;
   holderToken: string;
   // Null when the address of the visitor is unknown
   visitorHash: string | null;
@@ -76,6 +74,8 @@ export type Reservation = {
   // True when the activity is shared with other families
   isSession: boolean;
   audience: Audience;
+  // True when the customer can print invitations
+  offersInvitations: boolean;
   // School or childcare group, null for the other customers
   group: GroupDetails | null;
   date: string;
@@ -161,6 +161,9 @@ export async function getFormulas(db: Queryable, activityId: number): Promise<Fo
      WHERE p.activity_id = ? ORDER BY p.first_option_id, p.second_option_id`,
     [activityId],
   );
+  const [doubles] = await db.query<RowDataPacket[]>(
+    "SELECT id FROM activity_options WHERE activity_id = ? AND is_active AND counts_double ORDER BY id", [activityId],
+  );
   return rows.map((row) => ({
     durationMinutes: row.duration_minutes,
     requiredOptions: row.required_options,
@@ -169,6 +172,7 @@ export async function getFormulas(db: Queryable, activityId: number): Promise<Fo
     pairs: pairs
       .filter((pair) => pair.duration_minutes === row.duration_minutes)
       .map((pair): [number, number] => [pair.first_option_id, pair.second_option_id]),
+    doubleIds: doubles.map((option) => option.id),
   }));
 }
 
@@ -304,8 +308,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
     if (formula && formula.requiredOptions !== null && !isProgrammeComplete(formula, optionIds)) {
       throw new BookingError("invalid_request");
     }
-    const gift: Gift | null = request.gift ?? null;
-    if (formula?.offersGift ? !isGift(gift) : gift !== null) throw new BookingError("invalid_request");
+    const gift: Gift | null = formula?.offersGift ? "honey" : null;
     const endsAtClosing: boolean = options.some((option) => option.ends_at_closing && optionIds.includes(option.id));
 
     // Holds are created one at a time, so parallel requests for several dates cannot bypass the limits
@@ -371,7 +374,7 @@ export async function createHold(pool: Pool, request: HoldRequest, now: Date = n
  */
 async function findReservation(db: Queryable, condition: string, values: unknown[]): Promise<Reservation | null> {
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.slug, a.title, a.session_capacity, a.audience, g.organisation, g.street, g.postal_code, g.city, g.reference, g.grades,
+    `SELECT r.*, a.slug, a.title, a.session_capacity, a.audience, a.offers_invitations, g.organisation, g.street, g.postal_code, g.city, g.reference, g.grades,
        v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
        v.value_cents AS voucher_value
      FROM reservations r JOIN activities a ON a.id = r.activity_id LEFT JOIN vouchers v ON v.id = r.voucher_id
@@ -399,6 +402,7 @@ async function findReservation(db: Queryable, condition: string, values: unknown
     title: row.title,
     isSession: row.session_capacity !== null,
     audience: row.audience,
+    offersInvitations: Boolean(row.offers_invitations),
     group: row.organisation === null
       ? null
       : {

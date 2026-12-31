@@ -185,13 +185,17 @@ export async function saveActivityOptions(id: number, form: FormData): Promise<A
  * Args :
  * id (number): activity to change.
  * durations (number[]): durations shown in the form.
- * form (FormData): grid, text and gift of each duration, and the choices of the evening.
+ * form (FormData): grid, text and gift of each duration, the long choices and the choices of the evening.
  *
  * Return :
  * The result to display (Promise<ActionResult>)
  */
 export async function saveActivityProgrammes(id: number, durations: number[], form: FormData): Promise<ActionResult> {
   return runAction(async () => {
+    // The identifier of each choice follows the prefix of its box
+    const readTicked = (prefix: string): number[] =>
+      [...form.keys()].filter((name) => name.startsWith(prefix)).map((name) => Number(name.slice(prefix.length)));
+    const doubleIds: number[] = readTicked("double-");
     const formulas: Formula[] = durations.map((duration) => ({
       durationMinutes: duration,
       requiredOptions: readText(form, `required-${duration}`)
@@ -203,11 +207,9 @@ export async function saveActivityProgrammes(id: number, durations: number[], fo
         const [first, second] = String(value).split("-").map(Number);
         return [first, second];
       }),
+      doubleIds,
     }));
-    const closingIds: number[] = [...form.keys()]
-      .filter((name) => name.startsWith("closing-"))
-      .map((name) => Number(name.slice("closing-".length)));
-    await saveProgrammes(getPool(), Number(id), formulas, closingIds);
+    await saveProgrammes(getPool(), Number(id), formulas, readTicked("closing-"));
     return "Combinaisons enregistrées. Les réservations existantes gardent leur programme.";
   });
 }

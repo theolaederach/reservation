@@ -49,7 +49,7 @@ test("only customers with an activity voucher read that the activity can change"
   process.env.APP_URL ??= "http://localhost:3000";
   const reservation: Reservation = {
     id: 1, activityId: 1, publicId: "abc", status: "confirmed", userId: 1, priceCents: 12000, expiresAt: null, slug: "visite",
-    title: "Visite", isSession: false, audience: "public", group: null, date: "2027-07-16", startMinute: 600, endMinute: 660, party: PARTY, options: [], endsAtClosing: false, gift: null, customerMoves: 0,
+    title: "Visite", isSession: false, audience: "public", offersInvitations: false, group: null, date: "2027-07-16", startMinute: 600, endMinute: 660, party: PARTY, options: [], endsAtClosing: false, gift: null, customerMoves: 0,
     calendarSequence: 0, rescheduleUntil: null, arrivedAt: null, contact: { name: "Marie", email: "marie@example.com", phone: "0791234567", comment: "" },
     voucher: { publicId: "v", code: "ABCD-EFGH-JKMN", kind: "activity", coveredCents: 8000, valueCents: 8000, isReturned: false },
   };

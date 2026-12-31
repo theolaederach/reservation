@@ -15,7 +15,7 @@
 
 - [ ] Create the `reservations.fermelesbiolles.ch` subdomain with its Node.js site and SSL certificate
 - [ ] Create the production database, then `.env.production` with new secrets and `APP_URL` in https
-- [ ] Deploy, run `npm run db:migrate` and `npm run admin:set-password`
+- [ ] Deploy, run `npm run db:migrate`, `npm run invitations:import` and `npm run admin:set-password`
 - [ ] Schedule the recurring task every 15 minutes: without it, no reminder leaves
 - [ ] Set up backups of both databases and the CV folder, and try to restore one
 - [ ] Once online, check that the limits per visitor tell visitors apart (see "Check, then go live" in the README)
@@ -43,6 +43,7 @@
 - [ ] Schools: choose the minimum age for the alpacas. The main site says 6, 7 or 8 years depending on the page
 - [ ] Schools: confirm the conditions of the PER offer. The page of the main site mentions 7 classes
 - [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
+- [ ] Print the invitations on both sides, cut a sheet, and check the texts and the gallery in `/admin/invitations` with the farm
 
 ### Content to enter in the panel
 
@@ -63,7 +64,7 @@
 - [ ] Replace the pages `/course-d-ecole` and `/ecole-a-la-ferme` with a link to `/excursion-scolaire`, and link `/garderie-parascolaires-passport-vacances` to `/garderie`
 - [ ] Replace the old voucher page `/bon` with a link to `/bons/offrir`
 - [ ] Update "Paiement comptant ou par TWINT à la fin de l'activité"
-- [ ] Update `/anniversaire`: it announces the same activities for 2 and 3 hours, and leaves out the visit. The allowed programmes are those of the panel
+- [ ] Update `/anniversaire`: it announces the same activities for 2 and 3 hours, and leaves out the visits: a small one of 1 hour, and a complete one of 2 hours, alone in the 2-hour formula or with one activity in the 4-hour one. The 4-hour formula gives a 250 ml jar of honey to each child. The allowed programmes are those of the panel
 - [ ] Remove Calendly
 
 ### Moving the internships from `stages.fermelesbiolles.ch`

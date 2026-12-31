@@ -2,8 +2,6 @@
 
 import { redirect } from "next/navigation";
 import { BookingError } from "@/lib/booking/errors";
-import { isGift } from "@/lib/booking/programmes";
-import type { Gift } from "@/lib/booking/programmes";
 import { AGE_CODES } from "@/lib/booking/pricing";
 import type { Party } from "@/lib/booking/pricing";
 import { createHold, releaseHold } from "@/lib/booking/reservations";
@@ -21,7 +19,6 @@ export type SlotChoice = {
   durationMinutes: number;
   party: Party;
   optionIds: number[];
-  gift: Gift | null;
   // True when the form showed a price with the voucher
   usesVoucher: boolean;
 };
@@ -48,7 +45,6 @@ function isSlotChoice(value: unknown): value is SlotChoice {
     typeof choice.usesVoucher === "boolean" &&
     Array.isArray(choice.optionIds) &&
     choice.optionIds.every(Number.isInteger) &&
-    (choice.gift === null || isGift(choice.gift)) &&
     typeof party === "object" &&
     party !== null &&
     AGE_CODES.every((code) => Number.isInteger(party[code]))

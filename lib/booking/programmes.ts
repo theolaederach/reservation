@@ -3,32 +3,22 @@ export type Gift = "keyring" | "honey";
 /** What one duration of an activity offers. */
 export type Formula = {
   durationMinutes: number;
-  // Number of choices in a complete programme, null when the customer chooses freely
+  // Number of places in a complete programme, null when the customer chooses freely
   requiredOptions: number | null;
   info: string | null;
   offersGift: boolean;
   // Choices that fit together. The same choice twice fills the duration alone
   pairs: [number, number][];
+  // Long choices that take two places in the programme
+  doubleIds: number[];
 };
 
+// New reservations only receive the honey, the key ring was a choice of the first ones
 export const GIFTS: Record<Gift, string> = {
   keyring: "Porte-clés en crochet",
   honey: "Pot de miel de 250 ml",
 };
 export const MAX_REQUIRED_OPTIONS = 4;
-
-/**
- * Check the name of a gift received from outside.
- *
- * Args :
- * value (unknown): received value.
- *
- * Return :
- * True when the gift exists (boolean)
- */
-export function isGift(value: unknown): value is Gift {
-  return typeof value === "string" && Object.hasOwn(GIFTS, value);
-}
 
 /**
  * Tell if two choices fit together. The same choice twice asks if it fills the duration alone.
@@ -59,6 +49,20 @@ export function listOffered(formula: Formula): number[] {
 }
 
 /**
+ * Count the places taken by some choices. A long choice takes two of them.
+ *
+ * Args :
+ * formula (Formula): formula of the chosen duration.
+ * optionIds (number[]): choices to count, without duplicates.
+ *
+ * Return :
+ * The number of places (number)
+ */
+export function countPlaces(formula: Formula, optionIds: number[]): number {
+  return optionIds.length + optionIds.filter((id) => formula.doubleIds.includes(id)).length;
+}
+
+/**
  * Check that a programme fills its duration without exceeding it.
  *
  * Args :
@@ -70,7 +74,7 @@ export function listOffered(formula: Formula): number[] {
  */
 export function isProgrammeComplete(formula: Formula, optionIds: number[]): boolean {
   if (optionIds.length === 1) return arePaired(formula, optionIds[0], optionIds[0]);
-  return optionIds.length === formula.requiredOptions
+  return countPlaces(formula, optionIds) === formula.requiredOptions
     && optionIds.every((id, index) => optionIds.slice(index + 1).every((other) => arePaired(formula, id, other)));
 }
 
@@ -90,8 +94,10 @@ export function listProgrammes(formula: Formula): number[][] {
   if (size < 2) return programmes;
 
   const extend = (chosen: number[], from: number): void => {
-    if (chosen.length === size) {
-      programmes.push(chosen);
+    const places: number = countPlaces(formula, chosen);
+    if (places >= size) {
+      // A choice that fills the duration alone is already in the list
+      if (places === size && chosen.length > 1) programmes.push(chosen);
       return;
     }
     for (let index: number = from; index < offered.length; index += 1) {
