@@ -52,7 +52,7 @@ import type { ChangeNotice } from "@/lib/mail/reservation";
 import { mollie } from "@/lib/payments/mollie";
 import { attachTicket } from "@/lib/tickets/mail";
 
-export type AdminLoginState = { step: "credentials" | "code"; message: string; isError: boolean };
+export type AdminLoginState = { step: "credentials" | "code" | "done"; message: string; isError: boolean };
 
 const LOGIN_ERRORS: Record<CredentialsError | "wrong_code", string> = {
   wrong_credentials: "Adresse ou mot de passe incorrect.",
@@ -221,7 +221,7 @@ export async function askAdminCode(typed: Credentials): Promise<AdminLoginState>
  * isRemembered (boolean): true to stay signed in for 7 days.
  *
  * Return :
- * The reason of a refusal, a success opens the panel (Promise<AdminLoginState>)
+ * The reason of a refusal, or the "done" step that makes the form open the panel (Promise<AdminLoginState>)
  */
 export async function signInAdmin(typed: Credentials, typedCode: string, isRemembered: boolean): Promise<AdminLoginState> {
   const code: string = String(typedCode).replace(/\s/g, "");
@@ -236,7 +236,7 @@ export async function signInAdmin(typed: Credentials, typedCode: string, isRemem
     logger.error("Admin login failed", { error });
     return { step: "code", message: "Le code n'a pas pu être vérifié. Réessayez dans quelques instants.", isError: true };
   }
-  redirect("/admin");
+  return { step: "done", message: "Connexion réussie, le panneau s'ouvre.", isError: false };
 }
 
 /**

@@ -5,6 +5,7 @@ import type { FormEvent } from "react";
 import { askAdminCode, signInAdmin } from "@/app/admin/actions";
 import type { AdminLoginState } from "@/app/admin/actions";
 import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
+import { openFreshPage } from "@/lib/open-fresh-page";
 
 type Typed = { email: string; password: string; isRemembered: boolean };
 
@@ -19,13 +20,19 @@ export function AdminLoginForm() {
   // The server checks the password again with the code, so it stays in memory until then
   const [typed, setTyped] = useState<Typed>({ email: "", password: "", isRemembered: false });
   const [isPending, startTransition] = useTransition();
-  const isCodeStep: boolean = state.step === "code";
+  const isDone: boolean = state.step === "done";
+  // The code stays on screen while the panel loads
+  const isCodeStep: boolean = state.step === "code" || isDone;
 
   const submit = (event: FormEvent<HTMLFormElement>): void => {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     if (isCodeStep) {
-      startTransition(async () => setState(await signInAdmin(typed, String(form.get("code") ?? ""), typed.isRemembered)));
+      startTransition(async () => {
+        const answer: AdminLoginState = await signInAdmin(typed, String(form.get("code") ?? ""), typed.isRemembered);
+        setState(answer);
+        if (answer.step === "done") openFreshPage("/admin");
+      });
       return;
     }
     const next: Typed = {
@@ -61,10 +68,10 @@ export function AdminLoginForm() {
           {state.message}
         </p>
       )}
-      <button type="submit" disabled={isPending} className="pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark disabled:opacity-60">
-        {isPending ? "Un instant…" : isCodeStep ? "Se connecter" : "Recevoir un code"}
+      <button type="submit" disabled={isPending || isDone} className="pressable rounded-md bg-bark px-6 py-2.5 text-white hover:bg-bark-dark disabled:opacity-60">
+        {isPending || isDone ? "Un instant…" : isCodeStep ? "Se connecter" : "Recevoir un code"}
       </button>
-      {isCodeStep && (
+      {isCodeStep && !isDone && (
         <div className="flex flex-wrap justify-between gap-3 text-sm text-bark">
           <button type="button" disabled={isPending} className="underline" onClick={() => startTransition(async () => {
             const answer: AdminLoginState = await askAdminCode(typed);

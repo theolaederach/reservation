@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import type { FormEvent, ReactNode } from "react";
 import type { ActionResult } from "@/lib/admin/forms";
+import { openFreshPage } from "@/lib/open-fresh-page";
 
 /**
  * Form of the panel: keeps the typed values after an error and can ask for confirmation.
@@ -13,6 +14,7 @@ import type { ActionResult } from "@/lib/admin/forms";
  * confirmation (string | undefined): question asked before sending.
  * isDiscreet (boolean): true for a light button.
  * keepsValues (boolean): true to keep the fields after a success, when they show the saved content.
+ * nextPath (string | undefined): page to load again from the server after a success.
  * children (ReactNode): fields of the form.
  *
  * Return :
@@ -24,6 +26,7 @@ export function AdminForm({
   confirmation,
   isDiscreet = false,
   keepsValues = false,
+  nextPath,
   children,
 }: {
   action: (form: FormData) => Promise<ActionResult>;
@@ -31,6 +34,7 @@ export function AdminForm({
   confirmation?: string;
   isDiscreet?: boolean;
   keepsValues?: boolean;
+  nextPath?: string;
   children?: ReactNode;
 }) {
   const [result, setResult] = useState<ActionResult | null>(null);
@@ -45,6 +49,7 @@ export function AdminForm({
       const answer: ActionResult = await action(new FormData(form));
       setResult(answer);
       if (answer?.isOk && !keepsValues) form.reset();
+      if (answer?.isOk && nextPath) openFreshPage(nextPath);
     });
   };
 
