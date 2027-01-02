@@ -134,12 +134,13 @@ export function buildProgramme(welcome: string, options: string[]): string {
  * reservationId (number): reservation of the school.
  * support (ReservationSupport): amounts and status.
  * now (Date): current instant.
+ * programme (string): steps of the visit, one per line. Empty for the welcome and the choices of the teacher.
  *
  * Return :
  * Nothing (Promise<void>)
  */
 export async function saveSupport(
-  connection: PoolConnection, reservationId: number, support: ReservationSupport, now: Date,
+  connection: PoolConnection, reservationId: number, support: ReservationSupport, now: Date, programme: string = "",
 ): Promise<void> {
   const texts: SheetDefaults = await getSheetDefaults(connection);
   const [options] = await connection.query<RowDataPacket[]>(
@@ -153,7 +154,7 @@ export async function saveSupport(
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       reservationId, support.status, support.classCents, support.cantonCents, support.fullPriceCents, texts.theme, texts.goals,
-      buildProgramme(texts.welcome, options.map((option) => option.label)), texts.badWeather, texts.clothing, now,
+      programme || buildProgramme(texts.welcome, options.map((option) => option.label)), texts.badWeather, texts.clothing, now,
     ],
   );
 }

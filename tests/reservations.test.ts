@@ -2625,10 +2625,14 @@ test("a visit typed by the farm is accepted at once, and can be printed without 
     contact: { name: "Test", email: "", phone: "0791234567", comment: "" }, priceCents: null, isPaid: false, allowClose: false, hasSupport: true,
   };
   await assert.rejects(createByAdmin(pool, { ...booking, durationMinutes: 180 }, NOW), refused(/part du canton/));
-  await assert.rejects(createByAdmin(pool, { ...booking, activityId: childcare, durationMinutes: 120 }, NOW), refused(/que pour une école/));
+  await assert.rejects(createByAdmin(pool, { ...booking, activityId: childcare, durationMinutes: 120 }, NOW), refused(/que les excursions scolaires/));
   const publicId: string = await createByAdmin(pool, booking, NOW);
   assert.equal((await invoiceOf(publicId)).amountCents, 20000);
   assert.equal((await supportOf(publicId)).status, "accepted");
+  assert.equal((await supportOf(publicId)).texts.programme, (await getSheetDefaults(pool)).welcome);
+  const detailed: string = await createByAdmin(pool, { ...booking, date: "2027-02-04", programme: "Accueil\nAlpagas" }, NOW);
+  assert.equal((await supportOf(detailed)).texts.programme, "Accueil\nAlpagas");
+  await cancelReservation(pool, detailed);
   let count: number = 0;
   await sendSchoolSheets(pool, async () => { count += 1; }, NOW);
   assert.equal(count, 0);

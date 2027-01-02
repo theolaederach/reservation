@@ -1,4 +1,4 @@
-import { Checkbox, Field } from "@/components/admin/fields";
+import { Checkbox, Field, TextArea } from "@/components/admin/fields";
 import { GRADES } from "@/lib/booking/groups";
 
 /**
@@ -30,6 +30,12 @@ export function GroupInputs() {
       <Checkbox name="support">
         École soutenue par L&apos;école à la ferme : la classe paie le prix réduit, et la feuille de préparation part tout de suite
       </Checkbox>
+      <TextArea
+        label="Programme imprimé sur la feuille, une étape par ligne (vide : seulement l'accueil)"
+        name="programme"
+        rows={4}
+        maxLength={1000}
+      />
     </div>
   );
 }

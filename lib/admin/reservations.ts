@@ -71,6 +71,8 @@ export type ManualBooking = {
   group?: GroupDetails | null;
   // True when "L'école à la ferme" supports this visit of a school
   hasSupport?: boolean;
+  // Steps printed on the sheet of a supported visit, one per line. Empty for the usual text
+  programme?: string;
   priceCents: number | null;
   isPaid: boolean;
   allowClose: boolean;
@@ -541,7 +543,9 @@ export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Dat
       ? quoteSupport(await getSupportRates(connection), party.children, durationMinutes)
       : null;
     if (booking.hasSupport && !supported) {
-      throw new AdminError("Le soutien ne vaut que pour une école. Pour cette durée, indiquez d'abord la part du canton dans les réglages.");
+      throw new AdminError(activities[0]?.audience === "school"
+        ? "Le soutien n'a pas de montant pour cette durée. Indiquez d'abord la part du canton dans les réglages."
+        : "L'école à la ferme ne soutient que les excursions scolaires. Décochez la case pour cette activité.");
     }
     const priceCents: number | undefined = booking.priceCents ?? supported?.classCents ?? usualCents;
     if (priceCents === undefined) throw new BookingError("no_rate");
@@ -583,7 +587,7 @@ export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Dat
       if (supported) {
         await saveSupport(connection, inserted.insertId, {
           status: "accepted", classCents: priceCents, cantonCents: supported.cantonCents, fullPriceCents: usualCents ?? priceCents,
-        }, now);
+        }, now, booking.programme);
       }
       if (!booking.isPaid) await issueInvoice(connection, publicId, now);
     }

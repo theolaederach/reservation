@@ -7,7 +7,7 @@ import {
   addBlock, addClosure, countReservations, removeEntry, saveSpecialPeriod,
 } from "@/lib/admin/calendar";
 import type { EntryKind } from "@/lib/admin/calendar";
-import { AdminError, parseSignedAmount, readAmount, readCount, readText, readTime, readWeek } from "@/lib/admin/forms";
+import { AdminError, parseSignedAmount, readAmount, readCount, readLimitedText, readText, readTime, readWeek } from "@/lib/admin/forms";
 import type { ActionResult } from "@/lib/admin/forms";
 import {
   cancelReservation, changeActivity, correctGroup, createByAdmin, getPayment, markPaidOnSite, moveByAdmin, postponeByFarm, refundPayment,
@@ -577,6 +577,7 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
     publicId = await createByAdmin(getPool(), {
       activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, group, priceCents, isPaid,
       allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"), hasSupport: isInvoiced(audience) && form.has("support"),
+      programme: readLimitedText(form, "programme", "Programme de la visite", 1000, false),
       party: {
         babies: 0, children: readCount(form, "children"), juniors: readCount(form, "juniors"),
         teens: readCount(form, "teens"), adults: readCount(form, "adults"),
