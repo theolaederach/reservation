@@ -171,7 +171,7 @@ export default async function ReservationDetailsPage({ params, searchParams }: P
             <p className="mt-2">
               {isInvoicePaid
                 ? "Votre paiement est arrivé, merci."
-                : `${formatPrice(invoice.amountCents)}, payable jusqu'au ${formatDate(invoice.dueOn)}. Elle est aussi jointe au courriel de confirmation.`}
+                : `${formatPrice(invoice.amountCents)}, payable jusqu'au ${formatDate(invoice.dueOn)}. Vous l'avez aussi reçue par courriel.`}
             </p>
             <a href={`/reservation/${publicId}/facture`} target="_blank" className="mt-3 inline-block pressable rounded-md bg-bark px-6 py-3 text-white hover:bg-bark-dark">
               Ouvrir la facture (PDF)

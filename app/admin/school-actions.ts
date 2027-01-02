@@ -79,7 +79,7 @@ async function sendAnswer(publicId: string, isAccepted: boolean): Promise<string
   }
   if (!reservation.contact?.email) return NO_ADDRESS;
   const invoice: Invoice = (await getInvoice(getPool(), reservation.id))!;
-  await sendMail(attachInvoice(buildRefusalMail(reservation), invoice, await buildInvoicePdf(invoice)));
+  await sendMail(attachInvoice(buildRefusalMail(reservation, invoice.replacesNumber), invoice, await buildInvoicePdf(invoice)));
   return "L'école reçoit la facture.";
 }
 

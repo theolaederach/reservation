@@ -80,17 +80,19 @@ export function buildStatementMail(reservation: Reservation): Mail {
  *
  * Args :
  * reservation (Reservation): confirmed visit, at its full price.
+ * replacedNumber (string | null): invoice already sent at the reduced price, null for a first answer.
  *
  * Return :
  * The email, without the PDF of the invoice (Mail)
  */
-export function buildRefusalMail(reservation: Reservation): Mail {
+export function buildRefusalMail(reservation: Reservation, replacedNumber: string | null): Mail {
   return composeMail(
     reservation.contact?.email ?? "",
     `Soutien non accordé - ${reservation.title}, ${formatDate(reservation.date)}`,
     [
       `Bonjour ${reservation.contact?.name ?? ""},`,
       "Le soutien de L'école à la ferme n'est malheureusement pas possible pour votre visite. Votre réservation reste confirmée au prix habituel, et la facture est jointe à ce courriel.",
+      ...(replacedNumber ? [`Elle remplace la facture ${replacedNumber}. Ne tenez plus compte de la feuille de préparation déjà reçue.`] : []),
       "Si ce prix ne vous convient pas, contactez-nous.",
     ],
     listFacts(reservation),

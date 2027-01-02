@@ -4,6 +4,7 @@ import sharp from "sharp";
 import type { Reservation } from "../lib/booking/reservations.ts";
 import { AdminError } from "../lib/admin/forms.ts";
 import { MAX_DOCUMENT_BYTES, prepareSignedFile } from "../lib/school/documents.ts";
+import { buildRefusalMail } from "../lib/school/mails.ts";
 import { buildPreparationPdf, buildStatementPdf } from "../lib/school/pdf.ts";
 import { buildProgramme, describeSupport, quoteSupport } from "../lib/school/rates.ts";
 import type { SupportRates } from "../lib/school/rates.ts";
@@ -42,6 +43,13 @@ test("a refused support is not mentioned", () => {
   assert.equal(describeSupport(null), null);
   assert.equal(describeSupport({ ...VISIT.support!, status: "refused" }), null);
   assert.match(describeSupport({ ...VISIT.support!, status: "requested" })![1], /200 CHF/);
+});
+
+test("a withdrawn support names the invoice it replaces", () => {
+  process.env.APP_URL = "https://reservation.example.com";
+  const visit: Reservation = { ...VISIT, support: { ...VISIT.support!, status: "refused" } };
+  assert.match(buildRefusalMail(visit, "2027-0002").text, /remplace la facture 2027-0002/);
+  assert.doesNotMatch(buildRefusalMail(visit, null).text, /remplace|feuille/);
 });
 
 test("every sheet fits on one page, even with the longest texts", async () => {

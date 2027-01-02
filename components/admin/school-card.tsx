@@ -1,9 +1,8 @@
-import {
-  answerSupport, deleteSignedSheet, resendSheet, saveSheet, uploadSignedSheet,
-} from "@/app/admin/school-actions";
+import { deleteSignedSheet, resendSheet, saveSheet, uploadSignedSheet } from "@/app/admin/school-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { Card } from "@/components/admin/admin-page";
 import { Field, INPUT_STYLE, TextArea } from "@/components/admin/fields";
+import { SupportAnswer } from "@/components/admin/support-answer";
 import { formatInstant, formatPrice } from "@/lib/format";
 import type { DocumentKind, SchoolDocument } from "@/lib/school/documents";
 import type { Support } from "@/lib/school/support";
@@ -32,59 +31,38 @@ export function SchoolCard({ publicId, support, documents, isConfirmed, isOver, 
   const { status, texts } = support;
   const isAccepted: boolean = status === "accepted";
   const isSigned: boolean = documents.some((document) => document.kind === "signed");
-  const accept = (label: string, isDiscreet: boolean) => (
-    <AdminForm key="accept" action={answerSupport.bind(null, publicId, true)} submitLabel={label} isDiscreet={isDiscreet} />
-  );
-  const refuse = (label: string, confirmation: string) => (
-    <AdminForm key="refuse" action={answerSupport.bind(null, publicId, false)} submitLabel={label} confirmation={confirmation} isDiscreet />
-  );
 
   return (
     <Card title="Soutien de L'école à la ferme" tone={status === "requested" ? "action" : isAccepted ? undefined : "muted"}>
       <div className="space-y-6">
         {status === "requested" && (
-          <div className="space-y-4">
-            <p>
-              L&apos;école demande le soutien : la classe paie {formatPrice(support.classCents)} et le canton verse {formatPrice(support.cantonCents)}.
-              Sans soutien, le prix est de {formatPrice(support.fullPriceCents)}. La facture part avec votre réponse.
-            </p>
-            {isConfirmed && (
-              <div className="flex flex-wrap items-start gap-4">
-                {accept("Accepter le soutien", false)}
-                {refuse("Refuser", "Refuser le soutien et envoyer la facture au prix habituel ?")}
-              </div>
-            )}
-          </div>
+          <p>
+            L&apos;école demande le soutien : la classe paie {formatPrice(support.classCents)} et le canton verse {formatPrice(support.cantonCents)}.
+            Sans soutien, le prix est de {formatPrice(support.fullPriceCents)}. La facture part avec votre réponse.
+          </p>
         )}
-        {status === "refused" && (
-          <div className="space-y-4">
-            <p>Soutien refusé : l&apos;école paie le prix habituel et ne reçoit aucune feuille.</p>
-            {isConfirmed && canDecide && accept("Accepter finalement le soutien", true)}
-          </div>
-        )}
+        {status === "refused" && <p>Soutien refusé : l&apos;école paie le prix habituel et ne reçoit aucune feuille.</p>}
         {isAccepted && (
-          <>
-            <p>
-              Soutien accepté : le canton verse {formatPrice(support.cantonCents)}.{" "}
-              {support.isStatementSent
-                ? isSigned ? "Le document signé est enregistré." : "En attente du document signé."
-                : "Le décompte part le lendemain de la visite, à 8h."}
-            </p>
-            {isConfirmed && (
-              <div className="flex flex-wrap items-start gap-4">
-                <AdminForm key="preparation" action={resendSheet.bind(null, publicId, "preparation")} submitLabel="Renvoyer la préparation" isDiscreet />
-                {isOver && (
-                  <AdminForm
-                    key="statement"
-                    action={resendSheet.bind(null, publicId, "statement")}
-                    submitLabel={support.isStatementSent ? "Renvoyer le décompte" : "Envoyer le décompte maintenant"}
-                    isDiscreet
-                  />
-                )}
-                {canDecide && refuse("Retirer le soutien", "Retirer le soutien et envoyer une nouvelle facture au prix habituel ?")}
-              </div>
+          <p>
+            Soutien accepté : le canton verse {formatPrice(support.cantonCents)}.{" "}
+            {support.isStatementSent
+              ? isSigned ? "Le document signé est enregistré." : "En attente du document signé."
+              : "Le décompte part le lendemain de la visite, à 8h."}
+          </p>
+        )}
+        <SupportAnswer key="answer" publicId={publicId} status={status} canDecide={isConfirmed && canDecide} />
+        {isAccepted && isConfirmed && (
+          <div className="flex flex-wrap items-start gap-4">
+            <AdminForm key="preparation" action={resendSheet.bind(null, publicId, "preparation")} submitLabel="Renvoyer la préparation" isDiscreet />
+            {isOver && (
+              <AdminForm
+                key="statement"
+                action={resendSheet.bind(null, publicId, "statement")}
+                submitLabel={support.isStatementSent ? "Renvoyer le décompte" : "Envoyer le décompte maintenant"}
+                isDiscreet
+              />
             )}
-          </>
+          </div>
         )}
         {status !== "refused" && (
           <details className="rounded-md border border-bark/30 p-4">
