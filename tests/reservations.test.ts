@@ -90,6 +90,13 @@ import {
 } from "../lib/payments/payments.ts";
 import { findUsableVoucher, getVoucher } from "../lib/vouchers/lookup.ts";
 import type { Voucher } from "../lib/vouchers/lookup.ts";
+import { addSignedDocument, getDocument, listDocuments, removeSignedDocument } from "../lib/school/documents.ts";
+import type { SchoolDocument } from "../lib/school/documents.ts";
+import { findOutdatedSheet, sendStatement } from "../lib/school/mails.ts";
+import { getSheetDefaults, getSupportRates } from "../lib/school/rates.ts";
+import { sendSchoolSheets } from "../lib/school/schedule.ts";
+import { decideSupport, getSupport, saveSupportSettings, saveVisitTexts } from "../lib/school/support.ts";
+import type { Support } from "../lib/school/support.ts";
 import { getTicketUrl } from "../lib/tickets/code.ts";
 import {
   attachBuyer, createDraft, getActiveDraft, listCustomerVouchers, saveBuyer,
@@ -166,7 +173,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 26);
+  assert.equal((await migrate(url, directory)).length, 27);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -2386,6 +2393,272 @@ test("the invoice is a PDF of one page with a valid reference", async () => {
     assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
     assert.equal(pdf.toString("latin1").match(/\/Type \/Page\b/g)?.length, 1);
   }
+});
+
+/**
+ * Confirm a day at the farm for a class that asks for the support.
+ *
+ * Args :
+ * children (number): pupils of the class.
+ * changes (Partial<HoldRequest>): differences from the default request.
+ *
+ * Return :
+ * The public identifier of the reservation, and the emails sent ({ publicId: string; mails: Mail[] })
+ */
+async function askSupport(children: number, changes: Partial<HoldRequest> = {}): Promise<{ publicId: string; mails: Mail[] }> {
+  process.env.MAIL_FROM = "ferme@example.com";
+  process.env.APP_URL = "https://reservation.example.com";
+  await openSchools();
+  const wanted: HoldRequest = await schoolRequest({ durationMinutes: 300, party: pupils(children), ...changes });
+  const { publicId } = await createHold(pool, wanted, NOW);
+  const contact = { name: "Camille Exemple", email: "ecole@example.com", phone: "0791234567", comment: "" };
+  await saveContact(pool, publicId, TOKEN, contact, false, NOW, SCHOOL, true);
+  await attachCustomer(pool, publicId, TOKEN, contact.email, NOW);
+  const mails: Mail[] = [];
+  await confirmGroup(pool, publicId, TOKEN, async (mail) => void mails.push(mail), NOW);
+  return { publicId, mails };
+}
+
+/**
+ * Read the support of a reservation.
+ *
+ * Args :
+ * publicId (string): public identifier of the reservation.
+ *
+ * Return :
+ * The support (Promise<Support>)
+ */
+async function supportOf(publicId: string): Promise<Support> {
+  const support: Support | null = await getSupport(pool, (await getReservation(pool, publicId))!.id);
+  assert.ok(support);
+  return support;
+}
+
+const kindsOf = async (publicId: string): Promise<string[]> =>
+  (await listDocuments(pool, (await getReservation(pool, publicId))!.id)).map((item) => `${item.kind}${item.isReplaced ? " replaced" : ""}`);
+
+test("a class that asks for the support waits for the farm before its invoice", async () => {
+  const { publicId, mails } = await askSupport(14);
+  const reservation = (await getReservation(pool, publicId))!;
+  assert.deepEqual(reservation.support, { status: "requested", classCents: 20000, cantonCents: 30000, fullPriceCents: 50000 });
+  assert.equal(await getInvoice(pool, reservation.id), null);
+  assert.equal((await getPayment(pool, reservation.id))?.status, "open");
+  const [farm, school] = ["ferme@example.com", "ecole@example.com"].map((to) => mails.find((mail) => mail.to === to)!);
+  assert.match(farm.subject, /soutien demandé/);
+  assert.match(farm.text, new RegExp(`/admin/reservations/${publicId}`));
+  assert.match(school.text, /La ferme examine votre demande/);
+  assert.doesNotMatch(school.text, /déjà payée/);
+  assert.deepEqual(school.attachments?.map((file) => file.filename), ["reservation.ics"]);
+
+  const todo = await listReservations(pool, "todo", "", NOW);
+  assert.deepEqual(todo.lines.map((line) => [line.publicId, line.isSupportPending]), [[publicId, true]]);
+  await assert.rejects(correctGroup(pool, publicId, { children: 15, adults: 3, basePriceCents: null, lines: [] }, NOW), refused(/soutien/));
+  // The programme starts with the welcome, then the chosen activities
+  const { texts } = await supportOf(publicId);
+  assert.match(texts.programme, /^Accueil.*\nAnimaux de la ferme\nPoneys, chevaux et âne$/);
+});
+
+test("accepting the support issues the reduced invoice, refusing it the full one", async () => {
+  const { publicId } = await askSupport(25);
+  const amounts = async (): Promise<number[]> => {
+    const { id, priceCents } = (await getReservation(pool, publicId))!;
+    return [priceCents, (await getPayment(pool, id))!.amountCents, (await invoiceOf(publicId)).amountCents];
+  };
+  await decideSupport(pool, publicId, true, NOW);
+  assert.deepEqual(await amounts(), [25000, 25000, 25000]);
+  await assert.rejects(decideSupport(pool, publicId, true, NOW), refused(/déjà enregistrée/));
+  // The farm changes its mind: 25 pupils at the usual price
+  await decideSupport(pool, publicId, false, NOW);
+  assert.deepEqual(await amounts(), [62500, 62500, 62500]);
+  assert.equal((await invoiceOf(publicId)).replacesNumber, "2027-0001");
+  await decideSupport(pool, publicId, true, NOW);
+  await markPaidOnSite(pool, (await getPayment(pool, (await getReservation(pool, publicId))!.id))!.id);
+  await assert.rejects(decideSupport(pool, publicId, false, NOW), refused(/déjà payée/));
+});
+
+test("the preparation sheet leaves once, and again after a failure", async () => {
+  const { publicId } = await askSupport(14);
+  await decideSupport(pool, publicId, true, NOW);
+  assert.deepEqual(await sendSchoolSheets(pool, async () => { throw new Error("down"); }, NOW), { sent: 0, failed: 1 });
+  // A sheet that did not leave is not kept
+  assert.deepEqual(await kindsOf(publicId), []);
+  const mails: Mail[] = [];
+  const send = async (mail: Mail): Promise<void> => void mails.push(mail);
+  await Promise.all([sendSchoolSheets(pool, send, NOW), sendSchoolSheets(pool, send, NOW)]);
+  assert.equal(mails.length, 1);
+  assert.deepEqual(mails[0].attachments?.map((file) => file.filename), ["reservation.ics", "facture-2027-0001.pdf", `preparation-${SCHOOL_DAY}.pdf`]);
+  assert.deepEqual(await kindsOf(publicId), ["preparation"]);
+  // The copy is the file that was sent
+  const [{ id }]: SchoolDocument[] = await listDocuments(pool, (await getReservation(pool, publicId))!.id);
+  assert.deepEqual((await getDocument(pool, publicId, id))?.data, mails[0].attachments![2].content);
+  assert.equal(await getDocument(pool, "00000000-0000-0000-0000-000000000000", id), null);
+});
+
+test("the statement leaves the day after the visit at 8:00", async () => {
+  // The clock changes on Sunday 28 March 2027, but a visit on Friday 26 leaves on Saturday, still in winter time
+  for (const [date, before, after] of [
+    [SCHOOL_DAY, "2027-01-29T06:59:59Z", "2027-01-29T07:00:00Z"],
+    ["2027-03-26", "2027-03-27T06:59:59Z", "2027-03-27T07:00:00Z"],
+    ["2027-03-30", "2027-03-31T05:59:59Z", "2027-03-31T06:00:00Z"],
+  ]) {
+    const { publicId } = await askSupport(14, { date });
+    await decideSupport(pool, publicId, true, NOW);
+    const mails: Mail[] = [];
+    const run = (at: string) => sendSchoolSheets(pool, async (mail) => void mails.push(mail), new Date(at));
+    await sendSchoolSheets(pool, async () => {}, NOW);
+    await run(before);
+    assert.equal(mails.length, 0, date);
+    await Promise.all([run(after), run(after)]);
+    await run(after);
+    assert.deepEqual(mails.map((mail) => mail.attachments?.map((file) => file.filename)), [[`decompte-${date}.pdf`]]);
+    assert.deepEqual(await kindsOf(publicId), ["statement", "preparation"]);
+  }
+});
+
+test("only a confirmed visit with an accepted support gets a statement", async () => {
+  const late = new Date("2027-02-10T10:00:00Z");
+  const count = async (): Promise<number> => {
+    let sheets: number = 0;
+    await sendSchoolSheets(pool, async (mail) => { if (/Décompte/.test(mail.subject)) sheets += 1; }, late);
+    return sheets;
+  };
+  const { publicId } = await askSupport(14);
+  assert.equal(await count(), 0);
+  await decideSupport(pool, publicId, false, NOW);
+  assert.equal(await count(), 0);
+  await decideSupport(pool, publicId, true, NOW);
+  await postponeByFarm(pool, publicId, NOW);
+  assert.equal(await count(), 0);
+  await moveByAdmin(pool, publicId, "2027-02-04", 540, false, NOW);
+  assert.equal(await count(), 1);
+  // A visit that takes place again needs a new statement
+  await moveByAdmin(pool, publicId, "2027-02-11", 540, false, late);
+  assert.equal((await supportOf(publicId)).isStatementSent, false);
+  await cancelReservation(pool, publicId);
+  await pool.query("UPDATE reservations SET date = '2027-02-04'");
+  assert.equal(await count(), 0);
+});
+
+test("the farm is reminded once of a request without an answer", async () => {
+  await askSupport(14);
+  const mails: string[] = [];
+  const run = (days: number) => sendSchoolSheets(pool, async (mail) => void mails.push(mail.to), new Date(NOW.getTime() + days * 86_400_000));
+  await run(2.9);
+  assert.deepEqual(mails, []);
+  await Promise.all([run(3), run(3)]);
+  await run(10);
+  assert.deepEqual(mails, ["ferme@example.com"]);
+});
+
+test("a correction keeps the price of the support", async () => {
+  const { publicId } = await askSupport(14);
+  await decideSupport(pool, publicId, true, NOW);
+  await correctGroup(pool, publicId, { children: 25, adults: 3, basePriceCents: null, lines: [{ label: "Collation", amountCents: 5000 }] }, NOW);
+  assert.equal((await invoiceOf(publicId)).amountCents, 30000);
+  const { classCents, fullPriceCents, cantonCents } = await supportOf(publicId);
+  assert.deepEqual([classCents, fullPriceCents, cantonCents], [25000, 62500, 30000]);
+  // The snack stays when the support is withdrawn
+  await decideSupport(pool, publicId, false, NOW);
+  assert.equal((await invoiceOf(publicId)).amountCents, 67500);
+});
+
+test("a change corrects the last sheet of the visit", async () => {
+  const { publicId } = await askSupport(14);
+  const outdated = async (at: string): Promise<string | null> =>
+    findOutdatedSheet(await supportOf(publicId), (await getReservation(pool, publicId))!, new Date(at));
+  assert.equal(await outdated("2027-01-20T10:00:00Z"), null);
+  await decideSupport(pool, publicId, true, NOW);
+  assert.equal(await outdated("2027-01-28T17:00:00Z"), "preparation");
+  // The statement of 8:00 will already be right
+  assert.equal(await outdated("2027-01-29T06:00:00Z"), null);
+  await sendSchoolSheets(pool, async () => {}, new Date("2027-01-29T07:00:00Z"));
+  assert.equal(await outdated("2027-01-29T10:00:00Z"), "statement");
+  await sendStatement(pool, (await getReservation(pool, publicId))!, async () => {}, new Date("2027-01-29T10:00:00Z"));
+  assert.deepEqual(await kindsOf(publicId), ["statement", "statement replaced"]);
+});
+
+test("a request without an answer counts as unpaid, and its cancellation closes the payment", async () => {
+  const dates: string[] = ["2027-02-02", "2027-02-03", "2027-02-04", "2027-02-05", "2027-02-09"];
+  const publicIds: string[] = [];
+  for (const date of dates) publicIds.push((await askSupport(14, { date })).publicId);
+  await assert.rejects(askSupport(14, { date: "2027-02-10" }), { code: "too_many_unpaid" });
+  const { id } = (await getReservation(pool, publicIds[0]))!;
+  await cancelReservation(pool, publicIds[0]);
+  assert.equal((await getPayment(pool, id))?.status, "canceled");
+  await assert.rejects(decideSupport(pool, publicIds[0], true, NOW), { code: "move_not_allowed" });
+  await askSupport(14, { date: "2027-02-10" });
+});
+
+test("the confirmation of a request that failed is sent again", async () => {
+  const { publicId } = await askSupport(14);
+  await pool.query("UPDATE reservations SET confirmation_sent_at = NULL, farm_notified_at = NULL WHERE public_id = ?", [publicId]);
+  const mails: Mail[] = [];
+  await processPendingPayments(pool, {} as PaymentProvider, async (mail) => void mails.push(mail), NOW);
+  assert.equal(mails.length, 2);
+});
+
+test("the support is only offered to schools, for the lengths with an amount", async () => {
+  // Half a day has no amount for the canton yet
+  const half = await askSupport(14, { durationMinutes: 180 });
+  assert.equal((await getReservation(pool, half.publicId))?.support, null);
+  assert.equal((await invoiceOf(half.publicId)).amountCents, 30000);
+  const childcare = await askSupport(14, { slug: "garderie", durationMinutes: 120, date: "2027-02-03" });
+  assert.equal((await getReservation(pool, childcare.publicId))?.support, null);
+
+  const rates = await getSupportRates(pool);
+  const texts = await getSheetDefaults(pool);
+  await assert.rejects(saveSupportSettings(pool, { ...rates, half: { pupilCents: 500, cantonCents: NaN } }, texts), AdminError);
+  await saveSupportSettings(pool, { ...rates, half: { pupilCents: 500, cantonCents: 20000 } }, texts);
+  try {
+    const { publicId } = await askSupport(14, { durationMinutes: 180, date: "2027-02-04" });
+    const { classCents, cantonCents } = await supportOf(publicId);
+    assert.deepEqual([classCents, cantonCents], [10000, 20000]);
+  } finally {
+    await saveSupportSettings(pool, rates, texts);
+  }
+});
+
+test("a visit typed by the farm is accepted at once, and can be printed without an address", async () => {
+  const { school, childcare } = await openSchools();
+  const booking: ManualBooking = {
+    activityId: school, date: SCHOOL_DAY, startMinute: 540, durationMinutes: 300, party: pupils(14), group: SCHOOL,
+    contact: { name: "Test", email: "", phone: "0791234567", comment: "" }, priceCents: null, isPaid: false, allowClose: false, hasSupport: true,
+  };
+  await assert.rejects(createByAdmin(pool, { ...booking, durationMinutes: 180 }, NOW), refused(/part du canton/));
+  await assert.rejects(createByAdmin(pool, { ...booking, activityId: childcare, durationMinutes: 120 }, NOW), refused(/que les excursions scolaires/));
+  const publicId: string = await createByAdmin(pool, booking, NOW);
+  assert.equal((await invoiceOf(publicId)).amountCents, 20000);
+  assert.equal((await supportOf(publicId)).status, "accepted");
+  assert.equal((await supportOf(publicId)).texts.programme, (await getSheetDefaults(pool)).welcome);
+  const detailed: string = await createByAdmin(pool, { ...booking, date: "2027-02-04", programme: "Accueil\nAlpagas" }, NOW);
+  assert.equal((await supportOf(detailed)).texts.programme, "Accueil\nAlpagas");
+  await cancelReservation(pool, detailed);
+  let count: number = 0;
+  await sendSchoolSheets(pool, async () => { count += 1; }, NOW);
+  assert.equal(count, 0);
+  assert.deepEqual(await kindsOf(publicId), ["preparation"]);
+});
+
+test("texts, signed sheets and old documents follow their rules", async () => {
+  const { publicId } = await askSupport(14);
+  const file = { mime: "application/pdf", data: Buffer.from("%PDF-signed") };
+  await assert.rejects(addSignedDocument(pool, publicId, file, NOW), AdminError);
+  await decideSupport(pool, publicId, true, NOW);
+  const { texts } = await supportOf(publicId);
+  await saveVisitTexts(pool, publicId, { ...texts, theme: "Les oiseaux" });
+  assert.equal((await supportOf(publicId)).texts.theme, "Les oiseaux");
+
+  await sendSchoolSheets(pool, async () => {}, NOW);
+  await addSignedDocument(pool, publicId, file, NOW);
+  const { id } = (await getReservation(pool, publicId))!;
+  const [signed, sent]: SchoolDocument[] = await listDocuments(pool, id);
+  // A sheet sent by the site can never be deleted by hand
+  await assert.rejects(removeSignedDocument(pool, publicId, sent.id), AdminError);
+  await removeSignedDocument(pool, publicId, signed.id);
+  assert.deepEqual(await kindsOf(publicId), ["preparation"]);
+
+  assert.equal((await deleteExpiredData(pool, new Date("2037-01-28T10:00:00Z"))).documents, 0);
+  assert.equal((await deleteExpiredData(pool, new Date("2037-01-29T10:00:00Z"))).documents, 1);
 });
 
 test("a ride needs one adult per child, except the one held by the farm", async () => {

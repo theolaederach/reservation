@@ -14,15 +14,15 @@ export const STATUS_LABELS: Record<ReservationStatus, string> = {
  * Choose the label and the colour of a reservation in a list.
  *
  * Args :
- * line (object): status, date and payment of the reservation, and the last day to pay its invoice.
+ * line (object): status, date and payment of the reservation, the last day to pay its invoice, and a support to decide.
  * today (string): local date as "YYYY-MM-DD".
  *
  * Return :
  * The label and the meaning of its colour ({ label: string; tone: Tone })
  */
 export function describeState(
-  { status, date, payment, invoiceDueOn = null }:
-    Pick<ReservationLine, "status" | "date" | "payment"> & Partial<Pick<ReservationLine, "invoiceDueOn">>,
+  { status, date, payment, invoiceDueOn = null, isSupportPending = false }:
+    Pick<ReservationLine, "status" | "date" | "payment"> & Partial<Pick<ReservationLine, "invoiceDueOn" | "isSupportPending">>,
   today: string,
 ): { label: string; tone: Tone } {
   const isOverdue: boolean = payment?.status === "open" && invoiceDueOn !== null && invoiceDueOn < today;
@@ -32,6 +32,7 @@ export function describeState(
   if (status === "awaiting_payment") return { label: STATUS_LABELS.awaiting_payment, tone: "waiting" };
   // Only a payment received for a slot that was already freed brings such a line here
   if (status !== "confirmed") return { label: "Payée sans créneau", tone: "action" };
+  if (isSupportPending) return { label: "Soutien à décider", tone: "action" };
   const isPast: boolean = date < today;
   // Money still expected at the farm matters more than the date
   if (payment?.status === "open") return { label: isPast ? "Passée, non payée" : "À venir, non payée", tone: "waiting" };

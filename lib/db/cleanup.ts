@@ -9,7 +9,10 @@ const UNPAID_KEPT_DAYS = 30;
 // After the activity. The privacy policy shows this value
 export const COMMENT_KEPT_MONTHS = 12;
 
-export type CleanupResult = { sessions: number; codes: number; reservations: number; vouchers: number; comments: number };
+// After the visit, like the invoices. The privacy policy shows this value
+export const DOCUMENT_KEPT_YEARS = 10;
+
+export type CleanupResult = { sessions: number; codes: number; reservations: number; vouchers: number; comments: number; documents: number };
 
 /**
  * Delete the reservations that were never paid, with their failed payments.
@@ -99,7 +102,7 @@ async function eraseOldComments(pool: Pool, now: Date): Promise<number> {
 }
 
 /**
- * Delete expired sessions, old login codes and attempts, unpaid reservations, unpaid vouchers and old comments. Safe to repeat.
+ * Delete expired sessions, old login codes and attempts, unpaid reservations, unpaid vouchers, old comments and old school sheets. Safe to repeat.
  *
  * Args :
  * pool (Pool): database pool.
@@ -119,5 +122,12 @@ export async function deleteExpiredData(pool: Pool, now: Date = new Date()): Pro
   const reservations: number = await deleteUnpaidReservations(pool, now);
   const vouchers: number = await deleteUnpaidVouchers(pool, now);
   const comments: number = await eraseOldComments(pool, now);
-  return { sessions: sessions.affectedRows, codes: codes.affectedRows, reservations, vouchers, comments };
+  const [documents] = await pool.query<ResultSetHeader>(
+    `DELETE d FROM school_documents d JOIN reservations r ON r.id = d.reservation_id
+     WHERE r.date < ? - INTERVAL ${DOCUMENT_KEPT_YEARS} YEAR`,
+    [farmToday(now)],
+  );
+  return {
+    sessions: sessions.affectedRows, codes: codes.affectedRows, reservations, vouchers, comments, documents: documents.affectedRows,
+  };
 }

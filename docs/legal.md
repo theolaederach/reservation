@@ -1,6 +1,6 @@
 # Terms and privacy policy
 
-The farm accepted the texts on 30 December 2026. They are published on `/conditions` and live in `lib/legal.ts`. Change `LEGAL_UPDATED_ON` with every edit. They are not legal advice.
+The farm accepted the texts on 30 December 2026. The lines about the support of L'école à la ferme were added on 2 January 2027 and still need its agreement. They are published on `/conditions` and live in `lib/legal.ts`. Change `LEGAL_UPDATED_ON` with every edit. They are not legal advice.
 
 ## Points left open
 

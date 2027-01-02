@@ -14,6 +14,7 @@ import { mollie } from "@/lib/payments/mollie";
 import { processPendingPayments } from "@/lib/payments/payments";
 import { farmToday } from "@/lib/booking/time";
 import { forgetCandidateVisitors } from "@/lib/stages/applications";
+import { sendSchoolSheets } from "@/lib/school/schedule";
 import { deleteExpiredApplications } from "@/lib/stages/retention";
 import type { Erasure } from "@/lib/stages/retention";
 
@@ -53,15 +54,16 @@ export async function GET(request: NextRequest): Promise<Response> {
     const payments = await processPendingPayments(getPool(), mollie, sendMail);
     const reminders = await sendReminders(getPool(), sendMail);
     const invoices = await sendInvoiceReminders(getPool(), sendMail);
+    const sheets = await sendSchoolSheets(getPool(), sendMail);
     await forgetVisitors(getPool());
     const deleted = await deleteExpiredData(getPool());
     const calendar = await syncFarmCalendar();
     // Last, because confirmations and reminders matter more
     const newsletters = await sendNewsletters(getPool(), sendMail, readDailyLimit(process.env));
     const internships: Erasure = await cleanInternships();
-    const failed: number = internships.failed + payments.failed + reminders.failed + invoices.failed + (calendar?.failed ?? 0) + newsletters.failed;
+    const failed: number = internships.failed + payments.failed + reminders.failed + invoices.failed + sheets.failed + (calendar?.failed ?? 0) + newsletters.failed;
     // An error status makes the scheduler report the problem
-    return Response.json({ payments, reminders, invoices, deleted, calendar, newsletters, internships }, { status: failed > 0 ? 500 : 200 });
+    return Response.json({ payments, reminders, invoices, sheets, deleted, calendar, newsletters, internships }, { status: failed > 0 ? 500 : 200 });
   } catch (error) {
     logger.error("Recurring task failed", { error });
     return Response.json({ error: "server_error" }, { status: 500 });

@@ -42,6 +42,10 @@
 - [ ] Schools: confirm the free cancellation until 7 days before, and what a late cancellation costs
 - [ ] Schools: choose the minimum age for the alpacas. The main site says 6, 7 or 8 years depending on the page
 - [ ] Schools: confirm the conditions of the PER offer. The page of the main site mentions 7 classes
+- [ ] Schools: ask how much the canton pays for half a day, then type it in the settings. Until then, the support is only offered for a day
+- [ ] Schools: get the official logo of L'école à la ferme and the right to use it, then save it as `assets/school/logo.png`
+- [ ] Schools: have the farm accept the lines added to `/conditions` about the support of L'école à la ferme
+- [ ] Schools: have the canton accept the recreated sheets, and check the text about bad weather with the farm
 - [ ] Print a voucher on both sides with the farm's printer, and check the texts of the back with the farm
 - [ ] Print the invitations on both sides, cut a sheet, and check the texts and the gallery in `/admin/invitations` with the farm
 

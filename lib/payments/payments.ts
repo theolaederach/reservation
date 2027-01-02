@@ -364,7 +364,9 @@ export async function processPendingPayments(
     `SELECT r.public_id FROM reservations r
      WHERE r.status = 'confirmed'
        AND ((r.voucher_id IS NOT NULL AND r.voucher_cents = r.price_cents)
-         OR (r.terms_accepted_at IS NOT NULL AND EXISTS (SELECT 1 FROM invoices i WHERE i.reservation_id = r.id)))
+         OR (r.terms_accepted_at IS NOT NULL
+           AND (EXISTS (SELECT 1 FROM invoices i WHERE i.reservation_id = r.id)
+             OR EXISTS (SELECT 1 FROM school_supports s WHERE s.reservation_id = r.id))))
        AND (r.confirmation_sent_at IS NULL OR (? AND r.farm_notified_at IS NULL))`,
     [notifiesFarm],
   );

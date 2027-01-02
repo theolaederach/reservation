@@ -29,7 +29,12 @@ export type CheckoutActions = {
 };
 
 /** Organisation that books. The other customers have none. */
-export type CheckoutGroup = { audience: Audience; details: GroupDetails | null };
+export type CheckoutGroup = {
+  audience: Audience;
+  details: GroupDetails | null;
+  // Full price and price with the support, null when the support is not offered
+  support?: { fullCents: number; classCents: number; isWanted: boolean } | null;
+};
 
 export type CheckoutTexts = {
   commentHelp: string;
@@ -74,7 +79,7 @@ function ContactForm({
       if (Object.keys(next.errors).length === 0 && !next.message) onSubmitted();
       return next;
     },
-    { errors: {}, message: "", values: { ...initial, group: group.details ?? EMPTY_GROUP, newsletter: false, terms: false } },
+    { errors: {}, message: "", values: { ...initial, group: group.details ?? EMPTY_GROUP, support: group.support?.isWanted ?? false, newsletter: false, terms: false } },
   );
   const [hasAccepted, setHasAccepted] = useState<boolean>(false);
   const steps: Step[] = [
@@ -120,6 +125,18 @@ function ContactForm({
     >
       <h2 className="text-2xl font-semibold">Vos coordonnées</h2>
       {isInvoiced(group.audience) && <GroupFields audience={group.audience} values={values.group} errors={errors} />}
+      {group.support && (
+        <label className="flex gap-3 rounded-md border border-bark p-4">
+          <input type="checkbox" name="support" defaultChecked={values.support} className="mt-0.5 size-5 shrink-0 accent-bark" />
+          <span>
+            <strong>Sortie dans le cadre du PER, avec le soutien de L&apos;école à la ferme</strong>
+            <span className="mt-1 block text-sm">
+              {formatPrice(group.support.classCents)} pour la classe au lieu de {formatPrice(group.support.fullCents)}, si la ferme accepte votre
+              demande. Vous recevez ensuite la facture et la feuille de préparation par courriel.
+            </span>
+          </span>
+        </label>
+      )}
       <Field id="name" label={isInvoiced(group.audience) ? "Personne responsable : prénom et nom" : "Prénom et nom"} error={errors.name}>
         <input id="name" name="name" autoComplete="name" maxLength={120} defaultValue={values.name} className={INPUT_STYLE} {...errorProps("name")} />
       </Field>

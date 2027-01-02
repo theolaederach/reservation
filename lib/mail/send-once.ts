@@ -5,7 +5,7 @@ import type { Pool, ResultSetHeader } from "mysql2/promise";
  *
  * Args :
  * pool (Pool): database pool.
- * id (number): reservation, voucher or invoice concerned by the email.
+ * id (number): reservation, voucher, invoice or school support concerned by the email.
  * column (string): column that records the sending.
  * send (function): sends the email.
  * table (string): table of the row, reservations by default.
@@ -16,9 +16,9 @@ import type { Pool, ResultSetHeader } from "mysql2/promise";
 export async function sendOnce(
   pool: Pool,
   id: number,
-  column: "confirmation_sent_at" | "farm_notified_at" | "reminder_sent_at" | "farm_alerted_at",
+  column: "confirmation_sent_at" | "farm_notified_at" | "reminder_sent_at" | "farm_alerted_at" | "preparation_sent_at" | "statement_sent_at",
   send: () => Promise<void>,
-  table: "reservations" | "vouchers" | "invoices" = "reservations",
+  table: "reservations" | "vouchers" | "invoices" | "school_supports" = "reservations",
 ): Promise<void> {
   const [claimed] = await pool.query<ResultSetHeader>(
     `UPDATE ${table} SET ${column} = UTC_TIMESTAMP() WHERE id = ? AND ${column} IS NULL`,

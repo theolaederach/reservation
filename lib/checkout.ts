@@ -18,7 +18,7 @@ import { getCurrentCustomer, startSession } from "./session-cookie";
 export type ContactState = {
   errors: ContactErrors & GroupErrors & { terms?: string };
   message: string;
-  values: ContactFields & { group: GroupDetails; newsletter: boolean; terms: boolean };
+  values: ContactFields & { group: GroupDetails; support: boolean; newsletter: boolean; terms: boolean };
 };
 
 export type CodeState = {
@@ -30,7 +30,7 @@ export type CodeState = {
 export type CheckoutItem = {
   // Address already saved, null before the first step
   email: string | null;
-  save: (contact: ContactFields, wantsNewsletter: boolean, group: GroupDetails | null) => Promise<void>;
+  save: (contact: ContactFields, wantsNewsletter: boolean, group: GroupDetails | null, wantsSupport: boolean) => Promise<void>;
   // Links the item to the customer who owns the address, and returns their identifier
   attach: (email: string) => Promise<number>;
 };
@@ -120,7 +120,8 @@ export async function processContact(
   const terms: boolean = form.get("terms") === "on";
   const newsletter: boolean = form.get("newsletter") === "on";
   const group: GroupDetails = isInvoiced(audience) ? readGroup(form) : EMPTY_GROUP;
-  const values = { ...contact, group, terms, newsletter };
+  const support: boolean = audience === "school" && form.get("support") === "on";
+  const values = { ...contact, group, support, terms, newsletter };
   const errors: ContactState["errors"] = {
     ...validateContact(contact), ...(isInvoiced(audience) && validateGroup(group, audience)),
   };
@@ -136,13 +137,13 @@ export async function processContact(
     const customer: Customer | null = await getCurrentCustomer();
 
     if (customer?.email === contact.email) {
-      await item.save(contact, newsletter, isInvoiced(audience) ? group : null);
+      await item.save(contact, newsletter, isInvoiced(audience) ? group : null, support);
       await item.attach(contact.email);
     } else {
       const result: CodeRequestResult = await sendCode(contact.email);
       if (result === "too_many" || result === "visitor_limit") return { errors: {}, message: CODE_MESSAGES[result], values };
       // "too_soon" means a code was sent less than a minute ago and still works
-      await item.save(contact, newsletter, isInvoiced(audience) ? group : null);
+      await item.save(contact, newsletter, isInvoiced(audience) ? group : null, support);
     }
   } catch (error) {
     if (error instanceof BookingError) return { errors: {}, message: expiredMessage, values };

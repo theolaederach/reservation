@@ -2,6 +2,7 @@ import { describeGroupParty, isInvoiced } from "@/lib/booking/groups";
 import { GIFTS } from "@/lib/booking/programmes";
 import { getDueCents } from "@/lib/booking/reservations";
 import type { Reservation } from "@/lib/booking/reservations";
+import { describeSupport } from "@/lib/school/rates";
 import type { AgeBand } from "@/lib/content/activities";
 import { formatDate, formatPrice, formatTime } from "@/lib/format";
 
@@ -42,6 +43,8 @@ export function ReservationSummary({ reservation, ageBands }: { reservation: Res
   } else {
     rows.push(["Total", formatPrice(reservation.priceCents)]);
   }
+  const support: [string, string] | null = describeSupport(reservation.support);
+  if (support) rows.push(support);
 
   return (
     <dl className="divide-y divide-bark/20">

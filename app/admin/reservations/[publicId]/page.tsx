@@ -10,6 +10,7 @@ import { markArrived, undoArrival } from "@/app/admin/ticket-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Checkbox, Field, INPUT_STYLE } from "@/components/admin/fields";
+import { SchoolCard } from "@/components/admin/school-card";
 import { ReservationSummary } from "@/components/reservation-summary";
 import { describePayment, describeState } from "@/lib/admin/labels";
 import { getPayment, listEquivalentFormulas } from "@/lib/admin/reservations";
@@ -25,6 +26,10 @@ import { getPool } from "@/lib/db/pool";
 import { formatDate, formatDuration, formatInstant, formatPrice, formatTimeInput } from "@/lib/format";
 import { getExtraLines, getInvoice } from "@/lib/invoices/invoices";
 import type { Invoice, InvoiceLine } from "@/lib/invoices/invoices";
+import { listDocuments } from "@/lib/school/documents";
+import type { SchoolDocument } from "@/lib/school/documents";
+import { getSupport } from "@/lib/school/support";
+import type { Support } from "@/lib/school/support";
 import { hasTicket } from "@/lib/tickets/code";
 
 export const instant = false;
@@ -52,7 +57,10 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
   const today: string = farmToday(new Date());
   const isInvoiceOpen: boolean = invoice?.status === "issued" && payment?.status === "open";
   const extraLines: InvoiceLine[] = await getExtraLines(getPool(), reservation.id);
-  const state = describeState({ status, date: reservation.date, payment, invoiceDueOn: invoice?.dueOn ?? null }, today);
+  const support: Support | null = reservation.support && await getSupport(getPool(), reservation.id);
+  const documents: SchoolDocument[] = support ? await listDocuments(getPool(), reservation.id) : [];
+  const isSupportPending: boolean = support?.status === "requested";
+  const state = describeState({ status, date: reservation.date, payment, invoiceDueOn: invoice?.dueOn ?? null, isSupportPending }, today);
   const { voucher } = reservation;
   const ban: Ban | null = contact ? await findBan(getPool(), contact) : null;
   const formulas: EquivalentFormula[] = isActive ? await listEquivalentFormulas(getPool(), reservation) : [];
@@ -93,6 +101,16 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
           )}
         </Card>
         <div className="space-y-6">
+          {support && (
+            <SchoolCard
+              publicId={publicId}
+              support={support}
+              documents={documents}
+              isConfirmed={status === "confirmed"}
+              isOver={today >= reservation.date}
+              canDecide={payment?.status === "open"}
+            />
+          )}
           {hasTicket(reservation) && (
             <Card title="Billet et arrivée">
               <div className="space-y-4">
@@ -139,7 +157,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
                 </div>
                 <fieldset className="space-y-2">
                   <legend className="font-bold">Lignes supplémentaires</legend>
-                  <p className="text-sm">Par exemple une collation, ou un montant négatif pour l&apos;offre spéciale PER. Videz une ligne pour la retirer.</p>
+                  <p className="text-sm">Par exemple une collation, ou un montant négatif pour un rabais. Le soutien de L&apos;école à la ferme se règle dans sa propre carte, pas ici. Videz une ligne pour la retirer.</p>
                   {Array.from({ length: Math.min(10, extraLines.length + 3) }, (_, index) => (
                     <div key={index} className="grid grid-cols-[1fr_7rem] gap-2">
                       <input name="lineLabel" aria-label={`Libellé de la ligne ${index + 1}`} maxLength={120} defaultValue={extraLines[index]?.label} className={INPUT_STYLE} />
@@ -157,7 +175,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
               </AdminForm>
             </Card>
           )}
-          {payment?.status === "open" && !payment.providerId && !invoice && isActive && (
+          {payment?.status === "open" && !payment.providerId && !invoice && !isSupportPending && isActive && (
             <Card title="Paiement sur place">
               <AdminForm action={confirmOnSitePayment.bind(null, payment.id)} submitLabel="Marquer comme payé" />
             </Card>
@@ -236,7 +254,7 @@ export default async function AdminReservationPage({ params }: PageProps<"/admin
                   </div>
                 )}
                 <div className="space-y-2">
-                  <p className="text-sm">{isInvoiceOpen ? "Annulation définitive. Elle est gratuite jusqu'à 7 jours avant la visite." : "Annulation définitive, sans remboursement."}</p>
+                  <p className="text-sm">{isInvoiceOpen || isSupportPending ? "Annulation définitive. Elle est gratuite jusqu'à 7 jours avant la visite." : "Annulation définitive, sans remboursement."}</p>
                   <AdminForm action={cancelByAdmin.bind(null, publicId)} submitLabel="Annuler définitivement" confirmation="Annuler définitivement, sans remboursement ?" isDiscreet>
                     {isInvoiceOpen && <Checkbox name="keepsInvoice">La facture reste due{today > addDays(reservation.date, -7) ? " (moins de 7 jours avant la visite)" : ""}</Checkbox>}
                     {voucher && <Checkbox name="returnsVoucher" isChecked>Rendre le bon utilisable</Checkbox>}

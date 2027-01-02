@@ -206,6 +206,8 @@ export async function issueInvoice(connection: PoolConnection, publicId: string,
 /**
  * Confirm the hold of a school or a childcare group, with its invoice and the payment to receive.
  *
+ * When the school asks for a support, the invoice waits for the answer of the farm, which decides the price.
+ *
  * Args :
  * pool (Pool): database pool.
  * publicId (string): public identifier of the reservation.
@@ -230,9 +232,10 @@ export async function confirmWithInvoice(
     // Without a payment, only this limit stops someone from blocking the whole calendar
     await connection.query("SELECT id FROM users WHERE id = ? FOR UPDATE", [reservation.user_id]);
     const [unpaid] = await connection.query<RowDataPacket[]>(
-      `SELECT COUNT(*) AS total FROM reservations r JOIN invoices i ON i.reservation_id = r.id AND i.status = 'issued'
-       JOIN payments p ON p.reservation_id = r.id AND p.status = 'open'
-       WHERE r.user_id = ? AND r.status = 'confirmed' AND r.date >= ?`,
+      `SELECT COUNT(*) AS total FROM reservations r JOIN payments p ON p.reservation_id = r.id AND p.status = 'open'
+       WHERE r.user_id = ? AND r.status = 'confirmed' AND r.date >= ?
+         AND (EXISTS (SELECT 1 FROM invoices i WHERE i.reservation_id = r.id AND i.status = 'issued')
+           OR EXISTS (SELECT 1 FROM school_supports s WHERE s.reservation_id = r.id AND s.status = 'requested'))`,
       [reservation.user_id, farmToday(now)],
     );
     if (unpaid[0].total >= MAX_UNPAID_BOOKINGS) throw new BookingError("too_many_unpaid");
@@ -243,7 +246,10 @@ export async function confirmWithInvoice(
        VALUES (?, NULL, 'open', ?, FALSE, ?, ?)`,
       [reservation.id, reservation.price_cents, now, now],
     );
-    await issueInvoice(connection, publicId, now);
+    const [requests] = await connection.query<RowDataPacket[]>(
+      "SELECT id FROM school_supports WHERE reservation_id = ? AND status = 'requested'", [reservation.id],
+    );
+    if (!requests[0]) await issueInvoice(connection, publicId, now);
   });
 }
 
@@ -283,7 +289,17 @@ export async function refreshInvoice(
  */
 export async function cancelInvoice(connection: PoolConnection, reservationId: number): Promise<void> {
   const invoice: Invoice | null = await getInvoice(connection, reservationId);
-  if (invoice?.status !== "issued") return;
+  if (!invoice) {
+    // A school that waits for the answer about its support has a payment to receive, but no invoice yet
+    await connection.query(
+      `UPDATE payments p JOIN school_supports s ON s.reservation_id = p.reservation_id AND s.status = 'requested'
+       SET p.status = 'canceled', p.updated_at = UTC_TIMESTAMP()
+       WHERE p.reservation_id = ? AND p.mollie_id IS NULL AND p.status = 'open'`,
+      [reservationId],
+    );
+    return;
+  }
+  if (invoice.status !== "issued") return;
   // A paid invoice stays: its money is handled by a refund
   const [result] = await connection.query<ResultSetHeader>(
     `UPDATE payments SET status = 'canceled', updated_at = UTC_TIMESTAMP()

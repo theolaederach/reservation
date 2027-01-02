@@ -17,6 +17,8 @@ import { farmToday, isValidDate } from "../booking/time.ts";
 import { withTransaction } from "../db/pool.ts";
 import { cancelInvoice, getExtraLines, issueInvoice, refreshInvoice } from "../invoices/invoices.ts";
 import type { InvoiceLine } from "../invoices/invoices.ts";
+import { getSupportRates, quoteSupport, saveSupport } from "../school/rates.ts";
+import type { SupportQuote } from "../school/rates.ts";
 import { logger } from "../logger.ts";
 import { AdminError } from "./forms.ts";
 import { locatePage, PAGE_SIZE } from "./pages.ts";
@@ -51,6 +53,8 @@ export type ReservationLine = {
   audience: Audience;
   // Last day to pay the current invoice, null when there is none
   invoiceDueOn: string | null;
+  // True when a school waits for the answer about its support
+  isSupportPending: boolean;
   arrivedAt: Date | null;
 };
 
@@ -65,6 +69,10 @@ export type ManualBooking = {
   contact: ContactFields;
   // Required for a school or a childcare group
   group?: GroupDetails | null;
+  // True when "L'école à la ferme" supports this visit of a school
+  hasSupport?: boolean;
+  // Steps printed on the sheet of a supported visit, one per line. Empty for the usual text
+  programme?: string;
   priceCents: number | null;
   isPaid: boolean;
   allowClose: boolean;
@@ -124,10 +132,11 @@ export async function listReservations(
   // Abandoned bookings never show, unless they were paid
   const known: string = `(r.status NOT IN ('hold', 'released') OR ${orphan})`;
   const dueOn: string = "(SELECT MAX(i.due_on) FROM invoices i WHERE i.reservation_id = r.id AND i.status = 'issued')";
+  const pending: string = "(r.status = 'confirmed' AND EXISTS (SELECT 1 FROM school_supports s WHERE s.reservation_id = r.id AND s.status = 'requested'))";
   const views: Record<ListView, [string, unknown[]]> = {
     all: [known, []],
     upcoming: ["r.status IN ('confirmed', 'awaiting_payment') AND r.date >= ?", [today]],
-    todo: [`r.status = 'to_reschedule' OR ${orphan} OR (p.status = 'open' AND ${dueOn} < ?)`, [today]],
+    todo: [`r.status = 'to_reschedule' OR ${orphan} OR ${pending} OR (p.status = 'open' AND ${dueOn} < ?)`, [today]],
     past: ["r.status = 'confirmed' AND r.date < ?", [today]],
     cancelled: ["r.status = 'cancelled'", []],
   };
@@ -144,7 +153,7 @@ export async function listReservations(
   const total: number = counts[0].total;
   const { page, pageCount, offset } = locatePage(total, wantedPage);
   const [rows] = await db.query<RowDataPacket[]>(
-    `SELECT r.*, a.title, a.audience, g.organisation, ${dueOn} AS invoice_due_on, ${PAYMENT_COLUMNS} FROM reservations r
+    `SELECT r.*, a.title, a.audience, g.organisation, ${dueOn} AS invoice_due_on, ${pending} AS is_support_pending, ${PAYMENT_COLUMNS} FROM reservations r
      LEFT JOIN reservation_groups g ON g.reservation_id = r.id
      JOIN activities a ON a.id = r.activity_id ${PAYMENT_JOIN}
      WHERE ${condition} ORDER BY r.date ${order}, r.start_minute ${order}, r.id ${order} LIMIT ? OFFSET ?`,
@@ -155,6 +164,7 @@ export async function listReservations(
     endMinute: row.end_minute, name: [row.organisation, row.contact_name].filter(Boolean).join(", "), phone: row.contact_phone ?? "",
     people: row.babies + row.children + row.juniors + row.teens + row.adults, priceCents: row.price_cents,
     payment: toPayment(row), hasVoucher: row.voucher_id !== null, audience: row.audience, invoiceDueOn: row.invoice_due_on,
+    isSupportPending: Boolean(row.is_support_pending),
     arrivedAt: row.arrived_at === null ? null : new Date(`${row.arrived_at.replace(" ", "T")}Z`),
   }));
   return { lines, total, page, pageCount };
@@ -257,6 +267,8 @@ export async function moveByAdmin(
          calendar_sequence = calendar_sequence + 1, reschedule_until = NULL, reminder_sent_at = ? WHERE id = ?`,
       [date, date, start, end, getReminderAfterMove(date, start, now), reservation.id],
     );
+    // The visit will take place later, so its statement waits again
+    await connection.query("UPDATE school_supports SET statement_sent_at = NULL WHERE reservation_id = ?", [reservation.id]);
     // The last day to pay follows the visit
     await refreshInvoice(connection, reservation.id, publicId, now);
   });
@@ -356,13 +368,18 @@ export async function correctGroup(
     await connection.query("SELECT id FROM reservations WHERE public_id = ? FOR UPDATE", [publicId]);
     const reservation: Reservation | null = await getReservation(connection, publicId);
     if (!reservation?.group || !["confirmed", "to_reschedule"].includes(reservation.status)) throw new BookingError("move_not_allowed");
+    const { support } = reservation;
+    if (support?.status === "requested") throw new AdminError("Acceptez ou refusez d'abord le soutien demandé : il change le prix.");
 
     const previousLines: InvoiceLine[] = await getExtraLines(connection, reservation.id);
     const previousBase: number = reservation.priceCents - previousLines.reduce((total, line) => total + line.amountCents, 0);
     const durationMinutes: number = reservation.endMinute - reservation.startMinute;
     const isSameCount: boolean = children === reservation.party.children;
-    const usualCents: number | undefined = getQuotes(await getRates(connection, reservation.activityId), party)
+    const fullCents: number | undefined = getQuotes(await getRates(connection, reservation.activityId), party)
       .find((quote) => quote.durationMinutes === durationMinutes)?.priceCents;
+    const supported: SupportQuote | null = support && quoteSupport(await getSupportRates(connection), children, durationMinutes);
+    const isSupported: boolean = support?.status === "accepted";
+    const usualCents: number | undefined = isSupported ? supported?.classCents : fullCents;
     // The agreed price stays when only the lines or the adults change, even if the rates did
     const baseCents: number | undefined = basePriceCents ?? (isSameCount ? previousBase : usualCents);
     if (baseCents === undefined) throw new BookingError("no_rate");
@@ -378,6 +395,14 @@ export async function correctGroup(
     await connection.query("UPDATE reservations SET children = ?, adults = ?, price_cents = ? WHERE id = ?", [
       children, adults, totalCents, reservation.id,
     ]);
+    if (support) {
+      // Both prices follow the class, in case the farm changes its answer
+      const classCents: number = isSupported ? baseCents : (!isSameCount && supported?.classCents) || support.classCents;
+      const fullPriceCents: number = isSupported ? (!isSameCount && fullCents) || support.fullPriceCents : baseCents;
+      await connection.query("UPDATE school_supports SET class_cents = ?, full_price_cents = ? WHERE reservation_id = ?", [
+        classCents, fullPriceCents, reservation.id,
+      ]);
+    }
     if (!(await refreshInvoice(connection, reservation.id, publicId, now))) {
       throw new AdminError("Cette facture est déjà payée ou annulée, elle ne peut plus être corrigée.");
     }
@@ -514,7 +539,15 @@ export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Dat
       .find((quote) => quote.durationMinutes === durationMinutes)?.priceCents;
     // A family above the limit needs the agreement of the admin, then a price
     if (isShared && usualCents === undefined && !booking.allowOverflow) throw new BookingError("family_too_large");
-    const priceCents: number | undefined = booking.priceCents ?? usualCents;
+    const supported: SupportQuote | null = booking.hasSupport && activities[0]?.audience === "school"
+      ? quoteSupport(await getSupportRates(connection), party.children, durationMinutes)
+      : null;
+    if (booking.hasSupport && !supported) {
+      throw new AdminError(activities[0]?.audience === "school"
+        ? "Le soutien n'a pas de montant pour cette durée. Indiquez d'abord la part du canton dans les réglages."
+        : "L'école à la ferme ne soutient que les excursions scolaires. Décochez la case pour cette activité.");
+    }
+    const priceCents: number | undefined = booking.priceCents ?? supported?.classCents ?? usualCents;
     if (priceCents === undefined) throw new BookingError("no_rate");
     await lockDate(connection, date);
     const { start, end } = await checkPeriod(connection, {
@@ -551,6 +584,11 @@ export async function createByAdmin(pool: Pool, booking: ManualBooking, now: Dat
     );
     if (isGroup && booking.group) {
       await saveGroup(connection, inserted.insertId, booking.group);
+      if (supported) {
+        await saveSupport(connection, inserted.insertId, {
+          status: "accepted", classCents: priceCents, cantonCents: supported.cantonCents, fullPriceCents: usualCents ?? priceCents,
+        }, now, booking.programme);
+      }
       if (!booking.isPaid) await issueInvoice(connection, publicId, now);
     }
     return publicId;

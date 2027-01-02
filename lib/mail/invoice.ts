@@ -42,19 +42,24 @@ export function attachInvoice(mail: Mail, invoice: Invoice, pdf: Buffer): Mail {
  *
  * Args :
  * reservation (Reservation): confirmed reservation.
- * invoice (Invoice | null): invoice to pay, null when the farm already received the money.
+ * invoice (Invoice | null): invoice to pay, null when it waits for an answer about the support or is already paid.
  *
  * Return :
  * The email, without the PDF of the invoice (Mail)
  */
 export function buildGroupConfirmationMail(reservation: Reservation, invoice: Invoice | null): Mail {
   const facts: string[][] = listFacts(reservation);
+  let state: string = "Votre réservation est confirmée et déjà payée.";
+  if (invoice) state = "Votre réservation est confirmée. La facture est jointe à ce courriel.";
+  else if (reservation.support?.status === "requested") {
+    state = "Votre réservation est confirmée. La ferme examine votre demande de soutien de L'école à la ferme : vous recevrez ensuite la facture et, si le soutien est accordé, la feuille de préparation.";
+  }
   const mail: Mail = composeMail(
     reservation.contact?.email ?? "",
     `Réservation confirmée - ${reservation.title}, ${formatDate(reservation.date)}`,
     [
       `Bonjour ${reservation.contact?.name ?? ""},`,
-      invoice ? "Votre réservation est confirmée. La facture est jointe à ce courriel." : "Votre réservation est confirmée et déjà payée.",
+      state,
     ],
     invoice ? [...facts, ...listInvoiceFacts(invoice)] : facts,
     [
