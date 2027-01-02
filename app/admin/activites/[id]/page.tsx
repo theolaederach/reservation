@@ -4,8 +4,8 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { connection } from "next/server";
 import {
-  changeVisibility, removeActivity, removePhoto, saveActivityAdults, saveActivityAges, saveActivityGroupRules, saveActivityHours, saveActivityOptions, saveActivityProgrammes, saveActivityRates, saveActivityTexts,
-  uploadPhoto,
+  changeVisibility, removeActivity, removeOptionPhoto, removePhoto, saveActivityAdults, saveActivityAges, saveActivityGroupRules, saveActivityHours, saveActivityOptions, saveActivityProgrammes, saveActivityRates, saveActivityTexts,
+  saveOptionText, uploadOptionPhoto, uploadPhoto,
 } from "@/app/admin/content-actions";
 import { saveFamilyPrices } from "@/app/admin/samedis/actions";
 import { ActivityFields } from "@/components/admin/activity-fields";
@@ -17,7 +17,7 @@ import { PhotoInput } from "@/components/admin/photo-input";
 import { ProgrammeGrid } from "@/components/admin/programme-grid";
 import { RatesEditor } from "@/components/admin/rates-editor";
 import { WeekFields } from "@/components/admin/week-fields";
-import { getEditableActivity, MAX_DURATION_MINUTES } from "@/lib/admin/activities";
+import { getEditableActivity, MAX_DETAILS_LENGTH, MAX_DURATION_MINUTES } from "@/lib/admin/activities";
 import type { EditableActivity } from "@/lib/admin/activities";
 import { MAX_PHOTO_BYTES } from "@/lib/admin/images";
 import { getFamilyRate } from "@/lib/admin/sessions";
@@ -34,7 +34,7 @@ export const instant = false;
 export const metadata: Metadata = { title: "Modifier une activité", robots: { index: false } };
 
 /**
- * Editing of one activity: visibility, texts, photo, rates, ages, programme and hours.
+ * Editing of one activity: visibility, texts, photo, rates, ages, programme with its descriptions, and hours.
  *
  * Args :
  * params (Promise): identifier of the activity.
@@ -190,8 +190,47 @@ export default async function AdminActivityPage({ params }: PageProps<"/admin/ac
           {hasProgrammes && (
             <p className="text-sm font-bold">Un choix ajouté ou renommé est un nouveau choix : cochez ensuite ses combinaisons ci-dessous, sinon il n&apos;est pas proposé.</p>
           )}
+          {activity.options.length > 0 && (
+            <p className="text-sm">Un choix renommé perd aussi sa description et sa photo : remettez-les ci-dessous.</p>
+          )}
         </AdminForm>
       </Card>
+
+      {activity.options.length > 0 && (
+        <Card title="Description des choix">
+          <p className="text-sm">
+            Ces détails s&apos;ouvrent avec le bouton « i » à côté du choix, pendant la réservation. Sans description, le bouton n&apos;apparaît pas.
+          </p>
+          <div className="mt-4 divide-y divide-bark/30 border-y border-bark/30">
+            {activity.options.map((option) => (
+              <details key={option.id}>
+                <summary className="cursor-pointer py-3 font-bold">
+                  {option.label}
+                  {!option.details && <span className="font-normal"> (sans description)</span>}
+                </summary>
+                <div className="space-y-6 pb-6 pt-2">
+                  <AdminForm action={saveOptionText.bind(null, id, option.id)} submitLabel="Enregistrer la description" keepsValues>
+                    <TextArea label="Description" name="details" rows={5} maxLength={MAX_DETAILS_LENGTH} defaultValue={option.details ?? ""} />
+                  </AdminForm>
+                  <div className="flex flex-wrap items-start gap-6">
+                    {option.photoUrl && (
+                      <div className="space-y-4 text-center">
+                        <Image src={option.photoUrl} alt="Photo actuelle" width={240} height={160} className="h-32 w-48 rounded-md object-cover" />
+                        <AdminForm action={removeOptionPhoto.bind(null, id, option.id)} submitLabel="Retirer la photo" confirmation="Retirer la photo de ce choix ?" isDiscreet />
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1 basis-64">
+                      <AdminForm action={uploadOptionPhoto.bind(null, id, option.id)} submitLabel="Envoyer la photo">
+                        <PhotoInput maxBytes={MAX_PHOTO_BYTES} />
+                      </AdminForm>
+                    </div>
+                  </div>
+                </div>
+              </details>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {hasProgrammes && (
         <Card title="Combinaisons par durée">
