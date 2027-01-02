@@ -5,6 +5,7 @@ import { bookSlot } from "@/app/reservation/actions";
 import { forgetVoucher } from "@/app/bons/actions";
 import { AdultNotice } from "@/components/adult-notice";
 import { GroupPicker } from "@/components/group-picker";
+import { OptionInfo } from "@/components/option-info";
 import { PartyPicker } from "@/components/party-picker";
 import { isBlocked, RemainingSteps } from "@/components/remaining-steps";
 import type { Step } from "@/components/remaining-steps";
@@ -329,16 +330,20 @@ export function BookingForm({ slug, audience, adultRule, groupNote, rates, optio
               )}
               <div className="mt-3 space-y-2">
                 {offered.map((option) => (
-                  <label key={option.id} className="flex cursor-pointer items-center gap-3 py-1 has-disabled:cursor-default has-disabled:opacity-50">
-                    <input
-                      type="checkbox"
-                      className="size-5 accent-bark"
-                      checked={optionIds.includes(option.id)}
-                      disabled={!optionIds.includes(option.id) && !canCheck(option)}
-                      onChange={(event) => toggleOption(option, event.target.checked)}
-                    />
-                    {option.label}
-                  </label>
+                  <div key={option.id} className="flex items-center gap-1">
+                    <label className="flex cursor-pointer items-center gap-3 py-1 has-disabled:cursor-default has-disabled:opacity-50">
+                      <input
+                        type="checkbox"
+                        className="size-5 shrink-0 accent-bark"
+                        checked={optionIds.includes(option.id)}
+                        disabled={!optionIds.includes(option.id) && !canCheck(option)}
+                        onChange={(event) => toggleOption(option, event.target.checked)}
+                      />
+                      {option.label}
+                    </label>
+                    {/* Outside the label, so reading the details never ticks the choice */}
+                    {option.details && <OptionInfo label={option.label} details={option.details} photoUrl={option.photoUrl} />}
+                  </div>
                 ))}
               </div>
               {programmes && offered.some((option) => !optionIds.includes(option.id) && !canCheck(option)) && (

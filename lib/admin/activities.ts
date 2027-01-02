@@ -9,6 +9,7 @@ import { AGE_CODES } from "../booking/pricing.ts";
 import { listOffered, listProgrammes, MAX_REQUIRED_OPTIONS } from "../booking/programmes.ts";
 import type { Formula } from "../booking/programmes.ts";
 import { getFormulas, getRates, toAdultRule, toExcludedAges } from "../booking/reservations.ts";
+import { listOptions } from "../content/activities.ts";
 import type { ActivityOption } from "../content/activities.ts";
 import { withTransaction } from "../db/pool.ts";
 import { formatDuration } from "../format.ts";
@@ -52,6 +53,8 @@ export type EditableActivity = ActivityLine & ActivityTexts & {
 // Addresses used by the site itself, which would hide an activity with the same one
 export const RESERVED_SLUGS: string[] = ["admin", "api", "bons", "conditions", "mes-reservations", "newsletter", "photos", "reservation", "stages"];
 export const MAX_DURATION_MINUTES = 720;
+// Longest text that explains a programme choice
+export const MAX_DETAILS_LENGTH = 1000;
 const MAX_PEOPLE = 999;
 
 /**
@@ -82,10 +85,6 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
   const [rows] = await db.query<RowDataPacket[]>("SELECT * FROM activities WHERE id = ?", [id]);
   const row: RowDataPacket | undefined = rows[0];
   if (!row) return null;
-  const [options] = await db.query<RowDataPacket[]>(
-    "SELECT id, label, ends_at_closing FROM activity_options WHERE activity_id = ? AND is_active ORDER BY position, id",
-    [id],
-  );
   const rates: Rate[] = await getRates(db, id);
   const formulas: Formula[] = await getFormulas(db, id);
   const durations: number[] = [...new Set(rates.map((rate) => rate.durationMinutes))].sort((a, b) => a - b);
@@ -96,7 +95,7 @@ export async function getEditableActivity(db: Queryable, id: number): Promise<Ed
     isSession: row.session_capacity !== null,
     audience: row.audience, minNoticeHours: row.min_notice_hours, adultRule: toAdultRule(row), groupNote: row.group_note ?? "",
     rates: rates.sort((a, b) => a.minPeople - b.minPeople || a.durationMinutes - b.durationMinutes),
-    options: options.map((option) => ({ id: option.id, label: option.label, endsAtClosing: Boolean(option.ends_at_closing) })),
+    options: await listOptions(db, id),
     formulas: durations.map((durationMinutes) =>
       formulas.find((formula) => formula.durationMinutes === durationMinutes)
         ?? { durationMinutes, requiredOptions: null, info: null, offersGift: false, pairs: [], doubleIds: [] }),
@@ -231,7 +230,7 @@ export async function setActivityVisibility(pool: Pool, id: number, isActive: bo
 }
 
 /**
- * Delete an activity that was never booked, with its rates, options, hours and photo.
+ * Delete an activity that was never booked, with its rates, options, hours and photos.
  *
  * Args :
  * pool (Pool): database pool.
@@ -245,8 +244,9 @@ export async function deleteActivity(pool: Pool, id: number): Promise<void> {
     await withTransaction(pool, async (connection) => {
       const row: RowDataPacket = await lockActivity(connection, id);
       if (row.session_capacity !== null || isInvoiced(row.audience)) throw new AdminError("Cette activité ne peut pas être supprimée. Masquez sa page.");
+      const [options] = await connection.query<RowDataPacket[]>("SELECT photo_url FROM activity_options WHERE activity_id = ?", [id]);
       await connection.query("DELETE FROM activities WHERE id = ?", [id]);
-      await deletePhoto(connection, row.photo_url);
+      for (const { photo_url: url } of [row, ...options]) await deletePhoto(connection, url);
     });
   } catch (error) {
     // Reservations keep a link to their activity, abandoned ones included
@@ -531,6 +531,82 @@ export async function saveProgrammes(pool: Pool, id: number, formulas: Formula[]
 }
 
 /**
+ * Find an active choice of an activity and keep it locked until the end of the transaction.
+ *
+ * Args :
+ * connection (PoolConnection): connection with an open transaction.
+ * activityId (number): activity of the choice.
+ * optionId (number): choice to find.
+ *
+ * Return :
+ * The row, an unknown choice throws an AdminError (Promise<RowDataPacket>)
+ */
+async function lockOption(connection: PoolConnection, activityId: number, optionId: number): Promise<RowDataPacket> {
+  const [rows] = await connection.query<RowDataPacket[]>(
+    "SELECT photo_url FROM activity_options WHERE id = ? AND activity_id = ? AND is_active FOR UPDATE", [optionId, activityId],
+  );
+  if (!rows[0]) throw new AdminError("Le programme a changé entre-temps. Rechargez la page.");
+  return rows[0];
+}
+
+/**
+ * Change the text that explains a programme choice.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * activityId (number): activity of the choice.
+ * optionId (number): choice to change.
+ * details (string): text, empty to remove the information button.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveOptionDetails(pool: Pool, activityId: number, optionId: number, details: string): Promise<void> {
+  await withTransaction(pool, async (connection) => {
+    await lockOption(connection, activityId, optionId);
+    await connection.query("UPDATE activity_options SET details = ? WHERE id = ?", [details || null, optionId]);
+  });
+}
+
+/**
+ * Replace or remove the photo of a programme choice.
+ *
+ * Args :
+ * pool (Pool): database pool.
+ * activityId (number): activity of the choice.
+ * optionId (number): choice to change.
+ * image (Buffer | null): prepared WebP image, null to remove the photo.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+export async function saveOptionPhoto(pool: Pool, activityId: number, optionId: number, image: Buffer | null): Promise<void> {
+  await withTransaction(pool, async (connection) => {
+    const row: RowDataPacket = await lockOption(connection, activityId, optionId);
+    await connection.query("UPDATE activity_options SET photo_url = ? WHERE id = ?", [await insertPhoto(connection, image), optionId]);
+    await deletePhoto(connection, row.photo_url);
+  });
+}
+
+/**
+ * Store a photo in the database.
+ *
+ * Args :
+ * connection (PoolConnection): connection with an open transaction.
+ * image (Buffer | null): prepared WebP image, null for none.
+ *
+ * Return :
+ * The address of the photo, or null without image (Promise<string | null>)
+ */
+async function insertPhoto(connection: PoolConnection, image: Buffer | null): Promise<string | null> {
+  if (!image) return null;
+  // A new address for each photo lets browsers keep it forever
+  const photoId: string = randomUUID();
+  await connection.query("INSERT INTO photos (id, data) VALUES (?, ?)", [photoId, image]);
+  return `/photos/${photoId}`;
+}
+
+/**
  * Delete a photo stored in the database. Photos of the main site are left alone.
  *
  * Args :
@@ -558,10 +634,7 @@ async function deletePhoto(connection: PoolConnection, url: string | null): Prom
 export async function savePhoto(pool: Pool, id: number, image: Buffer | null): Promise<void> {
   await withTransaction(pool, async (connection) => {
     const row: RowDataPacket = await lockActivity(connection, id);
-    // A new address for each photo lets browsers keep it forever
-    const photoId: string | null = image && randomUUID();
-    if (photoId) await connection.query("INSERT INTO photos (id, data) VALUES (?, ?)", [photoId, image]);
-    await connection.query("UPDATE activities SET photo_url = ? WHERE id = ?", [photoId && `/photos/${photoId}`, id]);
+    await connection.query("UPDATE activities SET photo_url = ? WHERE id = ?", [await insertPhoto(connection, image), id]);
     await deletePhoto(connection, row.photo_url);
   });
 }

@@ -22,6 +22,9 @@ export type ActivityOption = {
   label: string;
   // True when the booking must finish as the farm closes
   endsAtClosing: boolean;
+  // What the choice contains, null for no information button
+  details: string | null;
+  photoUrl: string | null;
 };
 
 export type Activity = ActivitySummary & {
@@ -79,6 +82,26 @@ export async function listActivities(db: Queryable): Promise<ActivitySummary[]> 
 }
 
 /**
+ * List the programme choices of an activity, in display order.
+ *
+ * Args :
+ * db (Queryable): pool or transaction connection.
+ * activityId (number): activity to read.
+ *
+ * Return :
+ * The active choices (Promise<ActivityOption[]>)
+ */
+export async function listOptions(db: Queryable, activityId: number): Promise<ActivityOption[]> {
+  const [rows] = await db.query<RowDataPacket[]>(
+    "SELECT id, label, ends_at_closing, details, photo_url FROM activity_options WHERE activity_id = ? AND is_active ORDER BY position, id",
+    [activityId],
+  );
+  return rows.map((row) => ({
+    id: row.id, label: row.label, endsAtClosing: Boolean(row.ends_at_closing), details: row.details, photoUrl: row.photo_url,
+  }));
+}
+
+/**
  * Read everything needed to display one activity.
  *
  * Args :
@@ -92,16 +115,12 @@ export async function getActivity(db: Queryable, slug: string): Promise<Activity
   const [rows] = await db.query<RowDataPacket[]>("SELECT * FROM activities WHERE slug = ? AND is_active", [slug]);
   const row: RowDataPacket | undefined = rows[0];
   if (!row) return null;
-  const [options] = await db.query<RowDataPacket[]>(
-    "SELECT id, label, ends_at_closing FROM activity_options WHERE activity_id = ? AND is_active ORDER BY position, id",
-    [row.id],
-  );
   return {
     ...toSummary(row),
     description: row.description,
     priceNote: row.price_note,
     rates: await getRates(db, row.id),
-    options: options.map((option) => ({ id: option.id, label: option.label, endsAtClosing: Boolean(option.ends_at_closing) })),
+    options: await listOptions(db, row.id),
     formulas: await getFormulas(db, row.id),
     excludedAges: toExcludedAges(row),
     advisedAge: row.advised_age,

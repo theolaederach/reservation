@@ -6,7 +6,7 @@ import { after, before, beforeEach, test } from "node:test";
 import mysql from "mysql2/promise";
 import type { Pool, RowDataPacket } from "mysql2/promise";
 import {
-  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAdultRule, saveAges, saveOptions, savePhoto, saveProgrammes, saveRates, setActivityVisibility,
+  createActivity, deleteActivity, getEditableActivity, getPhoto, saveAdultRule, saveAges, saveOptionDetails, saveOptionPhoto, saveOptions, savePhoto, saveProgrammes, saveRates, setActivityVisibility,
   updateActivityTexts,
 } from "../lib/admin/activities.ts";
 import type { ActivityTexts } from "../lib/admin/activities.ts";
@@ -166,7 +166,7 @@ before(async () => {
   await admin.query(`CREATE DATABASE \`${databaseName}\` CHARACTER SET utf8mb4`);
   await admin.end();
   const directory: string = path.join(import.meta.dirname, "../db/migrations");
-  assert.equal((await migrate(url, directory)).length, 25);
+  assert.equal((await migrate(url, directory)).length, 26);
   assert.deepEqual(await migrate(url, directory), []);
   pool = createPool(url);
   // Vouchers must not download the starting photos of the main site during the tests
@@ -1224,6 +1224,53 @@ test("a replaced photo is deleted, a photo of the main site is not touched", asy
   assert.equal((await getPhoto(pool, photoIds[1]))?.toString(), "two");
   await deleteActivity(pool, id);
   assert.equal(await getPhoto(pool, photoIds[1]), null);
+});
+
+test("every programme choice starts with its description", async () => {
+  for (const [slug, count] of [["anniversaire", 7], ["excursion-scolaire", 8], ["garderie", 5]] as const) {
+    const [rows] = await pool.query<RowDataPacket[]>(
+      "SELECT o.label, o.details, o.photo_url FROM activity_options o JOIN activities a ON a.id = o.activity_id WHERE a.slug = ? AND o.is_active", [slug],
+    );
+    assert.equal(rows.length, count);
+    assert.deepEqual(rows.filter((row) => !row.details).map((row) => row.label), []);
+    assert.deepEqual(rows.filter((row) => !row.photo_url).map((row) => row.label), slug === "excursion-scolaire" ? ["Plantes aromatiques"] : []);
+  }
+});
+
+test("the farm changes the description and the photo of a choice", async () => {
+  const id: number = await createActivity(pool, TEXTS);
+  await saveOptions(pool, id, ["Vaches", "Chèvres"]);
+  const read = async () => (await getEditableActivity(pool, id))!.options;
+  const [cows, goats] = await read();
+  assert.deepEqual([cows.details, cows.photoUrl], [null, null]);
+
+  await saveOptionDetails(pool, id, cows.id, "Une visite de l'étable.");
+  const photoIds: string[] = [];
+  for (const content of ["one", "two"]) {
+    await saveOptionPhoto(pool, id, cows.id, Buffer.from(content));
+    photoIds.push((await read())[0].photoUrl!.replace("/photos/", ""));
+  }
+  assert.equal((await read())[0].details, "Une visite de l'étable.");
+  assert.deepEqual((await read())[1], goats);
+  assert.equal(await getPhoto(pool, photoIds[0]), null);
+  assert.equal((await getPhoto(pool, photoIds[1]))?.toString(), "two");
+
+  // A choice of another activity
+  const [ponies] = await birthdayIds();
+  await assert.rejects(saveOptionDetails(pool, id, ponies, "Test"), AdminError);
+  await assert.rejects(saveOptionPhoto(pool, id, ponies, null), AdminError);
+
+  await saveOptionDetails(pool, id, cows.id, "");
+  await saveOptionPhoto(pool, id, cows.id, null);
+  assert.deepEqual(await read(), [cows, goats]);
+  assert.equal(await getPhoto(pool, photoIds[1]), null);
+
+  // Deleting the page also deletes the photos of its hidden choices
+  await saveOptionPhoto(pool, id, goats.id, Buffer.from("three"));
+  const last: string = (await read())[1].photoUrl!.replace("/photos/", "");
+  await saveOptions(pool, id, ["Vaches"]);
+  await deleteActivity(pool, id);
+  assert.equal(await getPhoto(pool, last), null);
 });
 
 test("hours and delays change the public calendar at once", async () => {

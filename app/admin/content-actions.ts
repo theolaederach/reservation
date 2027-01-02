@@ -2,7 +2,7 @@
 
 import { redirect } from "next/navigation";
 import {
-  createActivity, deleteActivity, saveAdultRule, saveAges, saveGroupRules, saveOptions, savePhoto, saveProgrammes, saveRates, setActivityVisibility, updateActivityTexts,
+  createActivity, deleteActivity, MAX_DETAILS_LENGTH, saveAdultRule, saveAges, saveGroupRules, saveOptionDetails, saveOptionPhoto, saveOptions, savePhoto, saveProgrammes, saveRates, setActivityVisibility, updateActivityTexts,
 } from "@/lib/admin/activities";
 import type { ActivityTexts } from "@/lib/admin/activities";
 import { AdminError, readLimitedCount, readLimitedText, readRates, readText, readWeek } from "@/lib/admin/forms";
@@ -109,6 +109,21 @@ export async function removeActivity(id: number): Promise<ActionResult> {
 }
 
 /**
+ * Read and prepare the photo of a form.
+ *
+ * Args :
+ * form (FormData): submitted form.
+ *
+ * Return :
+ * The WebP image, a missing or unreadable file throws an AdminError (Promise<Buffer>)
+ */
+async function readPhoto(form: FormData): Promise<Buffer> {
+  const file: FormDataEntryValue | null = form.get("photo");
+  if (!(file instanceof File) || file.size === 0) throw new AdminError("Choisissez une photo.");
+  return preparePhoto(new Uint8Array(await file.arrayBuffer()));
+}
+
+/**
  * Replace the photo of an activity.
  *
  * Args :
@@ -120,9 +135,7 @@ export async function removeActivity(id: number): Promise<ActionResult> {
  */
 export async function uploadPhoto(id: number, form: FormData): Promise<ActionResult> {
   return runAction(async () => {
-    const file: FormDataEntryValue | null = form.get("photo");
-    if (!(file instanceof File) || file.size === 0) throw new AdminError("Choisissez une photo.");
-    await savePhoto(getPool(), Number(id), await preparePhoto(new Uint8Array(await file.arrayBuffer())));
+    await savePhoto(getPool(), Number(id), await readPhoto(form));
     return "Photo enregistrée.";
   });
 }
@@ -176,6 +189,60 @@ export async function saveActivityOptions(id: number, form: FormData): Promise<A
     const labels: string[] = readText(form, "options").split(/\r\n?|\n/).map((label) => label.trim()).filter(Boolean);
     await saveOptions(getPool(), Number(id), labels);
     return "Programme enregistré.";
+  });
+}
+
+/**
+ * Save the text that explains a programme choice.
+ *
+ * Args :
+ * id (number): activity of the choice.
+ * optionId (number): choice to change.
+ * form (FormData): text, empty for none.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function saveOptionText(id: number, optionId: number, form: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    const details: string = readLimitedText(form, "details", "Description", MAX_DETAILS_LENGTH, false);
+    await saveOptionDetails(getPool(), Number(id), Number(optionId), details);
+    return details ? "Texte enregistré." : "Texte retiré : ce choix n'a plus de bouton information.";
+  });
+}
+
+/**
+ * Replace the photo of a programme choice.
+ *
+ * Args :
+ * id (number): activity of the choice.
+ * optionId (number): choice to change.
+ * form (FormData): uploaded file.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function uploadOptionPhoto(id: number, optionId: number, form: FormData): Promise<ActionResult> {
+  return runAction(async () => {
+    await saveOptionPhoto(getPool(), Number(id), Number(optionId), await readPhoto(form));
+    return "Photo enregistrée.";
+  });
+}
+
+/**
+ * Remove the photo of a programme choice.
+ *
+ * Args :
+ * id (number): activity of the choice.
+ * optionId (number): choice to change.
+ *
+ * Return :
+ * The result to display (Promise<ActionResult>)
+ */
+export async function removeOptionPhoto(id: number, optionId: number): Promise<ActionResult> {
+  return runAction(async () => {
+    await saveOptionPhoto(getPool(), Number(id), Number(optionId), null);
+    return "Photo retirée.";
   });
 }
 

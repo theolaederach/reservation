@@ -113,6 +113,11 @@ h3 {
   }
 }
 
+/* The page stays still behind an open window */
+html:has(dialog:modal) {
+  overflow: hidden;
+}
+
 :focus-visible {
   outline: 3px solid var(--color-bark-dark);
   outline-offset: 2px;
