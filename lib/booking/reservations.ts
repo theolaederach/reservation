@@ -16,6 +16,8 @@ import { getMaxOptions, isGroupPartyValid, isInvoiced } from "./groups.ts";
 import { isProgrammeComplete } from "./programmes.ts";
 import type { Formula, Gift } from "./programmes.ts";
 import type { Audience, GroupDetails } from "./groups.ts";
+import { getSupportRates, quoteSupport, saveSupport } from "../school/rates.ts";
+import type { ReservationSupport, SupportQuote } from "../school/rates.ts";
 import { countPeople, getQuotes, isPartyAllowed } from "./pricing.ts";
 import type { AgeCode, Party, Quote, Rate } from "./pricing.ts";
 import { farmToday, isValidDate, toInstant } from "./time.ts";
@@ -78,6 +80,8 @@ export type Reservation = {
   offersInvitations: boolean;
   // School or childcare group, null for the other customers
   group: GroupDetails | null;
+  // Support of "L'école à la ferme" asked by a school, null without a request
+  support: ReservationSupport | null;
   date: string;
   startMinute: number;
   endMinute: number;
@@ -376,9 +380,10 @@ async function findReservation(db: Queryable, condition: string, values: unknown
   const [rows] = await db.query<RowDataPacket[]>(
     `SELECT r.*, a.slug, a.title, a.session_capacity, a.audience, a.offers_invitations, g.organisation, g.street, g.postal_code, g.city, g.reference, g.grades,
        v.public_id AS voucher_public_id, v.code AS voucher_code, v.kind AS voucher_kind,
-       v.value_cents AS voucher_value
+       v.value_cents AS voucher_value,
+       s.status AS support_status, s.class_cents, s.canton_cents, s.full_price_cents
      FROM reservations r JOIN activities a ON a.id = r.activity_id LEFT JOIN vouchers v ON v.id = r.voucher_id
-       LEFT JOIN reservation_groups g ON g.reservation_id = r.id
+       LEFT JOIN reservation_groups g ON g.reservation_id = r.id LEFT JOIN school_supports s ON s.reservation_id = r.id
      WHERE ${condition} ORDER BY r.id DESC LIMIT 1`,
     values,
   );
@@ -408,6 +413,12 @@ async function findReservation(db: Queryable, condition: string, values: unknown
       : {
           organisation: row.organisation, street: row.street, postalCode: row.postal_code, city: row.city,
           reference: row.reference ?? "", grades: row.grades ?? "",
+        },
+    support: row.support_status === null
+      ? null
+      : {
+          status: row.support_status, classCents: row.class_cents, cantonCents: row.canton_cents,
+          fullPriceCents: row.full_price_cents,
         },
     date: row.date,
     startMinute: row.start_minute,
@@ -508,6 +519,7 @@ export async function getReservationBeingPaid(db: Queryable, holderToken: string
  * wantsNewsletter (boolean): true when the optional box was ticked.
  * now (Date): current instant.
  * group (GroupDetails | null): validated organisation, required for a school or a childcare group.
+ * wantsSupport (boolean): true when a school asks for the support of "L'école à la ferme".
  *
  * Return :
  * Nothing (Promise<void>)
@@ -520,6 +532,7 @@ export async function saveContact(
   wantsNewsletter: boolean,
   now: Date = new Date(),
   group: GroupDetails | null = null,
+  wantsSupport: boolean = false,
 ): Promise<void> {
   await withTransaction(pool, async (connection) => {
     // Changing the details cancels a previous verification
@@ -535,8 +548,16 @@ export async function saveContact(
     );
     if (result.affectedRows === 0) throw new BookingError("hold_expired");
     if (!group) return;
-    const [rows] = await connection.query<RowDataPacket[]>("SELECT id FROM reservations WHERE public_id = ?", [publicId]);
-    await saveGroup(connection, rows[0].id, group);
+    const reservation: Reservation = (await getReservation(connection, publicId))!;
+    await saveGroup(connection, reservation.id, group);
+    const quote: SupportQuote | null = wantsSupport && reservation.audience === "school"
+      ? quoteSupport(await getSupportRates(connection), reservation.party.children, reservation.endMinute - reservation.startMinute)
+      : null;
+    if (quote) {
+      await saveSupport(connection, reservation.id, { ...quote, status: "requested", fullPriceCents: reservation.priceCents }, now);
+    } else {
+      await connection.query("DELETE FROM school_supports WHERE reservation_id = ?", [reservation.id]);
+    }
   });
 }
 

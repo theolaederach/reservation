@@ -46,10 +46,15 @@ import { attachInvoice } from "@/lib/mail/invoice";
 import { buildLoginCodeMail } from "@/lib/mail/login-code";
 import { sendMail } from "@/lib/mail/mailer";
 import type { Mail } from "@/lib/mail/mailer";
+import { sendOnce } from "@/lib/mail/send-once";
 import { attachInvitation } from "@/lib/invitations/mail";
 import { buildChangeMail, buildConfirmationMail } from "@/lib/mail/reservation";
 import type { ChangeNotice } from "@/lib/mail/reservation";
 import { mollie } from "@/lib/payments/mollie";
+import { deliverSheet, findOutdatedSheet, sendPreparation } from "@/lib/school/mails";
+import type { SheetKind } from "@/lib/school/documents";
+import { getSupport } from "@/lib/school/support";
+import type { Support } from "@/lib/school/support";
 import { attachTicket } from "@/lib/tickets/mail";
 
 export type AdminLoginState = { step: "credentials" | "code" | "done"; message: string; isError: boolean };
@@ -132,10 +137,40 @@ async function notifyChange(publicId: string, notice: ChangeNotice): Promise<str
   const invoice: Invoice | null = changesInvoice ? await getInvoice(getPool(), reservation.id) : null;
   const isPaid: boolean = invoice !== null && (await getPayment(getPool(), reservation.id))?.status === "paid";
   const mail: Mail = buildChangeMail(reservation, notice);
+  const support: Support | null = changesInvoice && reservation.support ? await getSupport(getPool(), reservation.id) : null;
+  const sheet: SheetKind | null = findOutdatedSheet(support, reservation, new Date());
+  if (support && sheet) return notifyWithSheet(reservation, support, sheet, mail, isPaid ? null : invoice);
   // The former ticket shows the former date or activity
   const changesTicket: boolean = ["moved", "activity_changed"].includes(notice.kind);
   if (!changesTicket) return notify(mail, isPaid ? null : invoice);
   return notify(await attachInvitation(getPool(), await attachTicket(getPool(), mail, reservation), reservation, true), isPaid ? null : invoice);
+}
+
+/**
+ * Tell a school about a change, with the sheet that this change corrects. A failure never undoes the change.
+ *
+ * Args :
+ * reservation (Reservation): visit after the change.
+ * support (Support): accepted support.
+ * sheet (SheetKind): sheet to create again.
+ * mail (Mail): email about the change.
+ * invoice (Invoice | null): new invoice, null when it is paid.
+ *
+ * Return :
+ * A sentence about the email (Promise<string>)
+ */
+async function notifyWithSheet(
+  reservation: Reservation, support: Support, sheet: SheetKind, mail: Mail, invoice: Invoice | null,
+): Promise<string> {
+  try {
+    const complete: Mail = invoice ? attachInvoice(mail, invoice, await buildInvoicePdf(invoice)) : mail;
+    return (await deliverSheet(getPool(), reservation, support, sheet, complete, sendMail))
+      ? "L'école reçoit la feuille corrigée par courriel."
+      : "Aucune adresse courriel : imprimez la feuille corrigée et prévenez l'école.";
+  } catch (error) {
+    logger.error("Corrected sheet could not be sent", { error, publicId: reservation.publicId });
+    return "Attention : le courriel n'a pas pu être envoyé. Prévenez l'école et renvoyez-lui la feuille.";
+  }
 }
 
 /**
@@ -541,7 +576,7 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
     }
     publicId = await createByAdmin(getPool(), {
       activityId, date: readText(form, "date"), startMinute, durationMinutes, contact, group, priceCents, isPaid,
-      allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"),
+      allowClose: form.has("allowClose"), allowOverflow: form.has("allowOverflow"), hasSupport: isInvoiced(audience) && form.has("support"),
       party: {
         babies: 0, children: readCount(form, "children"), juniors: readCount(form, "juniors"),
         teens: readCount(form, "teens"), adults: readCount(form, "adults"),
@@ -549,7 +584,10 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
     });
     refreshCalendarLater();
     const reservation: Reservation | null = await getReservation(getPool(), publicId);
-    if (reservation && contact.email) {
+    if (reservation?.support) {
+      // The recurring task sends this email when it fails now
+      await sendFirstSheet(reservation);
+    } else if (reservation && contact.email) {
       const { moveNoticeHours } = await getSettings(getPool());
       await notify(reservation.group
         ? await prepareGroupConfirmation(getPool(), reservation)
@@ -559,6 +597,26 @@ export async function createReservation(form: FormData): Promise<ActionResult> {
     return explain(error);
   }
   redirect(`/admin/reservations/${publicId}`);
+}
+
+/**
+ * Send the preparation sheet of a visit typed in the panel, which also confirms the visit.
+ *
+ * Args :
+ * reservation (Reservation): visit with an accepted support.
+ *
+ * Return :
+ * Nothing (Promise<void>)
+ */
+async function sendFirstSheet(reservation: Reservation): Promise<void> {
+  try {
+    const support: Support = (await getSupport(getPool(), reservation.id))!;
+    await sendOnce(getPool(), support.id, "preparation_sent_at", async () => {
+      await sendPreparation(getPool(), reservation, sendMail);
+    }, "school_supports");
+  } catch (error) {
+    logger.error("Preparation sheet could not be sent", { error, publicId: reservation.publicId });
+  }
 }
 
 /**

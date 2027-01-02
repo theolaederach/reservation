@@ -7,6 +7,7 @@ import { getDueCents } from "../booking/reservations.ts";
 import type { Reservation } from "../booking/reservations.ts";
 import { FARM } from "../farm.ts";
 import { formatDate, formatPrice, formatTime } from "../format.ts";
+import { describeSupport } from "../school/rates.ts";
 import { MAIL_BAND } from "./band.ts";
 import type { Mail } from "./mailer.ts";
 
@@ -72,6 +73,8 @@ export function listFacts(reservation: Reservation, amountLabel: string = "Monta
   }
   if (group) facts.push(["Prix", formatPrice(reservation.priceCents)]);
   else facts.push([voucher ? "Payé en plus du bon" : amountLabel, formatPrice(getDueCents(reservation))]);
+  const support: [string, string] | null = describeSupport(reservation.support);
+  if (support) facts.push(support);
   return facts;
 }
 
@@ -267,12 +270,17 @@ export function buildReminderMail(
  */
 export function buildFarmMail(reservation: Reservation, to: string, isTest: boolean): Mail {
   const contact = reservation.contact;
+  const needsAnswer: boolean = reservation.support?.status === "requested";
   const mail: Mail = composeMail(
     to,
-    `${isTest ? "[TEST] " : ""}Nouvelle réservation - ${reservation.title}, ${formatDate(reservation.date)} à ${formatTime(reservation.startMinute)}`,
-    ["Une nouvelle réservation est confirmée."],
+    `${isTest ? "[TEST] " : ""}${needsAnswer ? "À traiter : soutien demandé" : "Nouvelle réservation"} - ${reservation.title}, ${formatDate(reservation.date)} à ${formatTime(reservation.startMinute)}`,
+    [
+      "Une nouvelle réservation est confirmée.",
+      ...(needsAnswer ? ["Cette classe demande le soutien de L'école à la ferme. Sa facture et sa feuille de préparation attendent votre réponse."] : []),
+    ],
     [["Client", contact?.name ?? ""], ["Courriel", contact?.email ?? ""], ["Téléphone", contact?.phone ?? ""], ...listFacts(reservation)],
     [],
+    needsAnswer ? { label: "Accepter ou refuser dans le panel", url: appUrl(`/admin/reservations/${reservation.publicId}`) } : undefined,
   );
   return { ...mail, replyTo: contact?.email };
 }

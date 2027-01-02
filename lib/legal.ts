@@ -1,4 +1,4 @@
-import { COMMENT_KEPT_MONTHS } from "./db/cleanup.ts";
+import { COMMENT_KEPT_MONTHS, DOCUMENT_KEPT_YEARS } from "./db/cleanup.ts";
 import { FARM } from "./farm.ts";
 import { ACCEPTED_KEPT_MONTHS, PENDING_KEPT_MONTHS, REJECTED_KEPT_MONTHS } from "./stages/retention.ts";
 import { VALIDITY_YEARS } from "./vouchers/purchase.ts";
@@ -11,7 +11,7 @@ export type LegalBlock =
 // The id is the anchor of the section in the page
 export type LegalSection = { id: string; title: string; blocks: LegalBlock[] };
 
-export const LEGAL_UPDATED_ON = "2026-12-30";
+export const LEGAL_UPDATED_ON = "2027-01-02";
 
 export const TERMS: LegalSection[] = [
   {
@@ -115,6 +115,7 @@ export const TERMS: LegalSection[] = [
     blocks: [
       { kind: "list", items: [
         "La réservation est confirmée sans paiement. La facture est envoyée par courriel et payable au plus tard 30 jours après l'activité.",
+        "Une école peut demander le soutien de L'école à la ferme lors de la réservation. Si la ferme l'accepte, la classe paie le prix réduit affiché. Sinon, elle paie le prix habituel. La facture est envoyée après cette réponse.",
         "Les accompagnants participent gratuitement. Il en faut au moins 1 pour 8 enfants pour les garderies, activités parascolaires et passeports vacances.",
         "Si le nombre d'enfants change, l'établissement prévient la ferme, qui envoie une facture corrigée. Le minimum par groupe reste dû.",
         "Le déplacement et l'annulation se font auprès de la ferme. L'annulation est gratuite jusqu'à 7 jours avant la visite. Ensuite, la facture peut rester due.",
@@ -141,6 +142,7 @@ export const PRIVACY: LegalSection[] = [
         ["Date et heure d'arrivée à la ferme, enregistrées au contrôle du billet", "Vérifier qu'un billet n'est utilisé qu'une fois"],
         ["Commentaire facultatif", "Adapter l'activité"],
         ["École ou garderie : établissement, adresse de facturation, référence et degrés", "Préparer la visite et établir la facture"],
+        ["Soutien de L'école à la ferme : feuille de préparation, décompte, remarques, évaluation et signatures", "Préparer la visite et justifier le soutien"],
         ["Bon : acheteur, code, contenu, message au bénéficiaire et remarque facultatifs", "Créer, envoyer et utiliser le bon"],
         ["Cartons d'invitation : prénom de l'enfant fêté, et facultativement âge, message, date limite et téléphone de réponse", "Créer le PDF à imprimer. Ces données ne sont pas conservées"],
         ["État et référence du paiement", "Confirmer, comptabiliser ou rembourser"],
@@ -169,6 +171,7 @@ export const PRIVACY: LegalSection[] = [
     blocks: [
       { kind: "table", head: ["Données", "Durée"], rows: [
         ["Réservations, factures et pièces comptables", "10 ans"],
+        ["Feuilles de L'école à la ferme, avec la version signée", `${DOCUMENT_KEPT_YEARS} ans après la visite`],
         ["Bons payés", "10 ans"],
         ["Réservations et bons non payés", "30 jours"],
         ["Codes de connexion (valables 10 minutes)", "1 heure"],

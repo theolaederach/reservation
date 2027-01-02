@@ -168,7 +168,19 @@ Several families share the activity `/samedi-matin`, from 9:30 to 11:30 on the S
 - **Following the payments:** the site cannot see bank transfers, so the farm marks each invoice as paid. An overdue one appears in "À traiter", and the farm gets an email. After 10 days, the customer gets one reminder.
 - **Moves and cancellations:** through the farm only. When it cancels, it chooses whether the invoice stays due.
 - **Limit:** 5 unpaid visits to come per customer. Vouchers are refused.
+- **Support of L'école à la ferme:** see below.
 - **Special hours:** a period for the whole farm also replaces the hours of these activities. Add a period of the same length for them alone to keep them open.
+
+### Sheets of "L'école à la ferme"
+
+A school can ask for this support when it books. The code is in `lib/school/`, the amounts and starting texts in `/admin/reglages`.
+
+- **Price:** a day (4 h or more) costs the class 10 CHF per pupil, for 20 pupils at least, and the canton pays the farm 300 CHF. Without an amount for the canton, the support is not offered for that length: this is the case of half a day until the farm types it.
+- **Answer of the farm:** the visit is confirmed at once, but the invoice waits. The request is in the notification email and in "À traiter", and the farm gets one reminder after 3 days. Accepting sends the reduced invoice with the preparation sheet, refusing sends the usual invoice. The answer can change until the invoice is paid.
+- **Statement:** the recurring task sends it the day after the visit, from 8:00. The teacher fills it in by hand, and the farm adds the signed copy on the page of the reservation.
+- **Changes:** a move or a correction sends the corrected sheet with the new invoice.
+- **Copies:** every sheet is kept in the `school_documents` table as it was sent, for 10 years after the visit, so the database backups include them. A sheet that could not leave is not kept.
+- **Logo:** put the official one in `assets/school/logo.png`. Until then, the name is written as text.
 
 ### Farm calendar
 
@@ -316,7 +328,7 @@ In the Manager, open **Outils avancés** > **Planificateur de tâches** and call
 https://reservations.fermelesbiolles.ch/api/cron?token=<CRON_SECRET>
 ```
 
-It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that. Newsletters leave last. It also deletes expired sessions, login codes after 1 hour, unpaid reservations and vouchers after 30 days, and the comments of reservations 12 months after the activity, also in the farm calendar. Slot availability does not depend on it: expired holds are ignored on each request.
+It checks payments whose webhook was lost and sends missing confirmations. It also sends each customer a reminder 48 hours before the activity, except when they booked or moved it later than that, and the sheets of the supported schools. Newsletters leave last. It also deletes expired sessions, login codes after 1 hour, unpaid reservations and vouchers after 30 days, the comments of reservations 12 months after the activity, also in the farm calendar, and the sheets of the schools after 10 years. Slot availability does not depend on it: expired holds are ignored on each request.
 
 ### 7. Check, then go live _(planned)_
 

@@ -17,6 +17,8 @@ import { listAgeBands } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { readHolderToken } from "@/lib/holder-cookie";
 import { isPaymentConfigured } from "@/lib/payments/mollie";
+import { getSupportRates, quoteSupport } from "@/lib/school/rates";
+import type { SupportQuote } from "@/lib/school/rates";
 import { getCurrentCustomer } from "@/lib/session-cookie";
 
 export const instant = false;
@@ -52,6 +54,9 @@ export default async function ReservationPage() {
   const customer: Customer | null = await getCurrentCustomer();
   const { moveNoticeHours } = await getSettings(getPool());
   const hasInvoice: boolean = isInvoiced(hold.audience);
+  const support: SupportQuote | null = hold.audience === "school"
+    ? quoteSupport(await getSupportRates(getPool()), hold.party.children, hold.endMinute - hold.startMinute)
+    : null;
   const secondsLeft: number = Math.max(1, Math.ceil(((hold.expiresAt?.getTime() ?? 0) - now.getTime()) / 1000));
 
   return (
@@ -83,7 +88,10 @@ export default async function ReservationPage() {
           isVerified={hold.userId !== null}
           priceCents={getDueCents(hold)}
           isPaymentAvailable={isPaymentConfigured()}
-          group={{ audience: hold.audience, details: hold.group }}
+          group={{
+            audience: hold.audience, details: hold.group,
+            support: support && { fullCents: hold.priceCents, classCents: support.classCents, isWanted: hold.support !== null },
+          }}
           texts={{
             commentHelp: hasInvoice
               ? "Par exemple : horaires du bus, collation souhaitée, visite en allemand ou en anglais, besoins particuliers."
@@ -98,7 +106,7 @@ export default async function ReservationPage() {
               hold.voucher ? "Les bons ne sont pas remboursés." : "Pour toute demande de remboursement, contactez la ferme.",
             ],
             paymentHelp: hasInvoice
-              ? "Il n'y a rien à payer maintenant. Vous recevrez la confirmation et la facture par courriel."
+              ? `Il n'y a rien à payer maintenant. Vous recevrez la confirmation par courriel${hold.support ? ", puis la facture quand la ferme aura répondu à votre demande de soutien" : ", avec la facture"}.`
               : "Vous allez payer sur la page sécurisée de Mollie. Votre créneau reste bloqué pendant le paiement.",
           }}
           actions={{ submitContact, submitCode, resendCode, pay: payReservation }}

@@ -1,4 +1,4 @@
-import { Field } from "@/components/admin/fields";
+import { Checkbox, Field } from "@/components/admin/fields";
 import { GRADES } from "@/lib/booking/groups";
 
 /**
@@ -27,6 +27,9 @@ export function GroupInputs() {
           ))}
         </div>
       </fieldset>
+      <Checkbox name="support">
+        École soutenue par L&apos;école à la ferme : la classe paie le prix réduit, et la feuille de préparation part tout de suite
+      </Checkbox>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { connection } from "next/server";
 import { saveAdultsText, saveBookingDelays, saveCancellationText, saveFarmHours, saveInvoiceSettings } from "@/app/admin/content-actions";
+import { saveSupportOptions } from "@/app/admin/school-actions";
 import { AdminForm } from "@/components/admin/admin-form";
 import { AdminPage, Card } from "@/components/admin/admin-page";
 import { Field, TextArea } from "@/components/admin/fields";
@@ -14,6 +15,10 @@ import { getAdultsInfo } from "@/lib/content/activities";
 import { getPool } from "@/lib/db/pool";
 import { getInvoiceAccount } from "@/lib/invoices/invoices";
 import type { InvoiceAccount } from "@/lib/invoices/invoices";
+import { getSheetDefaults, getSupportRates, MIN_PAID_PUPILS } from "@/lib/school/rates";
+import type { SheetDefaults, SupportRates } from "@/lib/school/rates";
+
+const toFrancs = (cents: number | null): string => (cents === null ? "" : (cents / 100).toFixed(2));
 
 export const instant = false;
 export const metadata: Metadata = { title: "Réglages", robots: { index: false } };
@@ -30,6 +35,8 @@ export default async function AdminSettingsPage() {
   const settings: Settings = await getSettings(getPool());
   const account: InvoiceAccount = await getInvoiceAccount(getPool());
   const template: MailTemplate = await getCancellationTemplate(getPool());
+  const support: SupportRates = await getSupportRates(getPool());
+  const sheet: SheetDefaults = await getSheetDefaults(getPool());
 
   return (
     <AdminPage title="Réglages">
@@ -62,6 +69,28 @@ export default async function AdminSettingsPage() {
             Compte qui reçoit les paiements des écoles et des garderies. Sans IBAN, leurs pages ne peuvent pas être publiées. Le nom
             doit être celui du titulaire à la banque.
           </p>
+        </AdminForm>
+      </Card>
+      <Card title="L'école à la ferme">
+        <AdminForm action={saveSupportOptions} submitLabel="Enregistrer le soutien" keepsValues>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Journée (4 h ou plus) : prix par élève en CHF" name="dayPupil" inputMode="decimal" defaultValue={toFrancs(support.day.pupilCents)} required />
+            <Field label="Journée : part du canton en CHF" name="dayCanton" inputMode="decimal" defaultValue={toFrancs(support.day.cantonCents)} />
+            <Field label="Demi-journée : prix par élève en CHF" name="halfPupil" inputMode="decimal" defaultValue={toFrancs(support.half.pupilCents)} required />
+            <Field label="Demi-journée : part du canton en CHF" name="halfCanton" inputMode="decimal" defaultValue={toFrancs(support.half.cantonCents)} />
+          </div>
+          <p className="text-sm">
+            Une classe paie pour {MIN_PAID_PUPILS} élèves au moins. Sans part du canton, les écoles ne peuvent pas demander le soutien pour cette
+            durée. Adaptez aussi la note sous les tarifs de l&apos;excursion scolaire.
+          </p>
+          <fieldset className="space-y-4">
+            <legend className="font-bold">Textes de départ de la feuille de préparation</legend>
+            <Field label="Thème de la visite" name="theme" defaultValue={sheet.theme} maxLength={200} required />
+            <TextArea label="Objectifs pédagogiques" name="goals" rows={2} defaultValue={sheet.goals} maxLength={300} required />
+            <Field label="Début du programme, avant les ateliers choisis" name="welcome" defaultValue={sheet.welcome} maxLength={200} required />
+            <Field label="En cas de mauvais temps" name="badWeather" defaultValue={sheet.badWeather} maxLength={200} required />
+            <Field label="Équipement des élèves" name="clothing" defaultValue={sheet.clothing} maxLength={150} required />
+          </fieldset>
         </AdminForm>
       </Card>
       <Card title="Texte sur les adultes">

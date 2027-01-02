@@ -28,8 +28,8 @@ async function findHold(): Promise<CheckoutItem | null> {
   if (!token || !hold) return null;
   return {
     email: hold.contact?.email ?? null,
-    save: (contact, wantsNewsletter, group) =>
-      saveContact(getPool(), hold.publicId, token, contact, wantsNewsletter, new Date(), group),
+    save: (contact, wantsNewsletter, group, wantsSupport) =>
+      saveContact(getPool(), hold.publicId, token, contact, wantsNewsletter, new Date(), group, wantsSupport),
     attach: (email) => attachCustomer(getPool(), hold.publicId, token, email),
   };
 }
